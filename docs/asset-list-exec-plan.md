@@ -14,7 +14,7 @@ Make the asset list easier to inspect: optional grouping with visible headers, d
 - [x] (2026-10-09) Preserved protocol/token icons through parsing, refresh and JSON transfer; added native/provider token fallbacks and local network icons.
 - [x] (2026-10-09) Reviewed the full task diff, repaired findings, simplified repeated timezone options and obsolete CSS, and reran all checks.
 - [x] (2026-10-09) Prepared an isolated release from `cde3dd2` containing only this task. Svelte check, 194 unit/integration/database tests, 75 browser cases, Deno entry check and production build passed. Wio changes were excluded, as explicitly requested.
-- [ ] (2026-10-09) Commit this task and publish the verified release to the existing Cloudflare Pages project and Supabase function; verify both live targets.
+- [x] (2026-10-09) Committed the implementation as `fbc64579a77b340936ae8faaf1e089b0d4c01e1c` and published only that release. Cloudflare canonical deployment `58334720-6b0a-4c02-bef3-ef6bdcac406f` is successful; Supabase `portfolio-api` v10 is active. Production HTTP, build fingerprint, authorization and desktop/mobile route checks passed.
 
 ## Surprises & Discoveries
 
@@ -31,11 +31,13 @@ Decorative token images with `aria-hidden=true` are still visible images, so par
 
 ## Outcomes & Retrospective
 
-Completed locally. The list starts ungrouped and sorted by descending signed USD value. Unknown values remain last in both directions; the sub-dollar filter uses absolute values. Network filters combine selected chains. Group headers use a tinted background and accent border. All select controls share alphabetical text search, keyboard selection and correct Escape behavior. Approx. is removed while existing rounding and less-than semantics remain.
+Completed and published. The list starts ungrouped and sorted by descending signed USD value. Unknown values remain last in both directions; the sub-dollar filter uses absolute values. Network filters combine selected chains. Group headers use a tinted background and accent border. All select controls share alphabetical text search, keyboard selection and correct Escape behavior. Approx. is removed while existing rounding and less-than semantics remain.
 
 Final verification on the shared checkout: Svelte check found 0 errors and 0 warnings; all 210 unit/integration/database tests passed; all 80 browser cases passed across desktop Chromium, Android, Firefox, WebKit and iPhone; the production build and `git diff --check` passed. Totals include concurrent Wio tests added by another task. The existing build warning about chunks over 500 kB remains. A second read-only review confirmed the grouping fix and found no remaining actionable issues in this task.
 
-At the end of local verification, no production deployment, live sync or persistent-data mutation had been performed. The user subsequently authorized committing and deploying only this task. Newly captured source logos appear for existing DeBank positions on their next successful sync. Unknown or unavailable logos retain a text fallback.
+The user subsequently authorized committing and deploying only this task, explicitly excluding Wio. All 24 changed implementation/test/dependency files in the commit matched the separately verified release byte for byte. Wio files and the Wio portions of shared files remained uncommitted and were not deployed. No migration, live sync or portfolio-data mutation was performed. Newly captured source logos appear for existing DeBank positions on their next successful sync. Unknown or unavailable logos retain a text fallback.
+
+Production is https://portfolio-tracker-2mw.pages.dev. The first Pages publication failed with a Cloudflare internal error and retained the previous version; retrying the identical build succeeded at 2026-10-09 18:37:21 UTC. Canonical deployment metadata confirms implementation commit `fbc6457`. The served HTML matches the local build SHA-256 `0b69e9deda4b2d8016b8c28d6749b03fb379084cbb8cfd841001f05b9c251356`. Six direct routes passed in both Chromium desktop and WebKit iPhone, with enabled Google sign-in and no page errors or horizontal overflow. These were unauthenticated read-only checks; the authenticated asset interactions were covered by the 75 isolated browser tests. Supabase project `jbiscjsislapgbunqlfs` reports function v10 active; unauthenticated POST correctly returns HTTP 401. The build contains no matches for private deployment credentials.
 
 ## Context and Orientation
 
