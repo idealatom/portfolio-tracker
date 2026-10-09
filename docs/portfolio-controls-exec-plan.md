@@ -11,7 +11,7 @@ Make token addresses link to their own network explorer and offer adjacent copy 
 - [x] 2026-10-09: Investigated existing selectors, chain catalog, address details, allocation and settings persistence.
 - [x] 2026-10-09: Implemented shared controls and presentation changes.
 - [x] 2026-10-09: Added regressions, completed review/fixes and simplification; isolated release passes 202 tests and 110 browser scenarios.
-- [ ] Assemble and test isolated Wio-free release, commit, deploy and verify production.
+- [x] 2026-10-09: Committed the tested isolated release as fe3b8b3, deployed the SQL routine, backend and frontend, and verified production.
 
 ## Surprises & Discoveries
 
@@ -29,6 +29,8 @@ The chain catalog already assigns an explorer to every supported network. Detail
 Implementation complete. Review fixed missing explorer/copy controls on private token forms and stale copy confirmation after editing an address. Visual review confirmed group Value alignment and themed currency choices. During search the old selected icon is now hidden, avoiding a USD flag beside an EUR query. SQL persistence regression failed against the old routine and passes with the change, including an older timezone-only save and invalid-format rollback. Follow-up SQL review found no issues. The isolated release passes 202 tests, 110 browser scenarios across five desktop/mobile configurations, type checking (zero errors/warnings), Deno checking and production build. Final simplification removed obsolete network-panel styles, reused flags/address/precision components and replaced network-specific UI branching with explicit catalog URL prefixes. Concurrent refresh changes in Accounts, client and asset-list tests were excluded from the release without altering that work in the shared checkout.
 
 Explorer verification found deprecated FTMScan (https://docs.ftmscan.com/) and an active replacement at https://explorer.fantom.network/ with `/assets/:address` routes. Cronos token pages use https://explorer.cronos.com/token/ (verified through its token tracker). The catalog now stores explicit token-explorer URL prefixes per network, so different route shapes require no UI branching.
+
+Production verification: Cloudflare canonical deployment adc6c479-aa2e-4628-97ce-0885086775d4 completed at 2026-10-09 19:57:11 UTC with commit fe3b8b3840a56e091dd3d5913d983a5b353d725e. The main URL returns HTTP 200 and its HTML SHA-256 matches the tested build exactly (6cf916a4c4d5e7fac484547129d5a7c9c9a65597f3cff79828e0526222c5dbc3). Supabase portfolio-api version 12 is ACTIVE; anonymous requests return 401. SQL migration 20261009195000 replaced only commit_portfolio code and registered its version in the same transaction; the installed body and unchanged privileges were verified. No existing user rows were rewritten. Desktop Chromium and iPhone WebKit loaded all six public routes with a working sign-in button, no JavaScript errors or horizontal overflow, and the expected icon CSP. Authenticated feature flows were verified in the isolated local test suite, not against user production data.
 
 ## Context and Orientation
 
@@ -50,9 +52,11 @@ Test combined network/protocol choices, keyboard search and clearing, protocol g
 
 The SQL migration only replaces the code of commit_portfolio; it executes no DML and changes no table structure. Retain the versioned original routine and previous deployments for rollback. No manual refresh or destructive data operation is required. Preserve Wio and concurrent refresh files/hunks. Use disposable test fixtures only. Stage source bytes from the tested isolated release, verifying each staged file before committing. Deploy only the explicit SQL migration, not an unreviewed batch of pending migrations, and verify the installed body and privileges afterward.
 
+Before applying the routine, its original code was saved at `/Users/idealatom/projects/portfolio-tracker/.env.rollback-commit-portfolio-20261009T1953.sql` (ignored, mode 0600). This is a code rollback copy, not a database backup. The original body matched the versioned baseline, and a transaction guard prevented overwriting an unexpectedly changed routine. Prior frontend deployment 991d2bca-dcd6-4694-9f28-b831b90ac44f and backend version 11 remain the previous release references.
+
 ## Artifacts and Notes
 
-Baseline is `3427bbe`; deployed application code is `fc553ca`. Production is https://portfolio-tracker-2mw.pages.dev.
+Baseline is `3427bbe`; deployed application code is `fe3b8b3`. Production is https://portfolio-tracker-2mw.pages.dev. Release snapshot: `/private/tmp/portfolio-controls.NfO1Bi`; deployment: https://adc6c479.portfolio-tracker-2mw.pages.dev. Wio and concurrent refresh-status changes remain unpublished by this task.
 
 ## Interfaces and Dependencies
 
