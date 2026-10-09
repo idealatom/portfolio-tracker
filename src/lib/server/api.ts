@@ -50,12 +50,12 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
   };
   const profile = (ownerId: string) => rpc<{ activated: boolean; isOperator: boolean }>('get_profile', { p_owner_id: ownerId });
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
-  const envelope = async (ownerId: string, extra: Record<string, unknown> = {}, range: Record<string, unknown> = {}) => {
+  const envelope = async (ownerId: string, range: Record<string, unknown> = {}) => {
     const stored = await state(ownerId, range);
     const { version, profile: _profile, ...data } = stored;
     const access = await profile(ownerId);
-    const refresh = await rpc('get_refresh_status', { p_owner_id: ownerId });
-    return { state: data, version, profile: { id: ownerId, active: access.activated, operator: access.isOperator }, refresh, ...extra };
+    const refresh = await rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId });
+    return { state: data, version, profile: { id: ownerId, active: access.activated, operator: access.isOperator }, refresh };
   };
 
   return async (request: Request): Promise<Response> => {
@@ -105,7 +105,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         }
         if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
         if (input.historyDetails === true) range.p_history_details = true;
-        return reply(await envelope(ownerId, {}, range));
+        return reply(await envelope(ownerId, range));
       }
       if (input.action === 'operator_status') {
         if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can view project quotas.', 403);
@@ -122,7 +122,8 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
         if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
         const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined }, rpc, config, transport);
-        return reply(await envelope(ownerId, { refresh }));
+        const response = await envelope(ownerId);
+        return reply({ ...response, refresh: { ...response.refresh, ...refresh, errors: refresh.errors ?? [] } });
       }
       if (input.action === 'export_csv') {
         const data = await state(ownerId, { p_history_from: 'infinity', p_history_to: '-infinity' });

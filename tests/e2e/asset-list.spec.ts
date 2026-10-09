@@ -27,6 +27,45 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
 });
 
+test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
+  await page.goto('/accounts');
+  const card = page.locator('.account-card');
+  await expect(card.getByText('Last successful sync:')).toBeVisible();
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.refresh = { status: 'success', errors: [], accountErrors: [{ source: 'debank', accountId: saved.state.accounts[0].id, code: 'frequency', retryAfter: '2026-10-10T00:46:00Z' }], nextAvailableAt: '2026-10-09T19:32:00Z' };
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(card).toContainText(/Manual sync has no fixed cooldown/);
+  await expect(card).toContainText(/Last attempt deferred until: Oct 10, 2026(?:,| at) 00:46/);
+  const lastSync = await card.getByText('Last successful sync:').innerText();
+  await page.getByRole('button', { name: 'Sync DeBank', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Demo mode uses manual values' })).toBeVisible();
+  await expect(card.getByText('Last successful sync:')).toHaveText(lastSync);
+});
+
+test('DeBank distinguishes a current cooldown from retained wallet warnings', async ({ page }) => {
+  await page.goto('/accounts');
+  const card = page.locator('.account-card');
+  await expect(card.getByText('Last successful sync:')).toBeVisible();
+  for (const globalCooldown of [true, false]) {
+    await page.evaluate((globalCooldown) => {
+      const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+      saved.refresh = {
+        status: 'deferred', nextAvailableAt: '2026-10-10T00:47:00Z',
+        errors: globalCooldown ? [] : [{ source: 'debank', accountId: 'another-wallet', code: 'frequency' }],
+        accountErrors: [{ source: 'debank', accountId: saved.state.accounts[0].id, code: 'source_stale', retryAfter: '2026-10-10T00:46:00Z' }]
+      };
+      sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+    }, globalCooldown);
+    await page.reload();
+    await expect(card.locator('.sync-status .status-badge')).toHaveText(globalCooldown ? 'Sync deferred' : 'source stale');
+    await expect(card).toContainText(/DeBank returned data older than 5 minutes/);
+    await expect(card).toContainText(globalCooldown ? /Last attempt deferred until:.*00:47/ : /Last attempt deferred until:.*00:46/);
+  }
+});
+
 test('sorts values numerically, toggles groups and hides dust without hiding debts or unknown values', async ({ page }) => {
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(names).toHaveText(['Zeta largest', 'Gamma medium', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);

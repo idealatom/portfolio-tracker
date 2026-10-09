@@ -39,7 +39,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         if (attempt.status !== 'acquired') {
           deferred = true;
           nextAvailableAt = attempt.nextAvailableAt;
-          errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred' });
+          errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
           if (attempt.reason === 'frequency') cursor = accounts.findIndex((row) => row.id === account.id) + 1;
         } else {
           const result = await fetchDeBank(account.address!, { cloudflareAccountId: config.cloudflareAccountId, apiToken: config.cloudflareApiToken, fetchImpl: transport });

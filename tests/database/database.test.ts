@@ -117,6 +117,29 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect((await db.query('select * from portfolio_operations where idempotency_key=$1', ['bad-decimal'])).rows).toHaveLength(0);
   });
 
+  it('keeps each owner’s wallet cooldown after an open refresh and clears it after a new observation', async () => {
+    await service();
+    await db.exec('begin');
+    try {
+      const walletId = '00000000-0000-4000-8000-000000000071';
+      const otherWalletId = '00000000-0000-4000-8000-000000000072';
+      const retryAfter = '2026-10-10T00:46:00Z';
+      for (const [id, ownerId] of [[walletId, A], [otherWalletId, B]]) {
+        const wallet = { ...account(ownerId), id, kind: 'evm', source: 'debank', address: `0x${ownerId === A ? '1'.repeat(40) : '2'.repeat(40)}`, valuationMode: 'account_total' };
+        await db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [id, ownerId, JSON.stringify(wallet)]);
+        await db.query("insert into refresh_runs(owner_id,trigger,status,started_at,errors) values($1,'manual','deferred',now()-interval '2 minutes',$2)", [ownerId, JSON.stringify([{ source: 'debank', accountId: id, code: 'frequency', retryAfter }])]);
+      }
+      await db.query("insert into refresh_runs(owner_id,trigger,status) values($1,'open','success')", [A]);
+      const readStatus = async (ownerId: string) => (await db.query<{ result: { status: string; errors: unknown[]; accountErrors: unknown[] } }>('select get_refresh_status($1) result', [ownerId])).rows[0].result;
+      expect(await readStatus(A)).toMatchObject({ status: 'success', errors: [], accountErrors: [{ source: 'debank', accountId: walletId, code: 'frequency', retryAfter }] });
+      expect((await readStatus(B)).accountErrors).toEqual([{ source: 'debank', accountId: otherWalletId, code: 'frequency', retryAfter }]);
+      const observationId = '00000000-0000-4000-8000-000000000073';
+      await db.query('insert into observations(id,owner_id,account_id,observed_at,data) values($1,$2,$3,now(),$4)', [observationId, A, walletId, JSON.stringify({ id: observationId, ownerId: A, source: 'debank', totalValueUsd: '100' })]);
+      expect((await readStatus(A)).accountErrors).toEqual([]);
+      expect((await readStatus(B)).accountErrors).toHaveLength(1);
+    } finally { await db.exec('rollback'); }
+  });
+
   it('rejects fiat manual valuations and cross-owner account references', async () => {
     const state = (await db.query<{ get_portfolio: { accounts: unknown[]; positions: unknown[] } }>('select get_portfolio($1,null,null)', [A])).rows[0].get_portfolio;
     await expect(commit(A, 2, 'fiat-price', { ...state, positions: [{ ...position(), version: 2, valuationMode: 'manual_price', manualUnitPrice: '2' }] }, snapshot(A, '00000000-0000-4000-8000-000000000035'))).rejects.toThrow(/check constraint/);
@@ -136,7 +159,33 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(operation.rows[0].get_operation_result.action).toBe('import_json');
   });
 
-  it('enforces daily browser reservations and preserves scheduled capacity', async () => {
+  it('allows repeated manual wallet syncs while keeping automatic cooldowns and source backoff', async () => {
+    await service();
+    await db.exec('begin');
+    try {
+      const id = '00000000-0000-4000-8000-000000000074';
+      const wallet = { ...account(), id, kind: 'evm', source: 'debank', valuationMode: 'account_total', address: `0x${'7'.repeat(40)}` };
+      await db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [id, A, JSON.stringify(wallet)]);
+      for (let index = 0; index < 2; index++) {
+        const run = (await db.query<{ result: { status: string; runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
+        expect(run.status).toBe('acquired');
+        const attempt = (await db.query<{ result: { status: string; attemptId: string } }>('select reserve_browser_attempt($1,$2,$3) result', [run.runId, run.leaseToken, id])).rows[0].result;
+        expect(attempt.status).toBe('acquired');
+        await db.query('select finish_browser_attempt($1,$2,$3,1)', [attempt.attemptId, run.runId, run.leaseToken]);
+        await db.query("select finish_refresh($1,$2,'success')", [run.runId, run.leaseToken]);
+        await db.exec("update browser_executor set next_allowed_at=now()-interval '1 second' where singleton");
+      }
+      await db.exec("update refresh_runs set started_at=now()-interval '2 minutes'");
+      const automatic = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'cron') result", [A])).rows[0].result;
+      expect((await db.query<{ result: { reason: string } }>('select reserve_browser_attempt($1,$2,$3) result', [automatic.runId, automatic.leaseToken, id])).rows[0].result.reason).toBe('frequency');
+      await db.query("select finish_refresh($1,$2,'deferred')", [automatic.runId, automatic.leaseToken]);
+      await db.exec("update browser_attempts set next_available_at=now()+interval '5 minutes'");
+      const manual = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
+      expect((await db.query<{ result: { status: string } }>('select reserve_browser_attempt($1,$2,$3) result', [manual.runId, manual.leaseToken, id])).rows[0].result.status).toBe('deferred');
+    } finally { await db.exec('rollback'); }
+  });
+
+  it('shares the daily browser budget between manual and automatic syncs', async () => {
     async function reserve(index: number, trigger: 'manual' | 'cron') {
       const id = `00000000-0000-4000-8000-${String(100 + index).padStart(12, '0')}`;
       const wallet = { ...account(), id, kind: 'evm', source: 'debank', address: `0x${String(index).padStart(40, '0')}` };
@@ -152,10 +201,11 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     }
     expect((await reserve(1, 'manual')).status).toBe('acquired');
     expect((await reserve(2, 'manual')).status).toBe('acquired');
-    expect(await reserve(3, 'manual')).toMatchObject({ status: 'deferred', reason: 'daily_budget' });
-    for (let i = 4; i <= 10; i++) expect((await reserve(i, 'cron')).status).toBe('acquired');
+    expect((await reserve(3, 'manual')).status).toBe('acquired');
+    for (let i = 4; i <= 9; i++) expect((await reserve(i, 'cron')).status).toBe('acquired');
+    expect(await reserve(10, 'cron')).toMatchObject({ status: 'deferred', reason: 'daily_budget' });
     const budget = await db.query<{ charged: string; manual: string }>('select charged_seconds::text charged, manual_seconds::text manual from browser_budget');
-    expect(budget.rows[0]).toEqual({ charged: '405', manual: '90' });
+    expect(budget.rows[0]).toEqual({ charged: '405', manual: '135' });
     await db.exec("update refresh_runs set started_at=now()-interval '2 minutes'; update browser_executor set lease_until=null,next_allowed_at=null; update browser_attempts set started_at=now()-interval '2 days';");
     const run = (await db.query<{ acquire_refresh: { runId: string; leaseToken: string } }>('select acquire_refresh($1,$2)', [A, 'cron'])).rows[0].acquire_refresh;
     const result = (await db.query<{ reserve_browser_attempt: { status: string; reason: string } }>('select reserve_browser_attempt($1,$2,$3)', [run.runId, run.leaseToken, '00000000-0000-4000-8000-000000000104'])).rows[0].reserve_browser_attempt;

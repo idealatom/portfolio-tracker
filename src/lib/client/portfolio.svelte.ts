@@ -13,6 +13,7 @@ const client = configured ? createClient(url!, key!, {
 }) : null;
 const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const demoOwner = '00000000-0000-4000-8000-000000000001';
+type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
 
 export const portfolio = new class {
   data = $state<PortfolioData | null>(null);
@@ -27,7 +28,7 @@ export const portfolio = new class {
   invitationUrl = $state<string | null>(null);
   lastExportAt = $state<string | null>(null);
   operatorStatus = $state<Record<string, unknown> | null>(null);
-  refreshRuns = $state<Array<{ status: string; error?: string; errors?: Array<{ source: string; code: string; accountId?: string; retryAfter?: string }>; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
+  refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
   configured = configured;
   demo = demo;
   version = 0;
@@ -206,8 +207,13 @@ export const portfolio = new class {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
       if (this.demo) { this.notice = 'Demo mode uses manual values. Connect Supabase to refresh market data.'; return; }
-      this.accept(await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
-      this.notice = 'Refresh requested. Manual balances keep their confirmation dates.';
+      const response = await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
+      this.accept(response);
+      if (trigger === 'manual') this.notice = response.refresh?.status === 'deferred' ? 'Refresh was not started. Check the sync status and try again after the indicated time.'
+        : response.refresh?.status === 'running' ? 'A refresh is already running. Its result will appear automatically.'
+        : response.refresh?.status === 'partial' ? 'Refresh finished with source warnings. Check the account’s sync status.'
+        : response.refresh?.status === 'complete' ? 'Refresh completed. Manual balances keep their confirmation dates.'
+        : 'Refresh did not complete. Check the sync status before trying again.';
     });
   }
 

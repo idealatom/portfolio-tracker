@@ -177,6 +177,18 @@ describe('authenticated portfolio endpoint', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_UNAVAILABLE' } });
   });
 
+  it('keeps persisted wallet results in an app-open refresh response', async () => {
+    const errors = [{ source: 'debank', accountId, code: 'frequency', retryAfter: '2026-10-10T00:46:00Z' }];
+    const { call } = harness(empty(), { rpc: (name) => {
+      if (name === 'acquire_refresh') return Response.json({ status: 'acquired', runId: 'open-run', leaseToken: 'lease' });
+      if (name === 'claim_quote_refresh') return Response.json(false);
+      if (name === 'get_refresh_status') return Response.json({ status: 'success', runId: 'open-run', errors: [], accountErrors: errors });
+    } });
+    const response = await call({ action: 'refresh', trigger: 'open' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ refresh: { status: 'complete', errors: [], accountErrors: errors } });
+  });
+
   it('commits a DeBank observation after browser accounting returns HTTP 204', async () => {
     const data = empty();
     const address = `0x${'1'.repeat(40)}`;

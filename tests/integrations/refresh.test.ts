@@ -91,16 +91,20 @@ describe('one persisted refresh coordinator', () => {
     const saved = state();
     saved.accounts = [1, 2].map((index) => ({ id: `${index}1111111-1111-4111-8111-111111111111`, ownerId: owner, name: `Wallet ${index}`, kind: 'evm', address: `0x${String(index).repeat(40)}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: true, archived: false, version: 1 }));
     let nextCursor = -1;
+    const retryAfter = '2026-10-10T00:46:32.000Z';
+    let persistedErrors: unknown;
     const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
       if (name === 'get_portfolio') return structuredClone(saved) as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
       if (name === 'claim_quote_refresh') return false as T;
-      if (name === 'reserve_browser_attempt') return { status: 'deferred', reason: 'frequency' } as T;
-      if (name === 'finish_refresh') nextCursor = params.p_cursor as number;
+      if (name === 'reserve_browser_attempt') return { status: 'deferred', reason: 'frequency', nextAvailableAt: retryAfter } as T;
+      if (name === 'finish_refresh') { nextCursor = params.p_cursor as number; persistedErrors = params.p_errors; }
       return {} as T;
     };
     const result = await runRefresh(owner, 'cron', {}, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { throw new Error('No browser attempt allowed'); });
     expect(result.status).toBe('deferred');
     expect(nextCursor).toBe(1);
+    expect(result.nextAvailableAt).toBe(retryAfter);
+    expect(persistedErrors).toEqual([{ source: 'debank', accountId: saved.accounts[0].id, code: 'frequency', retryAfter }]);
   });
 });

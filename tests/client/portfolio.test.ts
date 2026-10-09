@@ -47,6 +47,16 @@ describe('client session and concurrent reads', () => {
     expect(portfolio.version).toBe(4);
   });
 
+  it.each(['deferred', 'running', 'partial', 'complete'])('reports the actual refresh outcome (%s) without changing confirmation dates', async (status) => {
+    const portfolio = await signedIn();
+    const refreshed = empty();
+    refreshed.observations.push({ id: 'observation', ownerId: 'user-one', accountId: 'wallet', positionId: null, source: 'debank', observedAt: '2026-10-09T18:46:00Z', fetchedAt: '2026-10-09T18:46:00Z', sourceAge: 'just now', parserVersion: '1', totalValueUsd: '100', detailComplete: true });
+    invoke.mockResolvedValueOnce({ data: { state: refreshed, version: 1, refresh: { status, nextAvailableAt: '2026-10-10T00:46:00Z' } }, error: null });
+    await portfolio.refresh('wallet');
+    expect(portfolio.notice).toMatch(status === 'deferred' ? /not started/i : status === 'running' ? /already running/i : status === 'partial' ? /warnings/i : /completed/i);
+    expect(portfolio.data?.observations[0].fetchedAt).toBe('2026-10-09T18:46:00Z');
+  });
+
   it('loads an active portfolio even when a stale invitation is present', async () => {
     const portfolio = await signedIn();
     vi.stubGlobal('sessionStorage', { getItem: () => 'already-used-token', removeItem: vi.fn() });
