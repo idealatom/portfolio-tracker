@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx } from '../../src/lib/domain/valuation';
 import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
+import { Decimal } from '../../src/lib/domain/decimal';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types';
 
 const now = '2026-10-09T00:10:00.000Z';
@@ -11,9 +12,26 @@ const state = (positions: Position[] = [position]): PortfolioData => structuredC
 const fx = (currency: string, price: string): Quote => ({ id: currency, instrumentId: null, currency, price, kind: 'fx', source: 'Frankfurter', observedAt: now, fetchedAt: now, dataDate: '2026-10-08', stale: false });
 
 describe('portfolio valuation', () => {
+  it('converts market unit prices to the chosen holding currency without changing USD value', () => {
+    const data = state([{ ...position, valuationMode: 'market', currency: 'EUR', quantity: '2' }]);
+    data.instruments = [{ ...instrument, currency: 'GBP', quoteUnitFactor: '0.01' }];
+    data.quotes = [{ ...fx('GBP', '200'), kind: 'delayed', instrumentId: 'i' }, fx('GBP', '1.25'), fx('EUR', '1.10')];
+    const valued = evaluatePortfolio(data, now);
+    expect(valued.valueUsd).toBe('5');
+    expect(valued.items[0].currency).toBe('EUR');
+    expect(new Decimal(valued.items[0].unitPrice!).times(valued.items[0].quoteUnitFactor!).times(valued.items[0].fxRate!).toFixed(10)).toBe('2.5000000000');
+  });
   it('rejects zero FX rates in both conversion directions', () => {
     expect(() => normalizeFx('0', 'usd_per_currency')).toThrow();
     expect(() => normalizeFx('0', 'currency_per_usd')).toThrow();
+  });
+  it('retains USD valuation when only the selected display currency lacks an FX quote', () => {
+    const data = state([{ ...position, valuationMode: 'market', currency: 'EUR', quantity: '2' }]);
+    data.quotes = [{ ...fx('USD', '100'), kind: 'delayed', instrumentId: 'i' }];
+    const valued = evaluatePortfolio(data, now);
+    expect(valued.valueUsd).toBe('200');
+    expect(valued.quality).toBe('complete');
+    expect(valued.items[0]).toMatchObject({ currency: 'EUR', unitPrice: null, fxRate: null });
   });
   it('values cash in its own currency and exact decimal stock holdings (A01/A02)', () => {
     const data = state([position, { ...position, id: 'usd', instrumentId: null, assetType: 'cash', valuationMode: 'fx', quantity: '1000', manualUnitPrice: null }, { ...position, id: 'eur', instrumentId: null, assetType: 'cash', currency: 'EUR', valuationMode: 'fx', quantity: '1000', manualUnitPrice: null }]);

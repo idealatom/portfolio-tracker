@@ -1,14 +1,16 @@
 <script lang="ts">
   import AccountName from './AccountName.svelte';
+  import RelativeTime from './RelativeTime.svelte';
   import { checksumAddress, groupValuation } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import type { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
-  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: (wallet?: boolean) => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
+  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
   let error = $state('');
   let confirming = $state<string | null>(null);
   let syncing = $state<string | null>(null);
+  let expanded = $state<string[]>([]);
   let refresh = $derived(refreshRuns[0]);
   const syncReasons: Record<string, string> = {
     frequency: 'Automatic sync follows its schedule. Manual sync has no fixed cooldown; source retry times still apply.',
@@ -20,22 +22,138 @@
     source_unverified: 'Automatic DeBank sync is not configured.'
   };
   let accountValues = $derived(groupValuation(valuation, 'account'));
+  let accounts = $derived(data.accounts.filter((account) => archived || !account.archived));
   async function run(action: () => Promise<void>) { error = ''; try { await action(); } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; } }
   async function sync(id: string) { syncing = id; await run(() => onrefresh(id)); syncing = null; }
 </script>
 
-<section><div class="section-heading"><div><h2>All your places, in one view</h2><p class="muted">Banks, brokers, exchanges and public wallets.</p></div><div class="inline-actions"><button class="button secondary" onclick={() => onadd(true)}>+ Add wallet</button><button class="button primary" onclick={() => onadd()}>+ Add account</button></div></div><label class="check-label archive-toggle"><input type="checkbox" bind:checked={archived} />Show archived accounts</label>
-{#if error}<p class="form-error" role="alert">{error}</p>{/if}
-<div class="accounts-grid">{#each data.accounts.filter((account) => archived || !account.archived) as account (account.id)}
-  {@const value = accountValues.find((item) => item.key === account.id)}
-  {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
-  {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
-  {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
-  {@const retryAfter = deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
-  {@const lastSync = data.observations.filter((item) => item.accountId === account.id && item.source === 'debank').sort((a, b) => b.fetchedAt.localeCompare(a.fetchedAt))[0]}
-  <article class="account-card" class:archived={account.archived}><div class="account-card-top"><span class="account-symbol">{account.kind === 'evm' ? '◈' : account.kind === 'bank' ? '▤' : '▥'}</span><span class="eyebrow">{accountLabels[account.kind]}{account.archived ? ' · Archived' : ''}</span><button class="icon-button" aria-label={`Edit ${account.name}`} onclick={() => onedit(account)}>⋯</button></div><button class="account-title" onclick={() => onselect(account)}><AccountName {account} /><span aria-hidden="true">↗</span></button><strong class="account-value">{account.archived ? 'Archived' : estimateMoney(value?.valueUsd ?? null, value)}</strong>{#if value?.missingCount}<span class="status-badge warning">Valued portion · {value.missingCount} unvalued</span>{/if}<p class="muted">{data.positions.filter((position) => position.accountId === account.id && !position.closed).length} active positions · {account.valuationMode === 'account_total' ? 'Single net valuation' : 'Individual positions'}</p>
-  {#if account.kind === 'evm' && account.address}<a class="wallet-address monospace" href={`https://debank.com/profile/${account.address}`} target="_blank" rel="noopener noreferrer" title={checksumAddress(account.address)}>{checksumAddress(account.address).slice(0, 10)}…{checksumAddress(account.address).slice(-6)}<span>DeBank ↗</span></a><p class="account-source">{account.source === 'debank' ? 'DeBank browser sync' : 'Manual confirmation'}<br /><small>Last observation: {dateTime(account.totalObservedAt, data.settings)}</small></p>{#if account.source === 'debank'}<div class="sync-status" aria-live="polite"><span class="status-badge" class:warning={!!sourceError || !!deferred}>{syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? account.detailComplete ? 'Last sync successful' : 'Partial breakdown' : 'Awaiting first sync'}</span>{#if syncing !== account.id && sourceError}<small>{syncReasons[sourceError.code] ?? `DeBank sync: ${sourceError.code.replaceAll('_', ' ')}.`}</small>{/if}<small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small><small>Source age: {lastSync?.sourceAge ?? 'Not provided by source'}</small>{#if retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}</div>{/if}{#if account.stale}<p class="notice warning">The displayed value is stale. Check the latest source status.</p>{/if}{#if account.valuationMode === 'account_total' && !account.detailComplete}<p class="muted">Breakdown is incomplete. The remainder is Unallocated.</p>{/if}{/if}
-  {#if confirming === account.id}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>{/if}
-  <div class="account-card-actions">{#if account.kind === 'evm' && !account.archived}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => account.source === 'debank' ? sync(account.id) : onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>{syncing === account.id ? 'Syncing…' : account.source === 'debank' ? 'Sync DeBank' : 'Confirm value manually'}</button>{:else}<button class="button secondary small" onclick={() => onselect(account)}>View positions</button>{/if}<button class="button text small" onclick={() => confirming = account.id}>{account.archived ? 'Restore' : 'Archive'}</button></div></article>
-{/each}</div>
-{#if !data.accounts.length}<div class="empty-state"><span class="empty-symbol">▤</span><h3>Start with a place you hold assets</h3><p>Add an account name or a public EVM address. Bank credentials are never needed.</p><button class="button primary" onclick={() => onadd()}>Add your first account</button></div>{/if}</section>
+<section aria-label="Accounts">
+  <div class="accounts-toolbar">
+    <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts</label>
+    <button class="button primary" onclick={() => onadd()}>+ Add account</button>
+  </div>
+  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
+  {#if accounts.length}
+    <div class="accounts-list">
+      <table aria-label="Accounts" class="accounts-table">
+        <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col" class="value-cell">Value (USD)</th><th scope="col">Updated</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
+        {#each accounts as account (account.id)}
+          {@const value = accountValues.find((item) => item.key === account.id)}
+          {@const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed)}
+          {@const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt))}
+          {@const lastSync = observations.find((item) => item.source === 'debank')}
+          {@const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0]}
+          {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
+          {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
+          {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
+          {@const retryAfter = deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
+          {@const syncStatus = syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? account.detailComplete ? 'Last sync successful' : 'Partial breakdown' : 'Awaiting first sync'}
+          {@const detailsOpen = expanded.includes(account.id)}
+          <tbody class:archived={account.archived}>
+            <tr class="account-row">
+              <td class="name-cell"><button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button></td>
+              <td class="type-cell">{accountLabels[account.kind]}</td>
+              <td class="value-cell">
+                <strong>{account.archived ? 'Archived' : estimateMoney(value?.valueUsd ?? null, value)}</strong>
+                {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
+                {#if account.stale}<small class="account-warning">Stale value</small>{/if}
+                {#if !account.archived && account.source === 'debank' && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || !account.detailComplete)}<small class="account-warning" role="status">{syncStatus}</small>
+                {:else if !account.archived && account.valuationMode === 'account_total' && !account.detailComplete}<small class="account-warning">Partial breakdown</small>{/if}
+              </td>
+              <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
+              <td class="actions-cell"><div class="inline-actions">
+                <button class="button text small" aria-label={`Edit ${account.name}`} onclick={() => onedit(account)}>Edit</button>
+                <button class="button text small" aria-label={`Details for ${account.name}`} aria-expanded={detailsOpen} aria-controls={`account-details-${account.id}`} onclick={() => expanded = detailsOpen ? expanded.filter((id) => id !== account.id) : [...expanded, account.id]}>Details <span aria-hidden="true">{detailsOpen ? '−' : '+'}</span></button>
+              </div></td>
+            </tr>
+            {#if detailsOpen}
+              <tr class="account-details-row" id={`account-details-${account.id}`}><td colspan="5">
+                <div class="account-details">
+                  <div class="account-metadata">
+                    <p>{positions.length} active positions · {account.valuationMode === 'account_total' ? 'Single net valuation' : 'Individual positions'}</p>
+                    {#if account.kind === 'evm' && account.address}
+                      <a class="wallet-address monospace" href={`https://debank.com/profile/${account.address}`} target="_blank" rel="noopener noreferrer" title={checksumAddress(account.address)}>{checksumAddress(account.address)}<span>DeBank ↗</span></a>
+                      <p>{account.source === 'debank' ? 'DeBank browser sync' : 'Manual confirmation'}</p>
+                    {/if}
+                    <p>Last observation: {dateTime(updated, data.settings)}</p>
+                    {#if account.source === 'debank'}
+                      <div class="sync-status" aria-live="polite">
+                        <span class="status-badge" class:warning={!!sourceError || !!deferred}>{syncStatus}</span>
+                        {#if syncing !== account.id && sourceError}<small>{syncReasons[sourceError.code] ?? `DeBank sync: ${sourceError.code.replaceAll('_', ' ')}.`}</small>{/if}
+                        <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
+                        <small>Source age: {lastSync?.sourceAge ?? 'Not provided by source'}</small>
+                        {#if retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
+                      </div>
+                    {/if}
+                    {#if account.stale}<p class="account-warning">The displayed value is stale. Check the latest source status.</p>{/if}
+                    {#if account.valuationMode === 'account_total' && !account.detailComplete}<p>Breakdown is incomplete. The remainder is Unallocated.</p>{/if}
+                  </div>
+                  <div class="inline-actions account-detail-actions">
+                    <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
+                    {#if account.kind === 'evm' && !account.archived}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => account.source === 'debank' ? sync(account.id) : onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>{syncing === account.id ? 'Syncing…' : account.source === 'debank' ? 'Sync DeBank' : 'Confirm value manually'}</button>{/if}
+                    <button class="button text small" onclick={() => confirming = account.id}>{account.archived ? 'Restore' : 'Archive'}</button>
+                  </div>
+                </div>
+                {#if confirming === account.id}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>{/if}
+              </td></tr>
+            {/if}
+          </tbody>
+        {/each}
+      </table>
+    </div>
+  {:else}
+    <div class="empty-state"><h3>{data.accounts.length ? 'No active accounts' : 'Start with a place you hold assets'}</h3><p>{data.accounts.length ? 'Show archived accounts to restore one, or add a new account.' : 'Add an account name or a public EVM address. Bank credentials are never needed.'}</p></div>
+  {/if}
+</section>
+
+<style>
+  .accounts-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .accounts-toolbar .check-label { color: var(--muted); font-size: 11px; }
+  .accounts-list { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .accounts-table { table-layout: fixed; }
+  th:first-child { width: 29%; }
+  th:nth-child(2) { width: 13%; }
+  th:nth-child(3) { width: 19%; }
+  th:nth-child(4) { width: 17%; }
+  td { padding-block: 8px; }
+  .archived .account-row { color: var(--muted); }
+  .account-name-button { display: flex; align-items: center; min-height: 44px; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; color: inherit; font-size: 13px; font-weight: 550; }
+  .account-name-button :global(.account-name) { min-width: 0; }
+  .account-name-button :global(.account-name > span:last-child) { overflow-wrap: anywhere; }
+  .type-cell, .updated-cell { color: var(--muted); }
+  .value-cell { text-align: right; }
+  .value-cell strong { display: block; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; }
+  .account-warning { display: block; color: var(--warning); font-size: 10px; margin-top: 3px; }
+  .actions-cell { text-align: right; }
+  .actions-cell .inline-actions { gap: 0; justify-content: flex-end; flex-wrap: nowrap; }
+  .actions-cell .button { padding-inline: 8px; }
+  .account-details-row > td { padding: 16px; background: #f9fbfb; }
+  .account-details { display: flex; justify-content: space-between; gap: 24px; }
+  .account-metadata { min-width: 0; color: var(--muted); }
+  .account-metadata p { margin: 0 0 8px; }
+  .wallet-address { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; overflow-wrap: anywhere; font-size: 11px; }
+  .sync-status { margin: 8px 0; }
+  .account-detail-actions { align-content: flex-start; align-items: flex-start; justify-content: flex-end; flex-shrink: 0; }
+  @media (max-width: 1100px) {
+    .accounts-table th, .accounts-table td { padding-inline: 10px; }
+    .account-details { flex-direction: column; gap: 12px; }
+    .account-detail-actions { justify-content: flex-start; }
+  }
+  @media (max-width: 700px) {
+    .accounts-toolbar { gap: 10px; }
+    .accounts-toolbar .check-label { max-width: 150px; }
+    .accounts-table, tbody { display: block; }
+    thead { display: none; }
+    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: 'name value' 'type updated' 'actions actions'; padding: 8px 12px; border-bottom: 1px solid var(--line); column-gap: 12px; }
+    .account-row td { display: block; min-width: 0; border: 0; padding: 0; }
+    .name-cell { grid-area: name; }
+    .type-cell { grid-area: type; }
+    .value-cell { grid-area: value; align-self: center; }
+    .updated-cell { grid-area: updated; text-align: right; }
+    .actions-cell { grid-area: actions; margin-top: 4px; }
+    .account-name-button { font-size: 12px; }
+    .account-details-row, .account-details-row > td { display: block; }
+    .account-details-row > td { padding: 14px 12px; }
+    .account-detail-actions { gap: 6px; }
+  }
+</style>

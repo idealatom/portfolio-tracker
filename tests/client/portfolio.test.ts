@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PortfolioData } from '../../src/lib/domain/types.ts';
+import type { Instrument, PortfolioData, Quote } from '../../src/lib/domain/types.ts';
 
 const { invoke, signOut } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
@@ -108,5 +108,23 @@ describe('client session and concurrent reads', () => {
     await portfolio.load();
     expect(portfolio.data).toBeNull();
     expect(portfolio.profile?.active).toBe(false);
+  });
+
+  it('retains the fresher quote when requests finish out of order', async () => {
+    const portfolio = await signedIn();
+    const instrument: Instrument = { id: 'yahoo:AAPL', symbol: 'AAPL', name: 'Apple', assetType: 'equity', currency: 'USD', quoteUnitFactor: '1', provider: 'yahoo', providerId: 'AAPL', exchange: 'NMS', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
+    const quote: Quote = { id: instrument.id, instrumentId: instrument.id, price: '100', currency: 'USD', kind: 'delayed', source: 'Yahoo Finance', observedAt: '2026-10-09T10:00:00Z', fetchedAt: '2026-10-09T10:00:00Z', dataDate: null, stale: false };
+    let older!: (value: unknown) => void;
+    let newer!: (value: unknown) => void;
+    invoke.mockImplementationOnce(() => new Promise(resolve => older = resolve)).mockImplementationOnce(() => new Promise(resolve => newer = resolve));
+    const first = portfolio.loadStock('AAPL');
+    const second = portfolio.loadStock('AAPL');
+    newer({ data: { instrument, quote: { ...quote, price: '110', observedAt: '2026-10-09T11:00:00Z' } }, error: null });
+    await second;
+    older({ data: { instrument, quote }, error: null });
+    await first;
+    expect(portfolio.data?.quotes).toHaveLength(1);
+    expect(portfolio.data?.quotes[0]).toMatchObject({ price: '110', observedAt: '2026-10-09T11:00:00Z' });
+    expect(portfolio.data?.instruments).toHaveLength(1);
   });
 });

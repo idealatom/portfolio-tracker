@@ -3,6 +3,8 @@ import type { PortfolioData, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
+import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
+import { SourceError } from './sources.ts';
 
 export interface ServerConfig {
   supabaseUrl: string;
@@ -96,6 +98,17 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         if (input.action === 'read') return reply({ state: null, version: 0, profile: { id: ownerId, active: false, operator: false } });
         throw new RequestError('PROFILE_INACTIVE', 'Activate an invitation to use your portfolio.', 403);
       }
+      if (input.action === 'search_stocks') {
+        if (typeof input.query !== 'string') throw new RequestError('INVALID_REQUEST', 'Enter a company name or ticker.');
+        return reply({ stocks: await searchStocks(input.query, transport) });
+      }
+      if (input.action === 'stock_quote') {
+        if (typeof input.symbol !== 'string') throw new RequestError('INVALID_REQUEST', 'Choose a stock ticker.');
+        const fetched = await fetchStock(input.symbol, transport);
+        const result = stockQuoteForPortfolio(fetched, await state(ownerId));
+        if (result.quote === fetched.quote) await rpc('store_quotes', { p_quotes: [result.quote], p_instruments: [result.instrument] });
+        return reply(result);
+      }
       if (input.action === 'read') {
         const range: Record<string, unknown> = {};
         for (const [field, parameter] of [['from', 'p_history_from'], ['to', 'p_history_to']]) {
@@ -177,6 +190,18 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       return reply(await envelope(ownerId));
     } catch (error) {
       if (error instanceof RequestError) return reply({ error: { code: error.code, message: error.message } }, error.status);
+      if (error instanceof SourceError) {
+        const failures: Record<string, [number, string]> = {
+          stock_invalid_query: [400, 'Use a company name or ticker of at most 100 characters.'],
+          stock_invalid_symbol: [400, 'Choose a supported stock ticker.'],
+          stock_not_found: [404, 'This stock is unavailable from the price provider.'],
+          stock_unsupported_currency: [422, 'This stock uses an unsupported quote currency.'],
+          stock_identity_changed: [409, 'The stock listing metadata changed. Your existing instrument and price have been retained.'],
+          stock_rate_limited: [429, 'The stock price provider is busy. Try again later.']
+        };
+        const [status, message] = failures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'];
+        return reply({ error: { code: error.code, message, retryAfter: error.retryAfter } }, status);
+      }
       return reply({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The service is temporarily unavailable. Saved data has been retained.' } }, 503);
     }
   };

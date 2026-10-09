@@ -14,7 +14,7 @@
   import Settings from './Settings.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import AllocationChart from './AllocationChart.svelte';
-  import { assetLabels, dateTime, qualityLabel, estimateMoney } from './display';
+  import { assetLabels, dateTime, qualityLabel, estimateMoney, combineStockGroups } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [{ id: 'overview', label: 'Overview', glyph: '◫', href: '/' }, { id: 'assets', label: 'Assets', glyph: '▥', href: '/assets' }, { id: 'accounts', label: 'Accounts', glyph: '▤', href: '/accounts' }, { id: 'history', label: 'History', glyph: '↗', href: '/history' }, { id: 'settings', label: 'Settings', glyph: '⚙', href: '/settings' }];
   let modal = $state<'account' | 'asset' | 'detail' | 'account_detail' | null>(null);
@@ -22,12 +22,11 @@
   let editingPosition = $state<Position | undefined>();
   let selectedAccount = $state<Account | undefined>();
   let selectedPosition = $state<Position | undefined>();
-  let wallet = $state(false);
   let offline = $state(false);
   let error = $state('');
   let shownOwner: string | undefined;
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
-  let allocation = $derived(portfolio.valuation ? groupValuation(portfolio.valuation, 'category') : []);
+  let allocation = $derived(portfolio.valuation ? combineStockGroups(groupValuation(portfolio.valuation, 'category')) : []);
   let accountAllocation = $derived(portfolio.valuation ? groupValuation(portfolio.valuation, 'account') : []);
   let attention = $derived(portfolio.valuation?.items.filter((item) => item.includedInTotal && (item.valueUsd === null || item.stale || item.source === 'manual' && item.observedAt && Date.now() - Date.parse(item.observedAt) > 7 * 86400000)) ?? []);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
@@ -46,7 +45,7 @@
     portfolio.init();
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   });
-  function addAccount(isWallet = false) { editingAccount = undefined; wallet = isWallet; modal = 'account'; }
+  function addAccount() { editingAccount = undefined; modal = 'account'; }
   function addAsset() { if (!portfolio.data?.accounts.some((account) => !account.archived && account.source !== 'debank')) { portfolio.notice = 'Add a manual account before adding your first asset.'; addAccount(); return; } if (modal !== 'account_detail') selectedAccount = undefined; editingPosition = undefined; modal = 'asset'; }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
   async function run(action: () => Promise<unknown>) { error = ''; portfolio.notice = ''; try { const result = await action(); if (result === false) throw new Error(portfolio.error || 'The action could not be completed.'); } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; } }
@@ -88,7 +87,7 @@
 {/if}
 
 {#if portfolio.data && portfolio.valuation}
-{#if modal === 'account'}<Modal title={editingAccount ? 'Edit account' : wallet ? 'Add wallet' : 'Add account'} onclose={() => modal = null}><AccountForm account={editingAccount} {wallet} data={portfolio.data} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={saveAccount} oncancel={() => modal = null} /></Modal>
+{#if modal === 'account'}<Modal title={editingAccount ? 'Edit account' : 'Add account'} onclose={() => modal = null}><AccountForm account={editingAccount} data={portfolio.data} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={saveAccount} oncancel={() => modal = null} /></Modal>
 {:else if modal === 'asset'}<Modal title={editingPosition ? 'Edit asset' : 'Add asset'} onclose={() => modal = null}><AssetForm position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={savePosition} oncancel={() => modal = null} /></Modal>
 {:else if modal === 'detail' && currentPosition}<Modal title={currentPosition.name} wide onclose={() => modal = null}><AssetDetails onrange={loadHistory} position={currentPosition} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline} onedit={() => { editingPosition = currentPosition; modal = 'asset'; }} onconfirm={async () => { await mutate('confirm_position', { id: currentPosition!.id, version: currentPosition!.version }); portfolio.notice = 'Balance confirmed.'; modal = null; }} onclose={async () => { await mutate('close_position', { id: currentPosition!.id, version: currentPosition!.version }); portfolio.notice = 'Position closed. Your history is preserved.'; modal = null; }} /></Modal>
 {:else if modal === 'account_detail' && currentAccount}<Modal title={currentAccount.name} iconUrl={accountIconUrl(currentAccount.websiteUrl)} wide onclose={() => { modal = null; selectedAccount = undefined; }}><HistoryChart snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} accountId={currentAccount.id} /><Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} /></Modal>{/if}

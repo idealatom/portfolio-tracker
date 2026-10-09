@@ -30,7 +30,8 @@ test.beforeEach(async ({ page }) => {
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
   await page.goto('/accounts');
-  const card = page.locator('.account-card');
+  const card = page.locator('.accounts-table tbody');
+  await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
   await expect(card.getByText('Last successful sync:')).toBeVisible();
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
@@ -38,6 +39,7 @@ test('DeBank sync explains a cooldown, preserves its retry time after reload and
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
   await expect(card).toContainText(/Manual sync has no fixed cooldown/);
   await expect(card).toContainText(/Last attempt deferred until: Oct 10, 2026(?:,| at) 00:46/);
   const lastSync = await card.getByText('Last successful sync:').innerText();
@@ -48,7 +50,8 @@ test('DeBank sync explains a cooldown, preserves its retry time after reload and
 
 test('DeBank distinguishes a current cooldown from retained wallet warnings', async ({ page }) => {
   await page.goto('/accounts');
-  const card = page.locator('.account-card');
+  const card = page.locator('.accounts-table tbody');
+  await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
   await expect(card.getByText('Last successful sync:')).toBeVisible();
   for (const globalCooldown of [true, false]) {
     await page.evaluate((globalCooldown) => {
@@ -61,6 +64,7 @@ test('DeBank distinguishes a current cooldown from retained wallet warnings', as
       sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
     }, globalCooldown);
     await page.reload();
+    await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
     await expect(card.locator('.sync-status .status-badge')).toHaveText(globalCooldown ? 'Sync deferred' : 'source stale');
     await expect(card).toContainText(/DeBank returned data older than 5 minutes/);
     await expect(card).toContainText(globalCooldown ? /Last attempt deferred until:.*00:47/ : /Last attempt deferred until:.*00:46/);
@@ -83,6 +87,60 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
   await expect(page.getByText('Already in account total', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Approx\.|Breakdown only/)).toHaveCount(0);
+});
+
+test('omits a matching ticker or currency from subtitles while retaining distinct symbols and categories', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions = saved.state.positions.slice(0, 3).map((position: Position, index: number) => ({ ...position, source: 'manual', manualTotalValue: String(30 - index * 10),
+      name: ['Aave', ' usd ', 'Apple'][index], assetType: ['crypto', 'cash', 'equity'][index],
+      privateInstrument: index === 1 ? undefined : { id: String(index), assetType: index === 0 ? 'crypto' : 'equity', name: index === 0 ? 'WBTC' : 'Apple', symbol: index === 0 ? ' wbtc ' : 'AAPL', currency: 'USD', quoteUnitFactor: '1', provider: index === 0 ? 'coingecko' : null, providerId: index === 0 ? 'wrapped-bitcoin' : null, exchange: index === 0 ? null : 'NASDAQ', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null }
+    }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['WBTC', 'usd', 'Apple']);
+  await expect(page.locator('.asset-name-button:visible small, .mobile-asset:visible .mobile-asset-name > small:first-of-type')).toHaveText(['Crypto', 'Cash', 'AAPL · Stocks']);
+});
+
+test('shows equity and funds as one Stocks filter, group, allocation and historical category', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts[0].valuationMode = 'detailed';
+    saved.state.positions = saved.state.positions.slice(0, 3).map((position: Position, index: number) => ({ ...position, source: 'manual', kind: 'standard', assetType: ['equity', 'fund', 'cash'][index], name: ['Company stock', 'Index ETF', 'Cash balance'][index], manualTotalValue: ['120', '80', '40'][index] }));
+    saved.state.snapshots = [0, 1].map(index => ({
+      id: `snapshot-${index}`, ownerId: saved.state.accounts[0].ownerId, timestamp: new Date(Date.now() - (2 - index) * 3600000).toISOString(), reason: 'manual', idempotencyKey: `snapshot-${index}`, calculationVersion: '1', carryOnly: false, detailed: false,
+      valueUsd: index ? '260' : '240', assetsUsd: index ? '260' : '240', liabilitiesUsd: '0', quality: 'complete', valuedCount: 3, totalCount: 3, compositionKey: 'same', latestObservedAt: null, items: [],
+      summaries: { accounts: [], categories: [
+        { key: 'equity', label: 'equity', valueUsd: index ? '150' : '120', sharePercent: null, missingCount: 0 },
+        { key: 'fund', label: 'fund', valueUsd: index ? '70' : '80', sharePercent: null, missingCount: 0 },
+        { key: 'cash', label: 'cash', valueUsd: '40', sharePercent: null, missingCount: 0 }
+      ] }
+    }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  await type.click();
+  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
+  await type.press('Escape');
+  await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Company stock', 'Index ETF']);
+  await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('Asset type');
+  await page.getByRole('option', { name: 'Asset type', exact: true }).click();
+  const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
+  await expect(headings).toHaveCount(1);
+  await expect(headings).toContainText('Stocks');
+  await expect(headings).toContainText('$200.00');
+  await page.goto('/');
+  const allocation = page.locator('.allocation-panel').first();
+  await expect(allocation.locator('.allocation-row')).toHaveCount(2);
+  await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200.00');
+  await page.goto('/history');
+  await page.getByRole('combobox', { name: 'Historical category', exact: true }).fill('Stocks');
+  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
+  await page.getByText('View saved values', { exact: true }).click();
+  await expect(page.locator('.history-values tbody tr td:nth-child(2)')).toHaveText(['$220.00', '$200.00']);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots[0].summaries.categories.map((group: { key: string }) => group.key))).toEqual(['equity', 'fund', 'cash']);
 });
 
 test('combines network choices in a dropdown with icons and resets them', async ({ page }, testInfo) => {
@@ -110,16 +168,16 @@ test('searchable choices are alphabetical, keyboard accessible and restore the s
   const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
   await type.click();
   const labels = await page.getByRole('option').allTextContents();
-  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash', 'Crypto', 'Deposits', 'Equities', 'Funds & ETFs', 'Other']);
-  await type.fill('equ');
+  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash', 'Crypto', 'Deposits', 'Other', 'Stocks']);
+  await type.fill('stock');
   await type.press('ArrowDown');
   await type.press('Enter');
   await type.press('Escape');
-  await expect(type).toHaveValue('Equities');
+  await expect(type).toHaveValue('Stocks');
   await type.fill('no matches');
   await expect(page.getByText('No matching options')).toBeVisible();
   await type.press('Escape');
-  await expect(type).toHaveValue('Equities');
+  await expect(type).toHaveValue('Stocks');
   await page.goto('/settings');
   const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });
   await timezone.fill('Cairo');
@@ -211,7 +269,7 @@ test('defaults to hiding dust and remembers both checkbox values across reloads 
   await expect(names).not.toContainText(['Alpha dust']);
 });
 
-test('sorts amount, USD unit price and updated time numerically with unavailable values last', async ({ page }) => {
+test('sorts amount and USD unit price numerically with unavailable values last', async ({ page }) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     const fixtures = [
@@ -243,10 +301,6 @@ test('sorts amount, USD unit price and updated time numerically with unavailable
   await expect(prices).toHaveText(['$3.50', '$2.50', '$1.10', '$0.00000012', '—']);
   await sort('Price (USD)');
   await expect(names).toHaveText(['Tiny price', 'FX deposit', 'Quoted equity', 'Imported token', 'Unknown value']);
-  await sort('Updated');
-  await expect(names).toHaveText(['Unknown value', 'Tiny price', 'Imported token', 'Quoted equity', 'FX deposit']);
-  await sort('Updated');
-  await expect(names).toHaveText(['FX deposit', 'Quoted equity', 'Imported token', 'Tiny price', 'Unknown value']);
 });
 
 test('combines multiple types, accounts and statuses and expands or collapses groups', async ({ page }) => {
@@ -361,16 +415,18 @@ test('combines protocol and network multiselects and groups by protocol with res
   await expect(headings).toHaveCount(0);
 });
 
-test('saves browser timezone and clock format and shows relative updates with exact tooltips', async ({ page }, testInfo) => {
+test('saves browser timezone and clock format for balance confirmation details', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     saved.state.positions.forEach((position: Position) => position.observedAt = new Date(Date.now() - 3 * 3600000).toISOString());
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
-  const timestamp = page.locator('.asset-table time:visible, .mobile-assets time:visible').first();
-  await expect(timestamp).toHaveText('3 hours ago');
-  await expect(timestamp).toHaveAttribute('title', /\d{2}:\d{2}$/);
+  await expect(page.locator('.asset-table time, .mobile-assets time')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Updated', exact: true })).toHaveCount(0);
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').first().click();
+  const confirmed = page.getByRole('dialog').locator('.detail-grid > div').filter({ has: page.getByText('Balance confirmed', { exact: true }) }).locator('dd');
+  await expect(confirmed).toHaveText(/\d{2}:\d{2}$/);
   await page.goto('/settings');
   const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });
   await timezone.fill('Kolkata');
@@ -385,7 +441,8 @@ test('saves browser timezone and clock format and shows relative updates with ex
   await expect(timezone).toHaveValue(/UTC\+05:30/);
   await expect(format).toHaveValue('12-hour · 11:59 PM');
   await page.goto('/assets');
-  await expect(timestamp).toHaveAttribute('title', /[AP]M$/);
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').first().click();
+  await expect(confirmed).toHaveText(/[AP]M$/);
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Use browser timezone', exact: true }).click();
   const system = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' '));
@@ -437,15 +494,21 @@ test('persists an account website and displays its favicon using only the hostna
   await page.getByRole('button', { name: 'Save account', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
-  await expect(page.locator('.account-title img')).toHaveAttribute('src', 'https://icons.duckduckgo.com/ip3/wio.io.ico');
+  await expect(page.locator('.account-name-button img')).toHaveAttribute('src', 'https://icons.duckduckgo.com/ip3/wio.io.ico');
   await page.goto('/assets');
   await expect(page.locator('.account-name img:visible').first()).toBeVisible();
   expect(requests.length).toBeGreaterThan(0);
   expect(requests.every(url => url === 'https://icons.duckduckgo.com/ip3/wio.io.ico')).toBe(true);
+  await page.goto('/');
+  const accountAllocation = page.locator('.allocation-panel').nth(1);
+  await accountAllocation.getByRole('button', { name: /Wallet/ }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('tooltip').locator('.account-name img')).toHaveAttribute('src', 'https://icons.duckduckgo.com/ip3/wio.io.ico');
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
   await expect(page.getByLabel('Website for account icon', { exact: true })).toHaveValue('https://wio.io/private/path?secret=123');
   await page.getByLabel('Website for account icon', { exact: true }).fill('');
   await page.getByRole('button', { name: 'Save account', exact: true }).click();
-  await expect(page.locator('.account-title img')).toHaveCount(0);
+  await expect(page.locator('.account-name-button img')).toHaveCount(0);
 });

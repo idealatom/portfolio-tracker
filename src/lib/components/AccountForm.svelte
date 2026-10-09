@@ -5,9 +5,9 @@
   import { accountLabels, dateInput, estimateMoney, englishValidation } from './display';
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
-  let { account, wallet = false, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; wallet?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
-  const initial = untrack(() => ({ account, wallet, ownerId }));
-  let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.wallet ? 'evm' : 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
+  let { account, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
+  const initial = untrack(() => ({ account, ownerId }));
+  let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   let confirmed = $state(false);
   let error = $state('');
   let observed = $state(dateInput(initial.account?.totalObservedAt));
@@ -30,7 +30,7 @@
 </script>
 
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
-  <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={wallet ? 'Main EVM wallet' : 'Bank — checking account'} autocomplete="off" /></label>
+  <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder="Bank, broker or wallet name" autocomplete="off" /></label>
   <label>Website for account icon<input type="url" value={draft.websiteUrl ?? ''} oninput={(event) => draft.websiteUrl = event.currentTarget.value.trim() || null} maxlength="2048" placeholder="https://wio.io" /></label>
   <small class="muted">Optional. Uses the site's favicon; only its hostname is sent to the icon provider.</small>
   {#if draft.websiteUrl}<AccountName account={draft} />{/if}

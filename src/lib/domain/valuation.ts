@@ -7,7 +7,7 @@ function olderThan(date: string | null | undefined, now: string, days: number): 
   return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
 }
 
-export function aggregatePrecision(items: ValuedItem[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+export function aggregatePrecision(items: readonly (Pick<ValuedItem, 'precision' | 'roundingErrorUsd'> & { source?: ValuedItem['source'] })[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
   const rounded = items.filter(item => item.precision === 'rounded' || item.precision === 'less_than' || item.source === 'debank');
   if (!rounded.length) return {};
   return { precision: 'rounded', roundingErrorUsd: rounded.some(item => item.roundingErrorUsd == null) ? null
@@ -65,8 +65,15 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
   const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
     || (position.valuationMode === 'market' && (!!market?.stale || olderThan(market?.observedAt, now, market?.kind === 'close' ? 7 : 1)))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? 7 : 1));
+  const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
+  const displayFx = displayCurrency === currency ? fx : quotes.filter(quote => quote.kind === 'fx' && quote.currency === displayCurrency)
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
+  // Convert the displayed unit price, keeping USD valuation in the source currency to avoid round-trip rounding.
+  const displayPrice = displayCurrency === currency ? unitPrice : unitPrice !== null && fxRate !== null && displayRate !== null
+    ? new Decimal(unitPrice).times(fxRate).div(displayRate).toFixed() : null;
   return {
-    valueUsd: value?.toFixed() ?? null, unitPrice, quoteUnitFactor, fxRate, fxObservedAt: currency === 'USD' ? null : fx?.observedAt ?? null, fxDataDate: currency === 'USD' ? null : fx?.dataDate ?? null, currency, priceObservedAt, stale,
+    valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale,
     priceKind: (position.source === 'debank' ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
     source: (position.source === 'debank' ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,

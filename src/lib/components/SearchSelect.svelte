@@ -3,11 +3,12 @@
   import EntityIcon from './EntityIcon.svelte';
   import CurrencyFlags from './CurrencyFlags.svelte';
 
-  let { label, value = $bindable(), options, onchange, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue }: {
+  let { label, value = $bindable(), options, onchange, onquery, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue }: {
     label: string;
     value: T;
     options: { value: string; label: string; iconUrl?: string | null; chainId?: string; currency?: string }[];
     onchange?: (value: T) => void;
+    onquery?: (query: string) => void;
     disabled?: boolean;
     required?: boolean;
     placeholder?: string;
@@ -20,7 +21,7 @@
   let input = $state<HTMLInputElement | null>(null);
   let multiple = $derived(Array.isArray(value));
   let sorted = $derived([...options].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base', numeric: true })));
-  let filtered = $derived(sorted.filter((option) => option.label.toLowerCase().includes(query.toLowerCase().trim())));
+  let filtered = $derived(onquery ? sorted : sorted.filter((option) => option.label.toLowerCase().includes(query.toLowerCase().trim())));
   let selected = $derived(sorted.filter((option) => Array.isArray(value) ? value.includes(option.value) : option.value === value));
   let neutral = $derived(resetValue ?? (multiple ? [] : options.find(option => ['', 'all', 'none'].includes(option.value))?.value));
   let canReset = $derived(!disabled && neutral !== undefined && (Array.isArray(value) ? value.length > 0 : value !== neutral));
@@ -45,7 +46,7 @@
     <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency)} class:has-reset={canReset}>
       {#if selectedIcon}<span class="select-leading-icon">{@render optionIcon(selectedIcon)}</span>{/if}
       <Combobox.Input {id} bind:ref={input} {placeholder} aria-label={label} {required} autocomplete="off"
-        onclick={() => open = true} oninput={(event) => { query = event.currentTarget.value; open = true; }}>
+        onclick={() => open = true} oninput={(event) => { query = event.currentTarget.value; onquery?.(query); open = true; }}>
         {#snippet child({ props })}<input {...props} value={open ? query : selectedLabel} />{/snippet}
       </Combobox.Input>
       {#if canReset}<button type="button" class="select-reset" aria-label={`Reset ${label.toLowerCase()}`} onclick={() => { update(neutral as T); query = ''; open = false; }}>×</button>{/if}

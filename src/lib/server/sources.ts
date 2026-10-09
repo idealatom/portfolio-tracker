@@ -12,7 +12,7 @@ export class SourceError extends Error {
   constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
 }
 
-function retryAfter(response: Response, now: Date): string | null {
+export function retryAfter(response: Response, now: Date): string | null {
   const value = response.headers.get('retry-after');
   const timestamp = value && /^\d+(?:\.\d+)?$/.test(value) ? now.getTime() + Number(value) * 1000 : Date.parse(value ?? '');
   return Number.isFinite(timestamp) && timestamp > now.getTime() && timestamp < 8.64e15 ? new Date(timestamp).toISOString() : null;

@@ -1,9 +1,25 @@
-import { formatMoney } from '#lib/domain/index.ts';
-import type { PortfolioSettings, ValuedItem } from '#lib/domain/types.ts';
+import { aggregatePrecision, Decimal, formatMoney } from '#lib/domain/index.ts';
+import type { AssetType, PortfolioSettings, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 
-export const assetLabels = { crypto: 'Crypto', equity: 'Equities', fund: 'Funds & ETFs', cash: 'Cash', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
+export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
 export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
 export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
+
+export function assetCategory(type: AssetType | 'deposits' | 'unallocated') {
+  return type === 'fund' ? 'equity' : type;
+}
+
+export function combineStockGroups(groups: ValuationGroup[]) {
+  const stocks = groups.filter(group => group.key === 'equity' || group.key === 'fund');
+  if (!stocks.length) return groups;
+  const merged = { ...stocks[0], key: 'equity', label: assetLabels.equity,
+    valueUsd: stocks.reduce((sum, group) => sum.plus(group.valueUsd), new Decimal(0)).toFixed(),
+    sharePercent: stocks.some(group => group.sharePercent === null) ? null : stocks.reduce((sum, group) => sum.plus(group.sharePercent!), new Decimal(0)).toFixed(),
+    missingCount: stocks.reduce((sum, group) => sum + group.missingCount, 0),
+    ...(stocks.length > 1 ? aggregatePrecision(stocks) : {})
+  };
+  return groups.flatMap(group => group === stocks[0] ? [merged] : stocks.includes(group) ? [] : [group]);
+}
 
 export function dateTime(value: string | null | undefined, settings: Partial<PortfolioSettings> = {}) {
   return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: settings.timezone ?? 'UTC', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23' }).format(new Date(value)) : 'Not available';

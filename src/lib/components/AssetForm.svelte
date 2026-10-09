@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
-  import { validatePosition } from '#lib/domain/index.ts';
+  import { onDestroy, untrack } from 'svelte';
+  import { Decimal, evaluatePosition, formatMoney, validatePosition } from '#lib/domain/index.ts';
   import type { Position, PortfolioData, AssetType } from '#lib/domain/types.ts';
   import { chains, currencies } from '#lib/catalog.ts';
-  import { assetLabels, dateInput, modeLabels, englishValidation } from './display';
+  import { assetCategory, assetLabels, dateInput, modeLabels, englishValidation } from './display';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
+  import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
@@ -23,20 +25,70 @@
   let cash = $derived(draft.assetType === 'cash' || draft.kind === 'bank_deposit');
   let instruments = $derived(data.instruments.filter((item) => item.assetType === draft.assetType));
   let selectedInstrument = $derived(data.instruments.find((item) => item.id === draft.instrumentId));
+  let stock = $derived(assetCategory(draft.assetType) === 'equity');
+  let automaticStock = $derived(stock && draft.valuationMode === 'market');
+  let stockResults = $state<StockSearchResult[]>([]);
+  let searching = $state(false);
+  let loadingQuote = $state(false);
+  let stockError = $state('');
+  let searchTimer: ReturnType<typeof setTimeout>;
+  let searchRequest = 0;
+  let quoteRequest = 0;
+  let stockOptions = $derived([
+    ...(selectedInstrument && !stockResults.some(item => item.symbol === selectedInstrument?.providerId) ? [{ value: selectedInstrument.providerId ?? selectedInstrument.symbol, label: `${selectedInstrument.symbol} · ${selectedInstrument.name} · ${selectedInstrument.exchange ?? selectedInstrument.currency}` }] : []),
+    ...stockResults.map(item => ({ value: item.symbol, label: `${item.symbol} · ${item.name} · ${item.exchange ?? 'Exchange unavailable'}` }))
+  ]);
+  let stockPrice = $derived(automaticStock && selectedInstrument ? evaluatePosition({ ...draft, quantity: '1' }, data.instruments, data.quotes) : null);
+  onDestroy(() => { clearTimeout(searchTimer); searchRequest++; quoteRequest++; });
+
+  function searchStocks(query: string) {
+    clearTimeout(searchTimer);
+    const request = ++searchRequest;
+    stockError = '';
+    stockResults = [];
+    searching = !!query.trim();
+    if (!query.trim()) return;
+    searchTimer = setTimeout(async () => {
+      try { const results = await portfolio.searchStocks(query.trim()); if (request === searchRequest) stockResults = results; }
+      catch (cause) { if (request === searchRequest) stockError = cause instanceof Error ? cause.message : 'Search is unavailable. Try again.'; }
+      finally { if (request === searchRequest) searching = false; }
+    }, 250);
+  }
+
+  async function selectStock(symbol: string) {
+    const request = ++quoteRequest;
+    draft.instrumentId = null;
+    draft.privateInstrument = undefined;
+    stockError = '';
+    loadingQuote = true;
+    try {
+      const item = await portfolio.loadStock(symbol);
+      if (request !== quoteRequest) return;
+      draft.instrumentId = item.id;
+      draft.assetType = item.assetType;
+      draft.name = item.name;
+      draft.currency = item.currency;
+    } catch (cause) { if (request === quoteRequest) stockError = cause instanceof Error ? cause.message : 'The quote could not be loaded. Try again.'; }
+    finally { if (request === quoteRequest) loadingQuote = false; }
+  }
 
   function setType(value: string) {
+    quoteRequest++; searchRequest++; clearTimeout(searchTimer);
+    stockResults = []; stockError = ''; searching = false; loadingQuote = false;
     draft.kind = value === 'deposits' ? 'bank_deposit' : value === 'defi' ? 'defi' : 'standard';
     draft.assetType = value === 'deposits' ? 'cash' : value === 'defi' ? 'crypto' : value as AssetType;
     draft.instrumentId = null;
     draft.privateInstrument = undefined;
     privateIdentity = ['equity', 'fund'].includes(value) ? 'equity' : value === 'crypto' ? 'provider' : 'generic';
     draft.chainId = null; draft.protocol = null; draft.pool = null; draft.breakdown = undefined;
-    draft.valuationMode = draft.assetType === 'cash' ? 'fx' : draft.kind === 'defi' ? 'manual_total' : 'manual_price';
+    draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' ? 'manual_total' : 'manual_price';
+    if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = null;
   }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault(); error = '';
+    if (automaticStock && (!draft.instrumentId || loadingQuote)) { error = 'Select a ticker and wait for its price.'; return; }
     const next: Position = { ...draft, currency: draft.currency.toUpperCase().trim(), observedAt: new Date(observed + 'Z').toISOString(), priceObservedAt: new Date(observed + 'Z').toISOString(), unlockAt: unlock ? new Date(unlock + 'T00:00:00Z').toISOString() : null, quantity: draft.valuationMode === 'manual_total' ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !draft.instrumentId && !cash && privateIdentity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name: draft.name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: privateIdentity === 'provider' ? 'coingecko' : null, providerId: privateIdentity === 'provider' ? providerId.trim() : null, exchange: privateIdentity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(privateIdentity) ? draft.chainId : null, contractAddress: privateIdentity === 'erc20' ? contract.trim() : null, native: privateIdentity === 'native', iconUrl: null } : undefined };
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
@@ -44,11 +96,30 @@
   }
 </script>
 
+{#snippet currencySelect()}
+  <SearchSelect label="Currency" bind:value={draft.currency} resetValue={automaticStock ? selectedInstrument?.currency ?? 'USD' : 'USD'} required options={currencies.map(currency => ({ value: currency.code, label: `${currency.code} · ${currency.name}`, currency: currency.code }))} />
+{/snippet}
+{#snippet directionSelect()}
+  <SearchSelect label="Direction" bind:value={draft.direction} options={[{ value: 'asset', label: 'Asset' }, { value: 'liability', label: 'Liability / debt' }]} />
+{/snippet}
+
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
   <div class="form-grid">
     <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
-    <SearchSelect label="Asset type" value={draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : draft.assetType} onchange={setType} options={[...Object.entries(assetLabels).filter(([value]) => value !== 'unallocated').map(([value, label]) => ({ value, label })), { value: 'defi', label: 'DeFi position' }]} />
+    <SearchSelect label="Asset type" value={draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : assetCategory(draft.assetType)} onchange={setType} options={[...Object.entries(assetLabels).filter(([value]) => value !== 'unallocated').map(([value, label]) => ({ value, label })), { value: 'defi', label: 'DeFi position' }]} />
   </div>
+  {#if automaticStock}
+    {#if draft.direction === 'liability' || position?.direction === 'liability'}{@render directionSelect()}{/if}
+    <SearchSelect label="Ticker or company" value={selectedInstrument?.providerId ?? selectedInstrument?.symbol ?? ''} options={stockOptions} onquery={searchStocks} onchange={selectStock} required disabled={offline} placeholder="Search ticker or company name" />
+    {#if searching || loadingQuote}<p class="muted" role="status">{loadingQuote ? 'Loading the latest price…' : 'Searching…'}</p>{/if}
+    {#if stockError}<p class="form-error" role="alert">{stockError}</p>{/if}
+    <div class="form-grid">
+      <label>Amount<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" /></label>
+      {@render currencySelect()}
+    </div>
+    {#if selectedInstrument}<div class="notice"><strong>Price: {stockPrice?.unitPrice != null ? formatMoney(new Decimal(stockPrice.unitPrice).times(stockPrice.quoteUnitFactor).toFixed(), draft.currency) : 'Unavailable'}</strong><p>Latest available market quote. Prices may be delayed.{#if stockPrice?.stale} The quote is older than one day.{/if}</p></div>{/if}
+  {:else}
+  {#if stock}<p class="notice">This holding uses a manual valuation. <button type="button" class="text-link" onclick={() => { draft.valuationMode = 'market'; draft.instrumentId = null; }}>Choose a ticker for automatic prices</button></p>{/if}
   <label>Asset name<input bind:value={draft.name} required maxlength="160" placeholder={cash ? 'Checking balance' : 'Asset or strategy name'} /></label>
   {#if !cash && draft.kind !== 'defi'}
     <SearchSelect label="Instrument" value={draft.instrumentId ?? ''} onchange={(value) => { draft.instrumentId = value || null; if (!draft.instrumentId) { if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price'; privateIdentity = draft.assetType === 'crypto' ? 'provider' : ['equity', 'fund'].includes(draft.assetType) ? 'equity' : 'generic'; } const item = data.instruments.find((i) => i.id === draft.instrumentId); if (item) { draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name) draft.name = item.name; } }} options={[{ value: '', label: 'Private manually valued asset' }, ...instruments.map((item) => ({ value: item.id, label: `${item.name} · ${item.symbol} · ${item.exchange ?? item.chainId ?? item.provider ?? 'Recorded metadata'} · ${item.currency}` }))]} />
@@ -65,8 +136,8 @@
     {/if}
   {/if}
   <div class="form-grid">
-    <SearchSelect label="Direction" bind:value={draft.direction} options={[{ value: 'asset', label: 'Asset' }, { value: 'liability', label: 'Liability / debt' }]} />
-    <SearchSelect label="Currency" bind:value={draft.currency} resetValue="USD" required options={currencies.map(currency => ({ value: currency.code, label: `${currency.code} · ${currency.name}`, currency: currency.code }))} />
+    {@render directionSelect()}
+    {@render currencySelect()}
   </div>
   {#if cash}
     <label>Confirmed balance<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0.00" /><small>Converted using the shared FX rate. A missing rate leaves this balance unvalued.</small></label>
@@ -76,15 +147,16 @@
     {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<input bind:value={draft.manualUnitPrice} required inputmode="decimal" placeholder="0.00" /></label>{/if}
     {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<input bind:value={draft.manualTotalValue} required inputmode="decimal" placeholder="0.00" /><small>Enter the total, not a unit price. Debt is entered as a positive amount.</small></label>{/if}
   {/if}
+  {/if}
   {#if draft.kind === 'defi'}
     <div class="form-grid"><label>Network / chain ID<input bind:value={draft.chainId} placeholder="1" /></label><label>Protocol<input bind:value={draft.protocol} required placeholder="Aave" /></label></div>
     <label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>
     <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<input value={draft.breakdown?.[field.key] ?? ''} inputmode="decimal" placeholder="Not provided" oninput={(event) => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = event.currentTarget.value || null; }} /></label>{/each}<p class="muted">These values explain the net position and are not added to it.</p></div></details>
   {/if}
-  <label>Balance confirmed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>
+  {#if !automaticStock}<label>Balance confirmed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>{/if}
   {#if draft.kind === 'bank_deposit'}<p class="notice">Enter the confirmed deposit balance. Future or unpaid interest is not added automatically.</p>{/if}
   <details class="form-details"><summary>Notes & withdrawal information</summary><div class="form-stack"><label>Note<textarea bind:value={draft.note} rows="3" maxlength="4000" placeholder="Optional context for this observation"></textarea></label><label>{draft.kind === 'bank_deposit' ? 'Maturity date' : 'Unlock date'}<input type="date" bind:value={unlock} /></label><label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label></div></details>
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline}>{busy ? 'Saving…' : position ? 'Save changes' : 'Add asset'}</button></div>
+  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || loadingQuote || (automaticStock && !draft.instrumentId)}>{busy ? 'Saving…' : position ? 'Save changes' : 'Add asset'}</button></div>
 </form>

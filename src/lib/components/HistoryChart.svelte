@@ -3,7 +3,7 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot } from '#lib/domain/types.ts';
-  import { assetLabels, dateTime, estimateMoney } from './display';
+  import { assetLabels, combineStockGroups, dateTime, estimateMoney } from './display';
   import SearchSelect from './SearchSelect.svelte';
   let { snapshots, settings, detailed = false, positionId, accountId, historyStartedAt, onrange }: { snapshots: Snapshot[]; settings: PortfolioSettings; detailed?: boolean; positionId?: string; accountId?: string; historyStartedAt?: string | null; onrange?: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
   let container: HTMLDivElement;
@@ -27,7 +27,8 @@
         return item ? { ...point, valueUsd: item.valueUsd ?? '0', unavailable: item.valueUsd === null, precision: item.precision, roundingErrorUsd: item.roundingErrorUsd, quality: item.valueUsd === null ? 'partial' : item.stale ? 'mixed' : 'complete' } : null;
       }
       if (accountId || category !== 'all') {
-        const group = (point.summaries?.[accountId ? 'accounts' : 'categories'] ?? groupValuation(point, accountId ? 'account' : 'category')).find((group) => group.key === (accountId ?? category));
+        const groups = point.summaries?.[accountId ? 'accounts' : 'categories'] ?? groupValuation(point, accountId ? 'account' : 'category');
+        const group = (accountId ? groups : combineStockGroups(groups)).find((group) => group.key === (accountId ?? category));
         return group ? { ...point, valueUsd: group.valueUsd, precision: group.precision, roundingErrorUsd: group.roundingErrorUsd, quality: group.missingCount ? 'partial' : point.quality } : null;
       }
       return point;

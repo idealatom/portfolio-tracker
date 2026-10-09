@@ -1,0 +1,43 @@
+import { test, expect } from '@playwright/test';
+import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
+
+test('account rows use balance observation times and keep wallet details and confirmation accessible', async ({ page }, testInfo) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const bank: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Everyday bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: '2026-10-09T16:00:00Z', observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
+  const wallet: Account = { ...bank, id: '00000000-0000-4000-8000-000000000003', name: 'Public wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'account_total', totalValueUsd: '125', totalObservedAt: '2026-10-08T07:00:00Z', detailComplete: false, observationId: 'wallet-observation' };
+  const balance: Position = { id: '00000000-0000-4000-8000-000000000004', ownerId, accountId: bank.id, instrumentId: null, name: 'Current balance', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '50', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-08T08:00:00Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const data: PortfolioData = {
+    accounts: [bank, wallet],
+    positions: [balance, { ...balance, id: '00000000-0000-4000-8000-000000000005', observedAt: '2026-10-09T08:00:00Z' }, { ...balance, id: '00000000-0000-4000-8000-000000000006', observedAt: '2026-10-09T17:00:00Z', closed: true }],
+    observations: [{ id: 'wallet-observation', ownerId, accountId: wallet.id, positionId: null, source: 'manual', observedAt: '2026-10-08T12:00:00Z', fetchedAt: '2026-10-09T18:00:00Z', sourceAge: null, parserVersion: 'fixture', totalValueUsd: '125', detailComplete: false }],
+    instruments: [], quotes: [], snapshots: [], settings: { timezone: 'Asia/Dubai', timeFormat: '12h', observationStartedAt: null }
+  };
+  await page.goto('/accounts');
+  await page.evaluate((state) => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  const bankRow = page.locator('.account-row').filter({ has: page.getByRole('button', { name: bank.name, exact: true }) });
+  const walletRow = page.locator('.account-row').filter({ has: page.getByRole('button', { name: wallet.name, exact: true }) });
+  await expect(bankRow.locator('time')).toHaveAttribute('datetime', '2026-10-09T08:00:00Z');
+  await expect(walletRow.locator('time')).toHaveAttribute('datetime', '2026-10-08T12:00:00Z');
+  await expect(bankRow.locator('time')).toHaveAttribute('title', /Oct 9, 2026.*12:00\s*PM/);
+  await expect(walletRow.locator('time')).toHaveAttribute('title', /Oct 8, 2026.*4:00\s*PM/);
+  await expect(walletRow).toContainText('Partial breakdown');
+  await expect(page.getByRole('button', { name: /Add wallet/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /DeBank/ })).toHaveCount(0);
+  const details = page.getByRole('button', { name: `Details for ${wallet.name}`, exact: true });
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
+  await details.focus();
+  await details.press('Enter');
+  await expect(details).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('link', { name: /DeBank/ })).toHaveAttribute('href', `https://debank.com/profile/${wallet.address}`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('accounts-list.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Confirm value manually', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Account name', { exact: true })).toHaveValue(wallet.name);
+  await expect(dialog.getByLabel('Net value (USD)', { exact: false })).toHaveValue('125');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(walletRow.locator('time')).toHaveAttribute('datetime', '2026-10-08T12:00:00Z');
+  await details.click();
+  await expect(page.getByRole('link', { name: /DeBank/ })).toHaveCount(0);
+});

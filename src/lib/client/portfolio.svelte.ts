@@ -2,7 +2,8 @@ import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
-import type { PortfolioData, PortfolioSettings } from '#lib/domain/types.ts';
+import type { PortfolioData, PortfolioSettings, Instrument, Quote } from '#lib/domain/types.ts';
+import type { StockSearchResult } from '#lib/server/stocks.ts';
 
 const environment = publicEnv as Record<string, string | undefined>;
 const url = environment.PUBLIC_SUPABASE_URL;
@@ -137,6 +138,26 @@ export const portfolio = new class {
     if (!this.session) return [];
     const response = await this.request('read', { from: from ?? '1970-01-01T00:00:00.000Z', ...(to ? { to } : {}), historyDetails: details });
     return (response.state as PortfolioData | null)?.snapshots ?? [];
+  }
+
+  async searchStocks(query: string): Promise<StockSearchResult[]> {
+    if (this.demo) return (this.data?.instruments ?? []).filter(item => ['equity', 'fund'].includes(item.assetType) && `${item.symbol} ${item.name}`.toLowerCase().includes(query.toLowerCase())).map(item => ({ symbol: item.providerId ?? item.symbol, name: item.name, exchange: item.exchange, assetType: item.assetType as 'equity' | 'fund' }));
+    return (await this.request('search_stocks', { query })).stocks;
+  }
+
+  async loadStock(symbol: string): Promise<Instrument> {
+    let result: { instrument: Instrument; quote: Quote };
+    if (this.demo) {
+      const instrument = this.data?.instruments.find(item => item.providerId === symbol && ['equity', 'fund'].includes(item.assetType));
+      const quote = this.data?.quotes.find(item => item.instrumentId === instrument?.id && item.kind !== 'fx');
+      if (!instrument || !quote) throw new Error('This demo has no quote for that ticker.');
+      result = { instrument, quote };
+    } else result = await this.request('stock_quote', { symbol });
+    if (!this.data) throw new Error('Sign in to continue.');
+    const current = this.data.quotes.find(item => item.id === result.quote.id);
+    const quote = current && Date.parse(current.observedAt) > Date.parse(result.quote.observedAt) ? current : result.quote;
+    this.data = { ...this.data, instruments: [...this.data.instruments.filter(item => item.id !== result.instrument.id), result.instrument], quotes: [...this.data.quotes.filter(item => item.id !== quote.id), quote] };
+    return result.instrument;
   }
 
   async loadOperatorStatus() {

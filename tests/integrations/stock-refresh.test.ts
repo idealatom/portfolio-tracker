@@ -1,0 +1,249 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Instrument, Position, Quote } from '../../src/lib/domain/types.ts';
+import type { Rpc, StoredPortfolio } from '../../src/lib/server/api.ts';
+import { runRefresh } from '../../src/lib/server/refresh.ts';
+
+const owner = '11111111-1111-4111-8111-111111111111';
+const accountId = '22222222-2222-4222-8222-222222222222';
+const now = '2026-10-10T12:00:00.000Z';
+const config = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'private', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron' };
+const instrument = (symbol: string): Instrument => ({ id: `yahoo:${symbol}`, assetType: 'equity', name: symbol, symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'yahoo', providerId: symbol, exchange: 'NMS', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null });
+
+function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = owner) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now);
+  const saved: StoredPortfolio = {
+    accounts: [{ id: accountId, ownerId: portfolioOwner, name: 'Broker', kind: 'broker', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 1 }],
+    instruments: symbols.map(instrument),
+    positions: symbols.map((symbol, index): Position => ({ id: `position-${index}`, ownerId: portfolioOwner, accountId, instrumentId: `yahoo:${symbol}`, name: symbol, assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '2', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-01T00:00:00.000Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 })),
+    quotes: symbols.map(symbol => ({ id: `yahoo:${symbol}`, instrumentId: `yahoo:${symbol}`, currency: 'USD', price: '100', kind: 'delayed', source: 'Yahoo Finance', observedAt: '2026-10-08T20:00:00.000Z', fetchedAt: '2026-10-08T21:00:00.000Z', dataDate: null, stale: true })),
+    observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 1
+  };
+  const writes: { name: string; params: Record<string, unknown> }[] = [];
+  const requested: string[] = [];
+  let cursor = 0;
+  const controls = { fxClaimed: false, browserReason: 'frequency' };
+  const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
+    if (name === 'get_portfolio') return structuredClone(saved) as T;
+    if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', cursor } as T;
+    if (name === 'claim_quote_refresh') return controls.fxClaimed as T;
+    writes.push({ name, params });
+    if (name === 'finish_refresh') cursor = params.p_cursor as number;
+    if (name === 'reserve_browser_attempt') return { status: 'deferred', reason: controls.browserReason } as T;
+    if (name === 'store_quotes') for (const quote of params.p_quotes as Quote[]) {
+      const index = saved.quotes.findIndex(row => row.id === quote.id);
+      if (index >= 0) saved.quotes[index] = quote; else saved.quotes.push(quote);
+    }
+    return {} as T;
+  };
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'api.frankfurter.dev') return Response.json([]);
+    const symbol = decodeURIComponent(url.pathname.split('/').at(-1)!);
+    requested.push(symbol);
+    return provider ? provider(input, init) : Response.json({ chart: { result: [{ meta: { symbol, instrumentType: 'EQUITY', longName: symbol, currency: 'USD', exchangeName: 'NMS', regularMarketPrice: 150, regularMarketTime: Date.parse('2026-10-09T20:00:00.000Z') / 1000 } }], error: null } });
+  };
+  return { saved, writes, requested, controls,
+    addWallets: () => saved.accounts.push(...[1, 2].map(index => ({ ...saved.accounts[0], id: `wallet-${index}`, kind: 'evm' as const, address: '0x' + String(index).repeat(40), source: 'debank' as const }))),
+    browserAttempts: () => writes.filter(write => write.name === 'reserve_browser_attempt').map(write => write.params.p_account_id),
+    run: (trigger: 'manual' | 'open' | 'cron' = 'manual', options: { accountId?: string } = {}) => runRefresh(portfolioOwner, trigger, options, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, transport) };
+}
+
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe('held stock refresh', () => {
+  it('refreshes one quote per held symbol, then snapshots updated values without confirming holdings', async () => {
+    const h = harness();
+    h.saved.positions.push({ ...h.saved.positions[0], id: 'duplicate-position' });
+    const before = structuredClone(h.saved.positions);
+    expect((await h.run()).status).toBe('complete');
+    expect(h.requested).toEqual(['AAPL']);
+    expect(h.saved.quotes[0]).toMatchObject({ price: '150', observedAt: '2026-10-09T20:00:00.000Z', fetchedAt: now });
+    const commit = h.writes.find(write => write.name === 'commit_portfolio')!;
+    expect(commit.params.p_snapshot).toMatchObject({ valueUsd: '600' });
+    expect((commit.params.p_state as StoredPortfolio).positions).toEqual(before);
+  });
+
+  it('does not publish private restored metadata when refreshing its canonical stock quote', async () => {
+    const h = harness();
+    h.saved.instruments[0].name = 'Private investment name';
+    h.saved.instruments[0].iconUrl = 'https://private.example/secret.png';
+    await h.run();
+    expect(h.writes.find(write => write.name === 'store_quotes')?.params.p_instruments).toEqual([instrument('AAPL')]);
+    expect(h.saved.instruments[0].name).toBe('Private investment name');
+  });
+
+  it('excludes closed, archived, manual-price and non-Yahoo holdings', async () => {
+    const h = harness(['CLOSED', 'MANUAL', 'OTHER', 'ARCHIVED']);
+    h.saved.positions[0].closed = true;
+    h.saved.positions[1].valuationMode = 'manual_price';
+    h.saved.instruments[2].provider = 'other';
+    h.saved.accounts.push({ ...h.saved.accounts[0], id: 'archived-account', archived: true });
+    h.saved.positions[3].accountId = 'archived-account';
+    await h.run();
+    expect(h.requested).toEqual([]);
+    expect(h.writes.some(write => write.name === 'store_quotes' || write.name === 'commit_portfolio')).toBe(false);
+  });
+
+  it.each(['manual', 'open', 'cron'] as const)('skips freshly fetched quotes during %s refresh', async (trigger) => {
+    const h = harness();
+    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 30_000).toISOString();
+    await h.run(trigger);
+    expect(h.requested).toEqual([]);
+  });
+
+  it('allows manual retry after a minute while open refresh waits six hours', async () => {
+    const h = harness();
+    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 120_000).toISOString();
+    await h.run('open');
+    expect(h.requested).toEqual([]);
+    await h.run('manual');
+    expect(h.requested).toEqual(['AAPL']);
+  });
+
+  it('retains prior prices and timestamps on provider failure', async () => {
+    const h = harness(['AAPL'], async () => new Response('private upstream', { status: 403 }));
+    const before = structuredClone(h.saved.quotes);
+    const result = await h.run();
+    expect(result).toMatchObject({ status: 'partial', errors: [{ source: 'equity', symbol: 'AAPL', code: 'stock_unavailable' }] });
+    expect(h.saved.quotes).toEqual(before);
+    expect(h.writes.some(write => write.name === 'store_quotes' || write.name === 'commit_portfolio')).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('private upstream');
+  });
+
+  it('keeps newer stored observations and refuses changed identity', async () => {
+    const h = harness(['AAPL', 'MSFT']);
+    h.saved.quotes[0].observedAt = '2026-10-10T11:00:00.000Z';
+    h.saved.instruments[1].currency = 'EUR';
+    const before = structuredClone(h.saved.quotes);
+    const result = await h.run();
+    expect(result).toMatchObject({ status: 'partial', errors: [{ source: 'equity', symbol: 'MSFT', code: 'stock_identity_changed' }] });
+    expect(h.saved.quotes).toEqual(before);
+    expect(h.writes.some(write => write.name === 'store_quotes')).toBe(false);
+  });
+
+  it('limits requests to twelve oldest held symbols and four concurrent calls', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const h = harness(Array.from({ length: 16 }, (_, i) => `STOCK${i}`), async () => {
+      maxActive = Math.max(maxActive, ++active);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      active--;
+      return new Response('', { status: 503 });
+    });
+    await h.run();
+    expect(h.requested).toHaveLength(12);
+    expect(maxActive).toBeLessThanOrEqual(4);
+  });
+
+  it('aborts slow provider calls at the overall budget and starts no later batch', async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => timeout(ms === 20_000 ? 20 : ms));
+    let aborted = 0;
+    const h = harness(Array.from({ length: 12 }, (_, i) => `STOCK${i}`), async (_input, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener('abort', () => { aborted++; reject(init!.signal!.reason); }, { once: true });
+    }));
+    const result = await h.run();
+    expect(h.requested).toHaveLength(4);
+    expect(aborted).toBe(4);
+    expect(result.status).toBe('partial');
+    expect(h.writes.some(write => write.name === 'store_quotes')).toBe(false);
+  });
+
+  it('updates remaining symbols on the next invocation after the first twelve are cached', async () => {
+    const h = harness(Array.from({ length: 16 }, (_, i) => `STOCK${i}`));
+    await h.run('open');
+    expect(h.requested).toHaveLength(12);
+    await h.run('open');
+    expect(h.requested).toHaveLength(16);
+    expect(new Set(h.requested).size).toBe(16);
+  });
+
+  it('does not start a browser attempt during stock quote work', async () => {
+    const h = harness();
+    h.saved.accounts.push({ ...h.saved.accounts[0], id: 'wallet', kind: 'evm', address: '0x' + '1'.repeat(40), source: 'debank' });
+    await h.run('cron');
+    expect(h.writes.some(write => write.name === 'reserve_browser_attempt')).toBe(false);
+  });
+
+  it('alternates failed stocks with deferred wallets and keeps rotating across multiple wallets', async () => {
+    const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
+    h.addWallets();
+    for (let index = 0; index < 6; index++) await h.run('cron');
+    expect(h.requested).toEqual(['AAPL', 'AAPL', 'AAPL']);
+    expect(h.browserAttempts()).toEqual(['wallet-1', 'wallet-2', 'wallet-1']);
+  });
+
+  it('keeps a pending browser turn through an open refresh and an FX-only pass', async () => {
+    const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
+    h.addWallets();
+    await h.run('cron');
+    await h.run('open');
+    expect(h.browserAttempts()).toEqual([]);
+    h.controls.fxClaimed = true;
+    await h.run('cron');
+    expect(h.browserAttempts()).toEqual([]);
+    h.controls.fxClaimed = false;
+    await h.run('cron');
+    expect(h.browserAttempts()).toEqual(['wallet-1']);
+  });
+
+  it('allows an explicit wallet refresh and resumes the normal stock and wallet rotation', async () => {
+    const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
+    h.addWallets();
+    await h.run('manual', { accountId: 'wallet-2' });
+    expect(h.browserAttempts()).toEqual(['wallet-2']);
+    expect(h.requested).toEqual([]);
+    await h.run('cron');
+    await h.run('cron');
+    expect(h.requested).toEqual(['AAPL']);
+    expect(h.browserAttempts()).toEqual(['wallet-2', 'wallet-1']);
+  });
+
+  it('preserves the pending wallet turn when an unrelated manual account cannot be refreshed', async () => {
+    const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
+    h.addWallets();
+    await h.run('cron');
+    await h.run('manual', { accountId });
+    await h.run('cron');
+    expect(h.requested).toEqual(['AAPL']);
+    expect(h.browserAttempts()).toEqual(['wallet-1']);
+  });
+
+  it('keeps quote turns available while browser quota is deferred', async () => {
+    const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
+    h.addWallets();
+    h.controls.browserReason = 'quota_deferred';
+    for (let index = 0; index < 4; index++) await h.run('cron');
+    expect(h.requested).toEqual(['AAPL', 'AAPL']);
+    expect(h.browserAttempts()).toEqual(['wallet-1', 'wallet-1']);
+  });
+
+  it('continues with the remaining active wallet when the account list changes', async () => {
+    const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
+    h.addWallets();
+    await h.run('cron');
+    await h.run('cron');
+    h.saved.accounts.find(account => account.id === 'wallet-1')!.archived = true;
+    await h.run('cron');
+    await h.run('cron');
+    expect(h.browserAttempts()).toEqual(['wallet-1', 'wallet-2']);
+  });
+
+  it('keeps alternation independent between owners', async () => {
+    const fail: typeof fetch = async () => new Response('', { status: 503 });
+    const first = harness(['AAPL'], fail);
+    const second = harness(['MSFT'], fail, '33333333-3333-4333-8333-333333333333');
+    first.addWallets();
+    second.addWallets();
+    await first.run('cron');
+    await second.run('cron');
+    expect(first.requested).toEqual(['AAPL']);
+    expect(second.requested).toEqual(['MSFT']);
+    await first.run('cron');
+    expect(first.browserAttempts()).toEqual(['wallet-1']);
+    expect(second.browserAttempts()).toEqual([]);
+    await second.run('cron');
+    expect(second.browserAttempts()).toEqual(['wallet-1']);
+  });
+});

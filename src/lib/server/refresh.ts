@@ -4,11 +4,12 @@ import type { Observation, Position } from '../domain/types.ts';
 import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
 import { RequestError } from '../shared/operations.ts';
+import { fetchStock, stockQuoteForPortfolio } from './stocks.ts';
 
 export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | 'open', options: { accountId?: string; dailyDue?: boolean }, rpc: Rpc, config: ServerConfig, transport: typeof fetch = fetch): Promise<Record<string, unknown>> {
   const lease = await rpc<{ status: string; runId: string; leaseToken: string; cursor?: number; nextAvailableAt?: string }>('acquire_refresh', { p_owner_id: ownerId, p_trigger: trigger });
   if (lease.status !== 'acquired') return { status: lease.status, runId: lease.runId, nextAvailableAt: lease.nextAvailableAt };
-  const errors: { source: string; code: string; accountId?: string; retryAfter?: string | null }[] = [];
+  const errors: { source: string; code: string; accountId?: string; symbol?: string; retryAfter?: string | null }[] = [];
   let cursor = lease.cursor ?? 0;
   let changed = false;
   let nextAvailableAt: string | undefined;
@@ -16,9 +17,23 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
   try {
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
     if (options.accountId && !initial.accounts.some((account) => account.id === options.accountId && !account.archived)) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
+    const accounts = initial.accounts.filter(account => account.kind === 'evm' && !account.archived && account.source === 'debank').sort((left, right) => left.id.localeCompare(right.id));
+    // The low cursor bit reserves a browser turn so failing quotes cannot starve wallets.
+    const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
+    const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
+    const activeAccounts = new Set(initial.accounts.filter(account => !account.archived).map(account => account.id));
+    const held = new Set(initial.positions.filter(position => !position.closed && position.valuationMode === 'market'
+      && activeAccounts.has(position.accountId) && position.quantity !== null && new Decimal(position.quantity).gt(0)).map(position => position.instrumentId));
+    const fetchedAt = new Map(initial.quotes.map(quote => [quote.instrumentId, Date.parse(quote.fetchedAt) || 0]));
+    const stocks = options.accountId || browserTurn ? [] : [...new Map(initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'yahoo'
+      && instrument.providerId && instrument.id === `yahoo:${instrument.providerId}` && (instrument.assetType === 'equity' || instrument.assetType === 'fund')
+      && Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= (trigger === 'manual' ? 60_000 : 6 * 3_600_000))
+      .map(instrument => [instrument.providerId!, instrument])).values()]
+      .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0)).slice(0, 12);
     // Separate quote and browser invocations keep the complete scheduled request within its 70-second budget.
     const fxClaimed = !options.accountId && await rpc<boolean>('claim_quote_refresh', { p_source: 'fx' });
-    if (fxClaimed) {
+    if (stocks.length && accounts.length) cursor = walletIndex * 2 + 1;
+    await Promise.all([fxClaimed && (async () => {
       try {
         const quotes = await fetchFx(currencies.map((currency) => currency.code), transport);
         if (quotes.length) {
@@ -26,21 +41,38 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
           changed = true;
         }
       } catch (error) { errors.push({ source: 'fx', code: error instanceof SourceError ? error.code : 'fx_unavailable', retryAfter: error instanceof SourceError ? error.retryAfter : null }); }
-    }
+    })(), stocks.length > 0 && (async () => {
+      const budget = AbortSignal.timeout(20_000);
+      const stockTransport: typeof fetch = (input, init) => transport(input, { ...init, signal: AbortSignal.any(init?.signal ? [budget, init.signal] : [budget]) });
+      for (let offset = 0; offset < stocks.length && !budget.aborted; offset += 4) {
+        await Promise.all(stocks.slice(offset, offset + 4).map(async instrument => {
+          try {
+            const fetched = await fetchStock(instrument.providerId!, stockTransport);
+            const result = stockQuoteForPortfolio(fetched, initial);
+            if (result.quote !== fetched.quote) return;
+            await rpc('store_quotes', { p_quotes: [result.quote], p_instruments: [result.instrument] });
+            changed = true;
+          } catch (error) {
+            errors.push({ source: 'equity', symbol: instrument.symbol, code: error instanceof SourceError ? error.code : 'stock_unavailable', retryAfter: error instanceof SourceError ? error.retryAfter : null });
+          }
+        }));
+      }
+    })()]);
     const state = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
     const observations: Observation[] = [];
-    const accounts = initial.accounts.filter((account) => account.kind === 'evm' && !account.archived && account.source === 'debank').sort((left, right) => left.id.localeCompare(right.id));
-    const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts.length ? accounts[cursor % accounts.length] : undefined;
-    if (!fxClaimed && account && trigger !== 'open') {
+    const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts[walletIndex];
+    if (!fxClaimed && !stocks.length && account && trigger !== 'open') {
+      if (account.source === 'debank') cursor = walletIndex * 2;
       if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
       else if (!config.debankImportVerified || !config.cloudflareAccountId || !config.cloudflareApiToken) errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
       else {
+        const nextWalletCursor = (accounts.findIndex(row => row.id === account.id) + 1) * 2;
         const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id });
         if (attempt.status !== 'acquired') {
           deferred = true;
           nextAvailableAt = attempt.nextAvailableAt;
           errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
-          if (attempt.reason === 'frequency') cursor = accounts.findIndex((row) => row.id === account.id) + 1;
+          if (attempt.reason === 'frequency') cursor = nextWalletCursor;
         } else {
           const result = await fetchDeBank(account.address!, { cloudflareAccountId: config.cloudflareAccountId, apiToken: config.cloudflareApiToken, fetchImpl: transport });
           const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;
@@ -75,7 +107,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
             changed = true;
             if (!result.detail_complete) errors.push({ source: 'debank', accountId: account.id, code: 'details_incomplete' });
           } else errors.push({ source: 'debank', accountId: account.id, code: olderSource ? 'older_source_observation' : valid ? 'account_changed' : result.error_code ?? result.status });
-          cursor = accounts.findIndex((row) => row.id === account.id) + 1;
+          cursor = nextWalletCursor;
         }
       }
     }

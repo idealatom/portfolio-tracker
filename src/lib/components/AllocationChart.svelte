@@ -28,7 +28,7 @@
 
 {#snippet tooltip(segment: typeof segments[number])}
   <Tooltip.Portal><Tooltip.Content role="tooltip" class="allocation-tooltip" sideOffset={8}>
-    <span class="allocation-square" style:background={segment.color}></span><strong>{segment.group.label}</strong>
+    <span class="allocation-square" style:background={segment.color}></span><strong>{#if children}{@render children(segment.group)}{:else}{segment.group.label}{/if}</strong>
     <span>{estimateMoney(segment.group.valueUsd, segment.group)} · {segment.percent}</span>
     {#if segment.group.missingCount}<small>{segment.group.missingCount} unvalued</small>{/if}
   </Tooltip.Content></Tooltip.Portal>

@@ -198,6 +198,7 @@ test('archiving and restoring an account changes only the current composition', 
   await addAccount(page);
   await addCash(page, 'Archive reserve', '500');
   await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Details for Everyday bank', exact: true }).click();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm archive', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Everyday bank', exact: true })).toHaveCount(0);
@@ -205,6 +206,7 @@ test('archiving and restoring an account changes only the current composition', 
   await expect(page.getByText('$0.00', { exact: true }).first()).toBeVisible();
   await page.goto('/accounts');
   await page.getByLabel('Show archived accounts').check();
+  await page.getByRole('button', { name: 'Details for Everyday bank', exact: true }).click();
   await page.getByRole('button', { name: 'Restore', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();

@@ -103,7 +103,7 @@ describe('one persisted refresh coordinator', () => {
     };
     const result = await runRefresh(owner, 'cron', {}, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { throw new Error('No browser attempt allowed'); });
     expect(result.status).toBe('deferred');
-    expect(nextCursor).toBe(1);
+    expect(nextCursor).toBe(2);
     expect(result.nextAvailableAt).toBe(retryAfter);
     expect(persistedErrors).toEqual([{ source: 'debank', accountId: saved.accounts[0].id, code: 'frequency', retryAfter }]);
   });
