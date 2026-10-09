@@ -117,6 +117,7 @@ test('editing and closing a balance preserves its recorded history', async ({ pa
   await dialog.getByRole('button', { name: 'Confirm close', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByLabel('Include closed positions').check();
+  await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
   await expect(page.getByText('Emergency fund', { exact: true }).filter({ visible: true }).first()).toBeVisible();
   await page.goto('/history');
   await page.getByText('View saved values', { exact: true }).click();

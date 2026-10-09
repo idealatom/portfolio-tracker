@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { aggregatePrecision, Decimal, formatQuantity, instrumentIdentity } from '#lib/domain/index.ts';
   import type { PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
@@ -8,25 +9,34 @@
   import AccountName from './AccountName.svelte';
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   import { assetLabels, estimateMoney } from './display';
-  import ContractAddress from './ContractAddress.svelte';
   import RelativeTime from './RelativeTime.svelte';
 
   let { data, valuation, onselect, onadd, accountId }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string } = $props();
   let search = $state('');
-  let type = $state('all');
-  let account = $state('all');
+  let types = $state<string[]>([]);
+  let accounts = $state<string[]>([]);
   let selectedNetworks = $state<string[]>([]);
   let selectedProtocols = $state<string[]>([]);
-  let quality = $state('all');
+  let qualities = $state<string[]>([]);
   let grouping = $state('none');
+  const sortColumns = { quantity: 'Amount', price: 'Price (USD)', valueUsd: 'Value (USD)', updated: 'Updated' };
+  type SortColumn = keyof typeof sortColumns;
+  let sortColumn = $state<SortColumn>('valueUsd');
   let descending = $state(true);
-  let hideSmall = $state(false);
+  let hideSmall = $state(true);
   let showClosed = $state(false);
+  let collapsed = $state<string[]>([]);
+  onMount(() => { try { hideSmall = localStorage.getItem('portfolio-hide-small') !== 'false'; } catch {} });
   let allRows = $derived(data.positions.map((position) => {
     const instrument = position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId);
     const value = valuation.items.find((item) => item.positionId === position.id);
+    const price = value?.unitPrice != null && value.fxRate != null
+      ? new Decimal(value.unitPrice).times(value.quoteUnitFactor ?? '1').times(value.fxRate).toFixed()
+      : value?.valueUsd != null && position.quantity !== null && new Decimal(position.quantity).gt(0)
+        ? new Decimal(value.valueUsd).abs().div(position.quantity).toFixed() : null;
     return {
-      position, instrument, value, amount: position.closed ? '0' : value?.valueUsd,
+      position, instrument, value, valueUsd: position.closed ? '0' : value?.valueUsd,
+      quantity: position.closed ? '0' : position.quantity, price, updated: String(Date.parse(position.observedAt)),
       name: position.name === position.protocol ? instrument?.name ?? 'DeFi position' : position.name,
       group: grouping === 'none' ? null : groupFor(position),
       account: data.accounts.find((item) => item.id === position.accountId),
@@ -35,12 +45,12 @@
   }));
   let filteredRows = $derived(allRows.filter((row) => {
     const { position, instrument, value } = row;
-    const matchesQuality = quality === 'all' || quality === 'missing' && !position.closed && value?.valueUsd == null || quality === 'stale' && value?.stale || quality === 'current' && value?.valueUsd != null && !value.stale;
+    const matchesQuality = !qualities.length || qualities.some(quality => quality === 'missing' ? !position.closed && value?.valueUsd == null : quality === 'stale' ? value?.stale : value?.valueUsd != null && !value.stale);
     const amount = position.closed ? '0' : value?.valueUsd;
     return (showClosed || !position.closed && !row.account?.archived)
       && (!accountId || position.accountId === accountId)
-      && (account === 'all' || position.accountId === account)
-      && (type === 'all' || (type === 'deposits' ? position.kind === 'bank_deposit' : position.assetType === type && position.kind !== 'bank_deposit'))
+      && (!accounts.length || accounts.includes(position.accountId))
+      && (!types.length || types.includes(position.kind === 'bank_deposit' ? 'deposits' : position.assetType))
       && (!selectedNetworks.length || row.chainId !== null && selectedNetworks.includes(row.chainId))
       && (!selectedProtocols.length || position.protocol !== null && selectedProtocols.includes(position.protocol))
       && (!hideSmall || amount == null || new Decimal(amount).abs().gte(1))
@@ -51,25 +61,30 @@
     for (const row of filteredRows) {
       if (!row.group) continue;
       const group = result.get(row.group.key) ?? { label: row.group.label, value: new Decimal(0), known: false, missing: 0, items: [] as ValuedItem[] };
-      if (row.amount == null) group.missing++;
-      else { group.value = group.value.plus(row.amount); group.known = true; }
+      if (row.valueUsd == null) group.missing++;
+      else { group.value = group.value.plus(row.valueUsd); group.known = true; }
       if (!row.position.closed && row.value) group.items.push(row.value);
       result.set(row.group.key, group);
     }
     return result;
   });
-  const compareValue = (a: string | null | undefined, b: string | null | undefined) => a == null ? b == null ? 0 : 1 : b == null ? -1 : new Decimal(a).cmp(b) * (descending ? -1 : 1);
+  const compareValue = (a: string | null | undefined, b: string | null | undefined, desc = descending) => a == null ? b == null ? 0 : 1 : b == null ? -1 : new Decimal(a).cmp(b) * (desc ? -1 : 1);
   let rows = $derived([...filteredRows].sort((a, b) => {
     if (a.group && b.group && a.group.key !== b.group.key) {
       const left = groups.get(a.group.key)!, right = groups.get(b.group.key)!;
-      return compareValue(left.known ? left.value.toFixed() : null, right.known ? right.value.toFixed() : null) || left.label.localeCompare(right.label, 'en') || a.group.key.localeCompare(b.group.key);
+      return compareValue(left.known ? left.value.toFixed() : null, right.known ? right.value.toFixed() : null, sortColumn === 'valueUsd' ? descending : true) || left.label.localeCompare(right.label, 'en') || a.group.key.localeCompare(b.group.key);
     }
-    return compareValue(a.amount, b.amount)
+    return compareValue(a[sortColumn], b[sortColumn])
       || a.position.name.localeCompare(b.position.name, 'en');
   }));
   let networks = $derived([...new Set(allRows.filter((row) => !accountId || row.position.accountId === accountId).map((row) => row.chainId).filter((id): id is string => !!id))]
     .map((id) => ({ value: id, label: chainById(id)?.name ?? `Chain ${id}`, chainId: id })));
   let protocols = $derived([...new Set(allRows.filter(row => !accountId || row.position.accountId === accountId).map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
+
+  function toggleGroup(key: string) {
+    const id = `${grouping}:${key}`;
+    collapsed = collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id];
+  }
 
   function groupFor(position: Position) {
     if (grouping === 'protocol') return { key: position.protocol ?? '', label: position.protocol ?? 'No protocol' };
@@ -95,42 +110,51 @@
   {estimateMoney(group.known ? group.value.toFixed() : null, aggregatePrecision(group.items))}{#if group.missing}<small>{' · '}{group.missing} unvalued</small>{/if}
 {/snippet}
 
-{#snippet valueHeading()}
-  <button class="table-sort" onclick={() => descending = !descending}>Value (USD) <span aria-hidden="true">{descending ? '↓' : '↑'}</span></button>
+{#snippet sortHeading(column: SortColumn, label: string)}
+  <button class="table-sort" onclick={() => { descending = sortColumn === column ? !descending : true; sortColumn = column; }}>{label}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
+{/snippet}
+
+{#snippet priceAmount(price: string | null)}
+  <span class="asset-price">{price === null ? '—' : new Decimal(price).abs().gte(0.01) || new Decimal(price).isZero() ? estimateMoney(price) : `$${formatQuantity(new Decimal(price).toSignificantDigits(4).toFixed())}`}</span>
 {/snippet}
 
 <section class="asset-section">
   <div class="section-heading"><div><h2>{accountId ? 'Account positions' : 'Your assets'}</h2><p class="muted">{rows.length} visible positions · Filters never change net worth</p></div><button class="button primary" onclick={onadd}>+ Add asset</button></div>
   <div class="asset-filters">
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={search} placeholder="Search name or symbol…" /></label>
-    <SearchSelect label="Asset type" hideLabel bind:value={type} options={[{ value: 'all', label: 'All types' }, ...Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))]} />
-    {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={account} options={[{ value: 'all', label: 'All accounts' }, ...data.accounts.map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))]} />{/if}
-    <SearchSelect label="Valuation quality" hideLabel bind:value={quality} options={[{ value: 'all', label: 'All qualities' }, { value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
+    <SearchSelect label="Asset type" hideLabel bind:value={types} placeholder="All types" options={Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))} />
+    {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />{/if}
+    <SearchSelect label="Valuation quality" hideLabel bind:value={qualities} placeholder="All statuses" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
   </div>
   <div class="secondary-filters">
     <SearchSelect label="Group by" bind:value={grouping} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'instrument', label: 'Instrument' }, { value: 'type', label: 'Asset type' }, { value: 'protocol', label: 'Protocol' }]} />
     {#if networks.length}<SearchSelect label="Networks" bind:value={selectedNetworks} options={networks} placeholder="All networks" />{/if}
     {#if protocols.length}<SearchSelect label="Protocols" bind:value={selectedProtocols} options={protocols} placeholder="All protocols" />{/if}
-    <label class="check-label"><input type="checkbox" bind:checked={hideSmall} />Hide values below $1</label>
+    <label class="check-label"><input type="checkbox" checked={hideSmall} onchange={(event) => { hideSmall = event.currentTarget.checked; try { localStorage.setItem('portfolio-hide-small', String(hideSmall)); } catch {} }} />Hide values below $1</label>
     <label class="check-label"><input type="checkbox" bind:checked={showClosed} />Include closed positions</label>
   </div>
   {#if !rows.length}<div class="empty-state compact"><span class="empty-symbol">＋</span><h3>{data.positions.length ? 'No matching assets' : 'A clear view starts with one asset'}</h3><p>{data.positions.length ? 'Try another search or clear your filters.' : 'Add a balance, investment, or wallet to start tracking your portfolio.'}</p>{#if !data.positions.length}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
-    <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th><th>Location</th><th class="number">Amount</th><th class="number" aria-sort={descending ? 'descending' : 'ascending'}>{@render valueHeading()}</th><th title="When the balance or token amount was last observed">Updated</th><th><span class="sr-only">Details</span></th></tr></thead><tbody>
+    <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th><th>Location</th>{#each Object.entries(sortColumns) as [column, label]}<th class:number={column !== 'updated'} aria-sort={sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{@render sortHeading(column as SortColumn, label)}</th>{/each}<th><span class="sr-only">Details</span></th></tr></thead><tbody>
     {#each rows as row, index (row.position.id)}
-      {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan="3">{@render groupName(row.group.key)}</th><td class="number">{@render groupValue(row.group.key)}</td><td colspan="2"></td></tr>{/if}
+      {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan="4"><button class="group-toggle" aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</button></th><td class="number"><button class="group-toggle group-total" aria-label={`Toggle ${groups.get(row.group.key)!.label} group`} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}>{@render groupValue(row.group.key)}</button></td><td colspan="2"></td></tr>{/if}
+      {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
       <tr class:closed-row={row.position.closed}>
-        <td><button class="asset-name-button" onclick={() => onselect(row.position)}><AssetIcon position={row.position} instrument={row.instrument} /><span><strong>{row.name}</strong><small>{row.instrument?.symbol ?? row.position.currency} · {row.position.kind === 'bank_deposit' ? 'Deposit' : assetLabels[row.position.assetType]}{row.position.closed ? ' · Closed' : ''}</small></span></button>{#if row.instrument?.contractAddress}<ContractAddress address={row.instrument.contractAddress} chainId={row.chainId} compact />{/if}</td>
+        <td><button class="asset-name-button" onclick={() => onselect(row.position)}><AssetIcon position={row.position} instrument={row.instrument} /><span><strong>{row.name}</strong><small>{row.instrument?.symbol ?? row.position.currency} · {row.position.kind === 'bank_deposit' ? 'Deposit' : assetLabels[row.position.assetType]}{row.position.closed ? ' · Closed' : ''}</small></span></button></td>
         <td><strong class="table-label"><AccountName account={row.account} /></strong><div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
-        <td class="number">{formatQuantity(row.position.closed ? '0' : row.position.quantity)}{row.position.quantity !== null ? ` ${row.instrument?.symbol ?? row.position.currency}` : ''}{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
-        <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.position.closed ? '0' : row.value?.valueUsd ?? null, row.value)}</strong></td>
+        <td class="number">{formatQuantity(row.quantity)}{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
+        <td class="number">{@render priceAmount(row.price)}</td>
+        <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong></td>
         <td><RelativeTime value={row.position.observedAt} settings={data.settings} />{#if row.position.closed || row.value?.valueUsd == null || row.value.stale}<small class:warning={row.value?.stale}>{row.position.closed ? 'Closed' : row.value?.valueUsd == null ? 'Unvalued' : 'Stale value'}</small>{/if}</td>
         <td><button class="icon-button" aria-label={`View ${row.name}`} onclick={() => onselect(row.position)}>↗</button></td>
       </tr>
+      {/if}
     {/each}</tbody></table></div>
-    <div class="mobile-assets"><div class="mobile-asset-heading"><span>Asset</span>{@render valueHeading()}</div>{#each rows as row, index (row.position.id)}
-      {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<div class="mobile-asset-group"><span class="asset-group-heading">{@render groupName(row.group.key)}<span class="number">{@render groupValue(row.group.key)}</span></span></div>{/if}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button>{#if row.instrument?.contractAddress}<ContractAddress address={row.instrument.contractAddress} chainId={row.chainId} compact />{/if}<small><AccountName account={row.account} /></small><span class="asset-locations">{@render location(row.chainId, row.position)}</span><small>Updated <RelativeTime value={row.position.observedAt} settings={data.settings} />{row.position.closed ? ' · Closed' : row.value?.valueUsd == null ? ' · Unvalued' : row.value.stale ? ' · Stale value' : ''}</small></span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.position.closed ? '0' : row.value?.valueUsd ?? null, row.value)}</strong><small>{formatQuantity(row.position.closed ? '0' : row.position.quantity)}{row.position.quantity !== null ? ` ${row.instrument?.symbol ?? row.position.currency}` : ''}</small></span></div>
+    <div class="mobile-assets"><div class="mobile-asset-heading" aria-label="Sort assets">{#each Object.entries(sortColumns) as [column, label]}{@render sortHeading(column as SortColumn, label)}{/each}</div>{#each rows as row, index (row.position.id)}
+      {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
+      {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.instrument?.symbol ?? row.position.currency} · {row.position.kind === 'bank_deposit' ? 'Deposit' : assetLabels[row.position.assetType]}</small><small><AccountName account={row.account} /></small><span class="asset-locations">{@render location(row.chainId, row.position)}</span><small>Updated <RelativeTime value={row.position.observedAt} settings={data.settings} />{row.position.closed ? ' · Closed' : row.value?.valueUsd == null ? ' · Unvalued' : row.value.stale ? ' · Stale value' : ''}</small></span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong><small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small></span></div>
+      {/if}
     {/each}</div>
   {/if}
 </section>

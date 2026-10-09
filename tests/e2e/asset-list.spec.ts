@@ -25,6 +25,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/assets');
   await page.evaluate((state) => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
+  await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
 });
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
@@ -109,10 +110,11 @@ test('searchable choices are alphabetical, keyboard accessible and restore the s
   const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
   await type.click();
   const labels = await page.getByRole('option').allTextContents();
-  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['All types', 'Cash', 'Crypto', 'Deposits', 'Equities', 'Funds & ETFs', 'Other']);
+  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash', 'Crypto', 'Deposits', 'Equities', 'Funds & ETFs', 'Other']);
   await type.fill('equ');
   await type.press('ArrowDown');
   await type.press('Enter');
+  await type.press('Escape');
   await expect(type).toHaveValue('Equities');
   await type.fill('no matches');
   await expect(page.getByText('No matching options')).toBeVisible();
@@ -181,15 +183,142 @@ test('shows token amount, separate protocol/network icons and the full ERC-20 co
   await expect(page.locator('.asset-icon img:visible')).toHaveAttribute('src', 'https://static.debank.com/token.png');
   await expect(page.locator('.asset-locations:visible')).toContainText('Ethereum');
   await expect(page.locator('.asset-locations:visible img[src="https://static.debank.com/protocol.png"]')).toBeVisible();
-  await expect(page.getByText('1.2345 WBTC', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('1.2345', { exact: true }).filter({ visible: true })).toBeVisible();
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (value: string) => sessionStorage.setItem('copied-address', value) }));
-  await expect(page.locator('.contract-address:visible a')).toHaveAttribute('href', `https://etherscan.io/token/${contract}`);
-  await page.getByRole('button', { name: 'Copy contract address', exact: true }).filter({ visible: true }).click();
-  expect(await page.evaluate(() => sessionStorage.getItem('copied-address'))).toBe(contract);
+  await expect(page.locator('.contract-address:visible')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').click();
   await expect(page.getByRole('dialog').getByText(contract, { exact: true })).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('link', { name: contract })).toHaveAttribute('href', `https://etherscan.io/token/${contract}`);
+  await page.getByRole('dialog').getByRole('button', { name: 'Copy contract address', exact: true }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem('copied-address'))).toBe(contract);
+});
+
+test('defaults to hiding dust and remembers both checkbox values across reloads and pages', async ({ page }) => {
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  const hide = page.getByLabel('Hide values below $1', { exact: true });
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
+  await expect(hide).toBeChecked();
+  await expect(names).not.toContainText(['Alpha dust']);
+  await hide.uncheck();
+  await page.reload();
+  await expect(hide).not.toBeChecked();
+  await expect(names).toContainText(['Alpha dust']);
+  await hide.check();
+  await page.goto('/');
+  await expect(hide).toBeChecked();
+  await expect(names).not.toContainText(['Alpha dust']);
+});
+
+test('sorts amount, USD unit price and updated time numerically with unavailable values last', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const fixtures = [
+      { name: 'FX deposit', kind: 'bank_deposit', quantity: '100', valuationMode: 'fx', currency: 'EUR' },
+      { name: 'Quoted equity', quantity: '2', valuationMode: 'market', currency: 'GBP', instrumentId: 'equity' },
+      { name: 'Imported token', quantity: '10', valuationMode: 'manual_total', currency: 'USD', manualTotalValue: '35' },
+      { name: 'Tiny price', quantity: '0', valuationMode: 'manual_price', currency: 'USD', manualUnitPrice: '0.00000012' },
+      { name: 'Unknown value', quantity: null, valuationMode: 'manual_total', currency: 'JPY', manualTotalValue: '1' }
+    ];
+    saved.state.positions = fixtures.map((values, i) => ({ ...saved.state.positions[i], ...values, direction: 'asset', source: 'manual', observedAt: `2026-10-0${i + 1}T10:00:00Z` }));
+    saved.state.instruments = [{ id: 'equity', assetType: 'equity', name: 'Quoted equity', symbol: 'TEST', currency: 'GBP', quoteUnitFactor: '0.01', provider: null, providerId: null, exchange: 'LSE', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null }];
+    saved.state.quotes = [
+      { id: 'eur', instrumentId: null, currency: 'EUR', price: '1.1', kind: 'fx' },
+      { id: 'gbp', instrumentId: null, currency: 'GBP', price: '1.25', kind: 'fx' },
+      { id: 'equity-price', instrumentId: 'equity', currency: 'GBP', price: '200', kind: 'close' }
+    ].map(quote => ({ ...quote, observedAt: new Date().toISOString(), fetchedAt: new Date().toISOString(), source: 'manual', dataDate: null, stale: false }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
+  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
+  await sort('Amount');
+  await expect(names).toHaveText(['FX deposit', 'Imported token', 'Quoted equity', 'Tiny price', 'Unknown value']);
+  await sort('Amount');
+  await expect(names).toHaveText(['Tiny price', 'Quoted equity', 'Imported token', 'FX deposit', 'Unknown value']);
+  await sort('Price (USD)');
+  await expect(names).toHaveText(['Imported token', 'Quoted equity', 'FX deposit', 'Tiny price', 'Unknown value']);
+  const prices = page.locator('.asset-price:visible');
+  await expect(prices).toHaveText(['$3.50', '$2.50', '$1.10', '$0.00000012', '—']);
+  await sort('Price (USD)');
+  await expect(names).toHaveText(['Tiny price', 'FX deposit', 'Quoted equity', 'Imported token', 'Unknown value']);
+  await sort('Updated');
+  await expect(names).toHaveText(['Unknown value', 'Tiny price', 'Imported token', 'Quoted equity', 'FX deposit']);
+  await sort('Updated');
+  await expect(names).toHaveText(['FX deposit', 'Quoted equity', 'Imported token', 'Tiny price', 'Unknown value']);
+});
+
+test('combines multiple types, accounts and statuses and expands or collapses groups', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts.push({ ...saved.state.accounts[0], id: 'second', name: 'Second wallet' });
+    saved.state.positions[1].accountId = 'second';
+    saved.state.positions[1].assetType = 'cash';
+    saved.state.positions[1].source = 'manual';
+    saved.state.positions[1].stale = true;
+    saved.state.positions[3].assetType = 'equity';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  for (const [label, options] of [['Asset type', ['Cash', 'Crypto']], ['Account', ['Second wallet', 'Wallet']], ['Valuation quality', ['Stale', 'Unvalued']]] as const) {
+    const select = page.getByRole('combobox', { name: label, exact: true });
+    await select.click();
+    for (const name of options) await page.getByRole('option', { name, exact: true }).click();
+    await select.press('Escape');
+  }
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
+  await expect(names).toHaveText(['Zeta largest', 'Unknown value']);
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  const toggle = page.getByRole('button', { name: 'Second wallet', exact: true }).filter({ visible: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(names).toHaveText(['Unknown value']);
+  await expect(page.locator('.asset-group:visible, .mobile-asset-group:visible').first()).toContainText('$100');
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(names).toHaveText(['Zeta largest', 'Unknown value']);
+  await page.getByRole('button', { name: 'Reset valuation quality', exact: true }).click();
+  await expect(names).toHaveCount(5);
+  await page.getByRole('button', { name: 'Reset asset type', exact: true }).click();
+  await expect(names).toHaveCount(6);
+});
+
+test('tiny allocation slices retain their actual area and have interactive legend tooltips', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts[0].valuationMode = 'detailed';
+    saved.state.positions = saved.state.positions.slice(0, 4).map((p: Position, i: number) => ({ ...p, source: 'manual', currency: 'USD', assetType: ['crypto', 'cash', 'other', 'cash'][i], kind: i === 3 ? 'bank_deposit' : 'standard', manualTotalValue: ['150787', '10960.93', '4', '0.01'][i] }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.goto('/');
+  const panel = page.locator('.allocation-panel').first();
+  const purplePixels = await panel.locator('svg').evaluate(async svg => {
+    const img = new Image();
+    img.src = `data:image/svg+xml;base64,${btoa(new XMLSerializer().serializeToString(svg))}`;
+    await img.decode();
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 320;
+    const ctx = canvas.getContext('2d')!; ctx.drawImage(img, 0, 0, 320, 320);
+    const pixels = ctx.getImageData(0, 0, 320, 320).data;
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 125 && pixels[i + 1] === 114 && pixels[i + 2] === 163 && pixels[i + 3] > 128) count++;
+    return count;
+  });
+  expect(purplePixels).toBeLessThan(3);
+  await panel.getByRole('button', { name: /Deposits/ }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('tooltip')).toContainText('Deposits');
+  await expect(page.getByRole('tooltip')).toContainText('$0.01');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  const svg = panel.locator('svg');
+  const box = (await svg.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.86, box.y + box.height * 0.5);
+  await expect(page.getByRole('tooltip')).toContainText('Crypto');
+  await expect(page.getByRole('tooltip')).toContainText('93.2%');
 });
 
 test('combines protocol and network multiselects and groups by protocol with reset controls', async ({ page }, testInfo) => {

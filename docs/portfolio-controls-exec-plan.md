@@ -8,6 +8,9 @@ Make token addresses link to their own network explorer and offer adjacent copy 
 
 ## Progress
 
+- [x] Follow-up: implemented numeric Amount/USD Price/Updated sorting, multiple type/account/status filters, remembered dust preference, collapsed groups, chart tooltips and tiny-slice rendering regression.
+- [x] Follow-up: review, repair and simplification complete; isolated release passes 209 tests, 140 browser scenarios, type checking and production build.
+- [ ] Follow-up: commit and deploy the frontend, then verify production.
 - [x] 2026-10-09: Investigated existing selectors, chain catalog, address details, allocation and settings persistence.
 - [x] 2026-10-09: Implemented shared controls and presentation changes.
 - [x] 2026-10-09: Added regressions, completed review/fixes and simplification; isolated release passes 202 tests and 110 browser scenarios.
@@ -15,16 +18,21 @@ Make token addresses link to their own network explorer and offer adjacent copy 
 
 ## Surprises & Discoveries
 
+Follow-up (2026-10-09): production now includes fd3069f (DeBank sync feedback), which is the release baseline for the next UI changes. Wio remains uncommitted and excluded. A browser raster reproduction with values 150787 / 10960.93 / 4 / 0.01 renders 695 solid purple pixels for the last 0.00000618% slice: normalized dashed SVG circles lose accuracy at tiny dash lengths. Replace them with filled annular paths, keeping exact proportions rather than inflating small slices. The existing valuation contains unit price, quote-unit factor and FX rate; these are the source for USD Price, with total/quantity as the fallback for imported total-only positions.
+
 The chain catalog already assigns an explorer to every supported network. Detail popups already offer a separate explorer action and copying, but list addresses do not. Currency uses native datalist styling. Settings persist as JSON, but commit_portfolio rebuilt that JSON using only timezone and observationStartedAt. A code-only SQL migration must replace this routine to retain timeFormat; it neither alters tables nor rewrites existing rows. Wio modifies Settings, types and transfer in the shared checkout. A concurrent task added refresh-status changes; these must also be excluded from this release.
 
 ## Decision Log
 
+- 2026-10-09: Follow-up extends the existing asset screen; use browser storage for the display-only hide-small preference (default on), keep group order by total Value and sort positions inside groups by the selected column. Keep contract actions in token details/forms. Reuse Bits UI tooltips and current SVG/legend markup; no new dependency or backend migration is needed.
 - 2026-10-09: Extend the existing Bits UI combobox for multiple selection and resets; reuse EntityIcon and currency flag rendering. Keep required form choices valid; reset optional/filter choices to their neutral option.
 - 2026-10-09: Default existing portfolios to 24-hour display and preserve optional timeFormat through mutation/export/import. Use current browser offset rules, including DST, in timezone options.
 - 2026-10-09: Reuse one allocation component for both cards. Draw positive-value segments; retain negative and missing amounts in the legend with a clear explanation, avoiding misleading pie slices.
 - 2026-10-09: Replace only commit_portfolio using the repository's existing CREATE OR REPLACE migration convention. Validate timeFormat and merge the two editable preferences with stored settings. Preserve ownership checks, grants and observationStartedAt. Production routine metadata was read: database postgres, Supabase project jbiscjsislapgbunqlfs, original body matches the versioned baseline, SECURITY DEFINER, search_path public/pg_temp, execute restricted to postgres/service_role.
 
 ## Outcomes & Retrospective
+
+Follow-up verification (2026-10-09): the new Amount/Price/Updated sorts pass in both directions; USD price accounts for FX, quote-unit factors, imported totals and prices below one cent. Type/account/status selections combine correctly; collapsed groups retain sums; the default-on dust preference survives navigation and reload in either state. The tiny-deposit raster test no longer paints an inflated purple slice. Keyboard and pointer tooltips pass across all five browser configurations. Review fixed unavailable percentage labels and tooltip accessibility; closed tooltips are hidden during their exit transition. Closing-position tests explicitly disable the now-default dust filter to reveal zero balances. Final simplification removed the unused compact contract-address API/styles and shared desktop/mobile sort definitions and percentage text. Desktop/mobile screenshots confirm aligned group totals. Fresh checks in `/private/tmp/portfolio-assets.Ay7BNy`: 209 tests, 140 browser scenarios, zero Svelte errors/warnings, production build successful (existing chunk-size advisory only). No backend or database change is required for this follow-up.
 
 Implementation complete. Review fixed missing explorer/copy controls on private token forms and stale copy confirmation after editing an address. Visual review confirmed group Value alignment and themed currency choices. During search the old selected icon is now hidden, avoiding a USD flag beside an EUR query. SQL persistence regression failed against the old routine and passes with the change, including an older timezone-only save and invalid-format rollback. Follow-up SQL review found no issues. The isolated release passes 202 tests, 110 browser scenarios across five desktop/mobile configurations, type checking (zero errors/warnings), Deno checking and production build. Final simplification removed obsolete network-panel styles, reused flags/address/precision components and replaced network-specific UI branching with explicit catalog URL prefixes. Concurrent refresh changes in Accounts, client and asset-list tests were excluded from the release without altering that work in the shared checkout.
 
@@ -55,6 +63,8 @@ The SQL migration only replaces the code of commit_portfolio; it executes no DML
 Before applying the routine, its original code was saved at `/Users/idealatom/projects/portfolio-tracker/.env.rollback-commit-portfolio-20261009T1953.sql` (ignored, mode 0600). This is a code rollback copy, not a database backup. The original body matched the versioned baseline, and a transaction guard prevented overwriting an unexpectedly changed routine. Prior frontend deployment 991d2bca-dcd6-4694-9f28-b831b90ac44f and backend version 11 remain the previous release references.
 
 ## Artifacts and Notes
+
+Follow-up release baseline is `fd3069f`, verified as the canonical production commit before work. Release directory is `/private/tmp/portfolio-assets.Ay7BNy`; its Playwright port is 4327. Only Assets, AllocationChart, ContractAddress, app.css, two existing browser-test files and this plan belong to the follow-up. Wio remains excluded.
 
 Baseline is `3427bbe`; deployed application code is `fe3b8b3`. Production is https://portfolio-tracker-2mw.pages.dev. Release snapshot: `/private/tmp/portfolio-controls.NfO1Bi`; deployment: https://adc6c479.portfolio-tracker-2mw.pages.dev. Wio and concurrent refresh-status changes remain unpublished by this task.
 

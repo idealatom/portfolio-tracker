@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { Tooltip } from 'bits-ui';
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
   import { estimateMoney } from './display';
@@ -11,23 +12,43 @@
     let offset = 0;
     return rows.map((group, index) => {
       const share = total.gt(0) ? new Decimal(group.valueUsd).div(total).times(100).toNumber() : 0;
-      const segment = { group, share: Math.max(0, share), offset, color: colors[index % colors.length] };
+      const point = (radius: number, percent: number) => {
+        const angle = percent * Math.PI / 50 - Math.PI / 2;
+        return `${80 + radius * Math.cos(angle)} ${80 + radius * Math.sin(angle)}`;
+      };
+      const middle = offset + Math.max(0, share) / 2, end = offset + Math.max(0, share);
+      const path = `M ${point(71, offset)} A 71 71 0 0 1 ${point(71, middle)} A 71 71 0 0 1 ${point(71, end)} L ${point(49, end)} A 49 49 0 0 0 ${point(49, middle)} A 49 49 0 0 0 ${point(49, offset)} Z`;
+      const percent = new Decimal(group.valueUsd).lt(0) || !total.gt(0) ? '—' : `${share > 0 && share < 0.1 ? '<0.1' : share.toFixed(1)}%`;
+      const segment = { group, share: Math.max(0, share), percent, path, color: colors[index % colors.length] };
       offset += segment.share;
       return segment;
     });
   });
 </script>
 
+{#snippet tooltip(segment: typeof segments[number])}
+  <Tooltip.Portal><Tooltip.Content role="tooltip" class="allocation-tooltip" sideOffset={8}>
+    <span class="allocation-square" style:background={segment.color}></span><strong>{segment.group.label}</strong>
+    <span>{estimateMoney(segment.group.valueUsd, segment.group)} · {segment.percent}</span>
+    {#if segment.group.missingCount}<small>{segment.group.missingCount} unvalued</small>{/if}
+  </Tooltip.Content></Tooltip.Portal>
+{/snippet}
+
+<Tooltip.Provider delayDuration={0}>
 <div class="allocation-chart">
   <svg viewBox="0 0 160 160" role="img" aria-label={`${label}: ${total.gt(0) ? 'share of positive balances' : 'no positive balances'}`}>
     <circle cx="80" cy="80" r="60" fill="none" stroke="#edf2f1" stroke-width="22" />
     {#each segments as segment (segment.group.key)}{#if segment.share > 0}
-      <circle class="allocation-segment" cx="80" cy="80" r="60" pathLength="100" fill="none" stroke={segment.color} stroke-width="22" stroke-dasharray={`${segment.share} ${100 - segment.share}`} stroke-dashoffset={-segment.offset} transform="rotate(-90 80 80)"><title>{segment.group.label}: {estimateMoney(segment.group.valueUsd, segment.group)} · {segment.share.toFixed(1)}%</title></circle>
+      <Tooltip.Root><Tooltip.Trigger>
+        {#snippet child({ props })}<path {...props} class="allocation-segment" d={segment.path} fill={segment.color} aria-label={segment.group.label} />{/snippet}
+      </Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
     {/if}{/each}
     <text x="80" y="78" text-anchor="middle" class="allocation-chart-label">{total.gt(0) ? 'Allocation' : 'No positive'}</text><text x="80" y="95" text-anchor="middle" class="allocation-chart-unit">{total.gt(0) ? 'USD' : 'balances'}</text>
   </svg>
 </div>
-<div class="allocation-list">{#each segments as { group, share, color } (group.key)}
-  <div class="allocation-row"><div><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</div><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{estimateMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{new Decimal(group.valueUsd).lt(0) || !total.gt(0) ? '—' : `${share.toFixed(1)}%`}</span></div>
+<div class="allocation-list">{#each segments as segment (segment.group.key)}
+  {@const { group, color } = segment}
+  <Tooltip.Root><Tooltip.Trigger class="allocation-row"><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{estimateMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
 {/each}</div>
+</Tooltip.Provider>
 {#if rows.some(group => new Decimal(group.valueUsd).lt(0) || group.missingCount)}<p class="muted allocation-note">The chart shows positive balances. Debts and unvalued positions remain listed above.</p>{/if}
