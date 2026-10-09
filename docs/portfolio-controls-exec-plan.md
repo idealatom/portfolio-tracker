@@ -10,7 +10,7 @@ Make token addresses link to their own network explorer and offer adjacent copy 
 
 - [x] Follow-up: implemented numeric Amount/USD Price/Updated sorting, multiple type/account/status filters, remembered dust preference, collapsed groups, chart tooltips and tiny-slice rendering regression.
 - [x] Follow-up: review, repair and simplification complete; isolated release passes 209 tests, 140 browser scenarios, type checking and production build.
-- [ ] Follow-up: commit and deploy the frontend, then verify production.
+- [x] Follow-up: committed as 6355a56, deployed the frontend and verified production at 2026-10-09 20:39 UTC.
 - [x] 2026-10-09: Investigated existing selectors, chain catalog, address details, allocation and settings persistence.
 - [x] 2026-10-09: Implemented shared controls and presentation changes.
 - [x] 2026-10-09: Added regressions, completed review/fixes and simplification; isolated release passes 202 tests and 110 browser scenarios.
@@ -64,7 +64,7 @@ Before applying the routine, its original code was saved at `/Users/idealatom/pr
 
 ## Artifacts and Notes
 
-Follow-up release baseline is `fd3069f`, verified as the canonical production commit before work. Release directory is `/private/tmp/portfolio-assets.Ay7BNy`; its Playwright port is 4327. Only Assets, AllocationChart, ContractAddress, app.css, two existing browser-test files and this plan belong to the follow-up. Wio remains excluded.
+Follow-up release baseline is `fd3069f`, verified as the canonical production commit before work. Release directory is `/private/tmp/portfolio-assets.Ay7BNy`; its Playwright port is 4327. Only Assets, AllocationChart, ContractAddress, app.css, two existing browser-test files and this plan belong to the follow-up. Wio remains excluded. Deployed commit: `6355a56067679749a470e898b465668af414162b`; Cloudflare deployment `36262f8b-e37c-4e55-8f03-3844dba0d59e` succeeded at 2026-10-09 20:39:16 UTC. The canonical site returns the exact production HTML from the tested release (SHA-256 `76b52faf4e5de9698d558c5db4563e93cda7856c1f931c5ca902ad35ee309b5e`). Desktop Chromium and iPhone WebKit passed all six public routes: HTTP 200, sign-in ready, no page errors or horizontal overflow. Authenticated feature flows were exercised locally with disposable fixtures. This follow-up changed no backend or persistent portfolio data.
 
 Baseline is `3427bbe`; deployed application code is `fe3b8b3`. Production is https://portfolio-tracker-2mw.pages.dev. Release snapshot: `/private/tmp/portfolio-controls.NfO1Bi`; deployment: https://adc6c479.portfolio-tracker-2mw.pages.dev. Wio and concurrent refresh-status changes remain unpublished by this task.
 
