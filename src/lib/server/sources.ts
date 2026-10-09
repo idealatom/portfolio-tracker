@@ -1,10 +1,11 @@
 import { Decimal } from '../domain/decimal.ts';
+import { debankSourceAgeMs } from '../domain/valuation.ts';
 import { parse } from 'node-html-parser';
 import { chains } from '../catalog.ts';
 import type { Quote } from '../domain/types.ts';
 import { readBoundedText } from './http.ts';
 
-export const DEBANK_PARSER_VERSION = 'debank-dom-v1';
+export const DEBANK_PARSER_VERSION = 'debank-dom-v2';
 
 export class SourceError extends Error {
   constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
@@ -137,6 +138,9 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
   const updated = text.match(/Data updated\s*(just now|[\d.,]+\s*(?:secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\s+ago)?/i);
   if (!updated) return { ...result, status: 'partial', error_code: 'source_not_ready' };
   result.source_age = updated[1] ?? null;
+  const sourceAgeMs = debankSourceAgeMs(result.source_age);
+  if (sourceAgeMs === null) return { ...result, status: 'partial', error_code: 'source_age_unknown' };
+  if (sourceAgeMs >= 5 * 60_000) return { ...result, status: 'partial', error_code: 'source_stale' };
 
   const amount = (raw: string) => {
     const match = raw.trim().replace(/\u2212/g, '-').match(/^(<\s*)?(-)?\$\s*(-)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([KMB])?$/i);

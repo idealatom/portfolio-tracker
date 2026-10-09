@@ -4,6 +4,8 @@ A private, English-only portfolio tracker built with SvelteKit, Supabase Postgre
 
 The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details; standalone market prices remain manual pending an approved provider.
 
+Source: https://github.com/idealatom/portfolio-tracker (private). DeBank imports require a completed update with a reported source age below five minutes; stale or unknown-age responses keep the previous balances. The shared 420-second browser budget renews daily at 00:00 UTC. It is an application allowance within Cloudflare Free's 600 seconds/day, not a monthly limit.
+
 ## Run locally
 
 Use Node 22.17 or newer.

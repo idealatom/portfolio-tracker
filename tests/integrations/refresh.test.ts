@@ -50,7 +50,7 @@ describe('one persisted refresh coordinator', () => {
     expect(JSON.stringify(result)).not.toContain('private provider response');
   });
 
-  it('performs one browser attempt and imports its total only once even with wallet details', async () => {
+  it.each(['2 mins ago', '1 hr ago', ''])('imports only fresh DeBank data and preserves prior values otherwise (%s)', async (age) => {
     const saved = state();
     const address = `0x${'1'.repeat(40)}`;
     const account: Account = { id: crypto.randomUUID(), ownerId: owner, name: 'Wallet', kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '90', totalObservedAt: '2026-10-01T00:00:00Z', observationId: null, detailComplete: false, stale: true, archived: false, version: 1 };
@@ -65,16 +65,23 @@ describe('one persisted refresh coordinator', () => {
     };
     let browserCalls = 0;
     // Reduced captured layout with synthetic balances verifies the full coordinator path.
-    const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated 1 hr ago</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div></main>`;
-    await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { browserCalls++; return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }); });
+    const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated ${age}</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div></main>`;
+    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { browserCalls++; return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }); });
     expect(browserCalls).toBe(1);
-    const commit = writes.find((write) => write.name === 'commit_portfolio')!;
-    expect(commit.params.p_snapshot).toMatchObject({ valueUsd: '190' });
-    const updated = commit.params.p_state as PortfolioData;
+    const commit = writes.find((write) => write.name === 'commit_portfolio');
+    if (age !== '2 mins ago') {
+      expect(commit).toBeUndefined();
+      expect(result).toMatchObject({ status: 'partial', errors: [{ source: 'debank', accountId: account.id, code: age ? 'source_stale' : 'source_age_unknown' }] });
+      expect(writes.find((write) => write.name === 'finish_browser_attempt')?.params).toMatchObject({ p_measured_seconds: 1, p_outcome: 'error' });
+      return;
+    }
+    expect(commit).toBeDefined();
+    expect(commit!.params.p_snapshot).toMatchObject({ valueUsd: '190' });
+    const updated = commit!.params.p_state as PortfolioData;
     expect(updated.accounts.find((row) => row.id === account.id)).toMatchObject({ totalValueUsd: '100', detailComplete: false });
     expect(updated.accounts.find((row) => row.id === account.id)?.totalObservedAt).toBeNull();
     expect(updated.positions).toHaveLength(1);
-    expect(updated.observations[0].sourceAge).toBe('1 hr ago');
+    expect(updated.observations[0].sourceAge).toBe('2 mins ago');
     expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
   });
 

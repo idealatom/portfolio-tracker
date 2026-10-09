@@ -11,7 +11,7 @@ function page(total = '$100.00', content = '', extra = '') {
   return `<main><div class="HeaderInfo_address__test"><span>${address}</span></div>
     <div class="HeaderInfo_totalAssetInner__test">${total}<div>+1.00%</div></div>
     <div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div>
-    <p>Data updated 1 hr ago</p><div class="TokenWallet_container__test">
+    <p>Data updated 2 mins ago</p><div class="TokenWallet_container__test">
     <div id="Wallet" class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div>
     <div class="db-table-header"><div class="db-table-headerItem">Token</div><div class="db-table-headerItem">Price</div><div class="db-table-headerItem">Amount</div><div class="db-table-headerItem">USD Value</div></div>
     ${content}</div>${extra}</main>`;
@@ -108,7 +108,16 @@ describe('Frankfurter adapter', () => {
 describe('DeBank conservative parser', () => {
   it('keeps a credible rounded total and source age without inventing a source timestamp', () => {
     const result = parseDeBank(page('$1.2M'), address.toUpperCase().replace('0X', '0x'), fetchedAt);
-    expect(result).toMatchObject({ address, status: 'partial', total_usd: '1200000', precision: 'rounded', total_rounding_error_usd: '50000', source_age: '1 hr ago', source_updated_at: null, detail_complete: false, reconciliation_delta: '1200000' });
+    expect(result).toMatchObject({ address, status: 'partial', total_usd: '1200000', precision: 'rounded', total_rounding_error_usd: '50000', source_age: '2 mins ago', source_updated_at: null, detail_complete: false, reconciliation_delta: '1200000' });
+  });
+
+  it.each(['5 mins ago', '1 hr ago', '2 days ago', '', 'yesterday'])('rejects unconfirmed freshness (%s) before exposing totals or positions', (age) => {
+    const result = parseDeBank(page('$100', row()).replace('2 mins ago', age), address, fetchedAt);
+    expect(result).toMatchObject({ status: 'partial', total_usd: null, positions: [], error_code: age.includes('ago') ? 'source_stale' : 'source_age_unknown' });
+  });
+
+  it.each(['just now', '299 secs ago', '4 mins ago'])('accepts a confirmed source age under five minutes (%s)', (age) => {
+    expect(parseDeBank(page('$100', row()).replace('2 mins ago', age), address, fetchedAt)).toMatchObject({ total_usd: '100', source_age: age });
   });
 
   it('extracts wallet tokens by chain and contract and retains the unallocated residual', () => {

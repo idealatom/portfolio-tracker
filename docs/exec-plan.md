@@ -37,6 +37,8 @@ Live DeBank captures contained valid totals and protocol rows but hid small posi
 
 ## Decision Log
 
+- 2026-10-09 follow-up: The user requested a private GitHub repository, freshness checks before DeBank import, and clarification of Browser Run usage. Created `idealatom/portfolio-tracker`, excluded credentials/build/test artifacts, scanned all 82 initial files and pushed the initial commit. Parser v2 now rejects unknown source age and reported age >= five minutes before exposing any totals/positions. Existing loading/error/address/coverage checks still apply; rejected imports preserve prior balances. Reuse one age parser for import validation and existing observation staleness. Seven new regressions failed before the change; all 192 tests and 55 browser scenarios pass afterward, with zero type errors/warnings and successful Deno check. Historical real captures report 9/10 seconds and both pass v2 without spending browser quota. UI now explicitly labels the UTC daily shared budget. No quota/cooldown or existing portfolio data was reset.
+
 - 2026-10-09: Follow the existing detailed specification directly; no additional design approval is necessary. Independent modules have exclusive file ownership for parallel implementation.
 - 2026-10-09: A local demo is explicitly enabled by `PUBLIC_DEMO_MODE=true`, isolated from cloud state, and used for repeatable browser tests. Production without Supabase configuration shows setup guidance, never pretend saved data.
 - 2026-10-09: Automatic sources requiring unverified redistribution rights or unproven DeBank capture completeness remain operator gated. Manual modes are full first-class paths per specification.

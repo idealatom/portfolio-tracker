@@ -14,16 +14,19 @@ function aggregatePrecision(items: ValuedItem[]): Pick<Observation, 'precision' 
     : rounded.reduce((sum, item) => sum.plus(item.roundingErrorUsd!), new Decimal(0)).toFixed() };
 }
 
+export function debankSourceAgeMs(sourceAge: Observation['sourceAge'] | undefined): number | null {
+  const age = sourceAge?.trim().toLowerCase();
+  if (age === 'just now') return 0;
+  const match = age?.match(/^(\d+(?:\.\d+)?)\s*(secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\s+ago$/);
+  if (!match) return null;
+  const unitMs = match[2].startsWith('s') ? 1000 : match[2].startsWith('m') ? 60000 : match[2].startsWith('h') ? 3600000 : 86400000;
+  const milliseconds = Number(match[1]) * unitMs;
+  return Number.isFinite(milliseconds) ? milliseconds : null;
+}
+
 export function debankObservationStale(observation: Observation | undefined, now = new Date().toISOString()): boolean {
-  if (!observation?.sourceAge) return true;
-  const age = observation.sourceAge.trim().toLowerCase();
-  let sourceAgeMs = 0;
-  if (age !== 'just now') {
-    const match = age.match(/^(\d+(?:\.\d+)?)\s*(secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\s+ago$/);
-    if (!match) return true;
-    const unitMs = match[2].startsWith('s') ? 1000 : match[2].startsWith('m') ? 60000 : match[2].startsWith('h') ? 3600000 : 86400000;
-    sourceAgeMs = Number(match[1]) * unitMs;
-  }
+  const sourceAgeMs = debankSourceAgeMs(observation?.sourceAge);
+  if (!observation || sourceAgeMs === null) return true;
   const elapsed = Date.parse(now) - Date.parse(observation.fetchedAt);
   return !Number.isFinite(elapsed) || elapsed < 0 || sourceAgeMs + elapsed >= 86400000;
 }
