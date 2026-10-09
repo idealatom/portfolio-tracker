@@ -211,7 +211,7 @@ export const portfolio = new class {
     });
   }
 
-  setTimezone(timezone: string) { return this.mutate('save_settings', { settings: { timezone } satisfies Partial<PortfolioSettings> }); }
+  saveSettings(settings: Pick<PortfolioSettings, 'timezone' | 'timeFormat'>) { return this.mutate('save_settings', { settings }); }
 
   private download(content: string, extension: 'json' | 'csv') {
     const blob = new Blob([content], { type: extension === 'json' ? 'application/json' : 'text/csv;charset=utf-8' });

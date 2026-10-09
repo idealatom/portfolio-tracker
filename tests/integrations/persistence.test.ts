@@ -8,13 +8,14 @@ import type { Account, Position } from '../../src/lib/domain/types.ts';
 const owner = '11111111-1111-4111-8111-111111111111';
 const second = '22222222-2222-4222-8222-222222222222';
 const third = '66666666-6666-4666-8666-666666666666';
+const preferencesOwner = '77777777-7777-4777-8777-777777777777';
 const accountId = '33333333-3333-4333-8333-333333333333';
 const positionId = '44444444-4444-4444-8444-444444444444';
 let database: PGlite;
 let handler: ReturnType<typeof createHandler>;
 
 beforeAll(async () => {
-  database = await openTestDatabase([owner, second, third]);
+  database = await openTestDatabase([owner, second, third, preferencesOwner]);
   await database.query('select public.bootstrap_operator($1)', [owner]);
   handler = createHandler({ supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'secret', allowedOrigin: 'https://portfolio.example', cronSecret: 'scheduler-secret' }, async (input, init) => {
     const url = String(input);
@@ -33,6 +34,25 @@ afterAll(async () => { await database?.close(); });
 const call = (input: Record<string, unknown>, caller = owner) => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization: `Bearer ${caller}` }, body: JSON.stringify(input) }));
 
 describe('HTTP to real PostgreSQL persistence', () => {
+  it('persists clock settings in PostgreSQL without losing them on an older timezone-only save', async () => {
+    const invitation = await (await call({ action: 'create_invitation' })).json();
+    await call({ action: 'activate_invitation', token: invitation.token }, preferencesOwner);
+    const save = (input: Record<string, unknown>) => call(input, preferencesOwner);
+    const initial = await (await save({ action: 'read' })).json();
+    const saved = await save({ action: 'save_settings', settings: { timezone: 'Asia/Kolkata', timeFormat: '12h' }, expectedVersion: initial.version, idempotencyKey: 'clock-preference' });
+    expect(saved.status).toBe(200);
+    const state = await saved.json();
+    expect(state.state.settings).toMatchObject({ timezone: 'Asia/Kolkata', timeFormat: '12h', observationStartedAt: expect.any(String) });
+    const oldClient = await save({ action: 'save_settings', settings: { timezone: 'UTC' }, expectedVersion: state.version, idempotencyKey: 'timezone-only-preference' });
+    expect(oldClient.status).toBe(200);
+    expect((await oldClient.json()).state.settings.timeFormat).toBe('12h');
+    const read = await (await save({ action: 'read' })).json();
+    expect(read.state.settings.timeFormat).toBe('12h');
+    expect(read.state.settings.observationStartedAt).toBe(state.state.settings.observationStartedAt);
+    const version = read.version;
+    await expect(database.query('select commit_portfolio($1,$2,$3,$4::jsonb,null,$5)', [preferencesOwner, version, 'invalid-clock', JSON.stringify({ ...read.state, settings: { ...read.state.settings, timeFormat: null } }), 'save_settings'])).rejects.toThrow('INVALID_TIME_FORMAT');
+    expect((await (await save({ action: 'read' })).json()).version).toBe(version);
+  });
   it('saves manual state, observes canonical valuation, and replays without duplicated history', async () => {
     const account: Account = { id: accountId, ownerId: owner, name: 'Bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 0 };
     const created = await call({ action: 'save_account', account, expectedVersion: 0, idempotencyKey: 'create-account' });

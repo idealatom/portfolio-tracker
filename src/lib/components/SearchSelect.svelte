@@ -1,45 +1,61 @@
-<script lang="ts" generics="T extends string">
+<script lang="ts" generics="T extends string | string[]">
   import { Combobox } from 'bits-ui';
   import EntityIcon from './EntityIcon.svelte';
+  import CurrencyFlags from './CurrencyFlags.svelte';
 
-  let { label, value = $bindable(), options, onchange, disabled = false, required = false, placeholder = 'Select…', hideLabel = false }: {
+  let { label, value = $bindable(), options, onchange, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue }: {
     label: string;
     value: T;
-    options: { value: T; label: string; iconUrl?: string | null }[];
+    options: { value: string; label: string; iconUrl?: string | null; chainId?: string; currency?: string }[];
     onchange?: (value: T) => void;
     disabled?: boolean;
     required?: boolean;
     placeholder?: string;
     hideLabel?: boolean;
+    resetValue?: T;
   } = $props();
   const id = $props.id();
   let query = $state('');
   let open = $state(false);
   let input = $state<HTMLInputElement | null>(null);
+  let multiple = $derived(Array.isArray(value));
   let sorted = $derived([...options].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base', numeric: true })));
   let filtered = $derived(sorted.filter((option) => option.label.toLowerCase().includes(query.toLowerCase().trim())));
-  let selected = $derived(options.find((option) => option.value === value));
-  $effect(() => { input?.setCustomValidity(required && !options.some((option) => option.value === value) ? 'Select a value from the list.' : ''); });
+  let selected = $derived(sorted.filter((option) => Array.isArray(value) ? value.includes(option.value) : option.value === value));
+  let neutral = $derived(resetValue ?? (multiple ? [] : options.find(option => ['', 'all', 'none'].includes(option.value))?.value));
+  let canReset = $derived(!disabled && neutral !== undefined && (Array.isArray(value) ? value.length > 0 : value !== neutral));
+  let selectedLabel = $derived(selected.length ? selected.map(option => option.label).join(', ') : '');
+  let selectedIcon = $derived(!open && selected.length === 1 ? selected[0] : undefined);
+  function update(next: T) { value = next; onchange?.(next); }
+  let rootProps = $derived(Array.isArray(value)
+    ? { type: 'multiple' as const, value, onValueChange: (next: string[]) => update(next as T) }
+    : { type: 'single' as const, value: value as string, onValueChange: (next: string) => update(next as T) });
+  $effect(() => { input?.setCustomValidity(required && !selected.length ? 'Select a value from the list.' : ''); });
 </script>
+
+{#snippet optionIcon(option: typeof options[number])}
+  {#if option.currency}<span class="select-currency-icon"><CurrencyFlags currency={option.currency} /></span>
+  {:else if option.iconUrl !== undefined || option.chainId}<EntityIcon url={option.iconUrl} chainId={option.chainId} label={option.label} />{/if}
+{/snippet}
 
 <div class="search-select">
   <label for={id} class:sr-only={hideLabel}>{label}</label>
-  <Combobox.Root type="single" value={value} items={sorted} {disabled} allowDeselect={false} bind:open
-    onValueChange={(next) => { value = next as T; onchange?.(value); }}
+  <Combobox.Root {...rootProps} items={sorted} {disabled} allowDeselect={multiple} bind:open
     onOpenChange={(next) => { if (!next) query = ''; }}>
-    <div class="select-control" class:has-icon={!!selected?.iconUrl}>
-      {#if selected?.iconUrl}<EntityIcon url={selected.iconUrl} label={selected.label} />{/if}
+    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency)} class:has-reset={canReset}>
+      {#if selectedIcon}<span class="select-leading-icon">{@render optionIcon(selectedIcon)}</span>{/if}
       <Combobox.Input {id} bind:ref={input} {placeholder} aria-label={label} {required} autocomplete="off"
         onclick={() => open = true} oninput={(event) => { query = event.currentTarget.value; open = true; }}>
-        {#snippet child({ props })}<input {...props} value={open ? query : selected?.label ?? ''} />{/snippet}
+        {#snippet child({ props })}<input {...props} value={open ? query : selectedLabel} />{/snippet}
       </Combobox.Input>
+      {#if canReset}<button type="button" class="select-reset" aria-label={`Reset ${label.toLowerCase()}`} onclick={() => { update(neutral as T); query = ''; open = false; }}>×</button>{/if}
       <Combobox.Trigger class="select-toggle" aria-label={`Show ${label.toLowerCase()} options`}><span aria-hidden="true">⌄</span></Combobox.Trigger>
     </div>
     <Combobox.Content class="select-menu" sideOffset={4} preventScroll={false}>
       <Combobox.Viewport class="select-options">
         {#each filtered as option (option.value)}
           <Combobox.Item value={option.value} label={option.label} class="select-option">
-            {#snippet children({ selected })}<span class="select-option-label">{#if option.iconUrl}<EntityIcon url={option.iconUrl} label={option.label} />{/if}{option.label}</span>{#if selected}<span aria-hidden="true">✓</span>{/if}{/snippet}
+            {#snippet children({ selected })}<span class="select-option-label">{@render optionIcon(option)}{option.label}</span>{#if multiple}<span class="select-check" class:checked={selected} aria-hidden="true">{selected ? '✓' : ''}</span>{:else if selected}<span aria-hidden="true">✓</span>{/if}{/snippet}
           </Combobox.Item>
         {:else}<div class="select-empty">No matching options</div>{/each}
       </Combobox.Viewport>

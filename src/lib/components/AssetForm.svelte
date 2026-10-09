@@ -5,6 +5,7 @@
   import { chains, currencies } from '#lib/catalog.ts';
   import { assetLabels, dateInput, modeLabels, englishValidation } from './display';
   import SearchSelect from './SearchSelect.svelte';
+  import ContractAddress from './ContractAddress.svelte';
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
@@ -53,21 +54,20 @@
     <SearchSelect label="Instrument" value={draft.instrumentId ?? ''} onchange={(value) => { draft.instrumentId = value || null; if (!draft.instrumentId) { if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price'; privateIdentity = draft.assetType === 'crypto' ? 'provider' : ['equity', 'fund'].includes(draft.assetType) ? 'equity' : 'generic'; } const item = data.instruments.find((i) => i.id === draft.instrumentId); if (item) { draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name) draft.name = item.name; } }} options={[{ value: '', label: 'Private manually valued asset' }, ...instruments.map((item) => ({ value: item.id, label: `${item.name} · ${item.symbol} · ${item.exchange ?? item.chainId ?? item.provider ?? 'Recorded metadata'} · ${item.currency}` }))]} />
     <small class="muted">Choose the exact exchange, currency and network. A symbol alone does not identify an asset. Metadata does not guarantee a live price feed.</small>
     {#if selectedInstrument && !data.quotes.some((quote) => quote.instrumentId === selectedInstrument?.id && quote.kind !== 'fx')}<p class="notice">No current market quote is available for this instrument. Manual valuation remains available.</p>{/if}
-    {#if selectedInstrument?.contractAddress}<div class="notice"><strong>Contract address</strong><p class="address">{selectedInstrument.contractAddress}</p><small>Network: {selectedInstrument.chainId}</small></div>{/if}
+    {#if selectedInstrument?.contractAddress}<div class="notice"><strong>Contract address</strong><ContractAddress address={selectedInstrument.contractAddress} chainId={selectedInstrument.chainId} /><small>Network: {selectedInstrument.chainId}</small></div>{/if}
     {#if !draft.instrumentId}
       <SearchSelect label="Instrument identity" bind:value={privateIdentity} options={draft.assetType === 'other' ? [{ value: 'generic', label: 'Private asset name only' }] : draft.assetType === 'crypto' ? [{ value: 'erc20', label: 'ERC-20 token — network & contract' }, { value: 'native', label: 'Native network asset' }, { value: 'provider', label: 'Crypto provider ID' }] : [{ value: 'equity', label: 'Listed security — exchange & symbol' }]} />
       {#if privateIdentity !== 'generic'}<label>Symbol<input bind:value={symbol} required maxlength="32" placeholder={privateIdentity === 'equity' ? 'AAPL' : 'ETH'} /></label>{/if}
       {#if privateIdentity === 'erc20' || privateIdentity === 'native'}<label>Network / chain ID<input bind:value={draft.chainId} list="evm-networks" required pattern="[0-9]+" placeholder="1" /></label><datalist id="evm-networks">{#each chains as chain}<option value={chain.id}>{chain.name}</option>{/each}</datalist>{/if}
-      {#if privateIdentity === 'erc20'}<label>Full contract address<input bind:value={contract} required pattern={'0x[a-fA-F0-9]{40}'} class="monospace" placeholder="0x…" spellcheck="false" /></label>{:else if privateIdentity === 'native'}<p class="notice">Native asset. No ERC-20 contract address is used.</p>{/if}
+      {#if privateIdentity === 'erc20'}<label>Full contract address<input bind:value={contract} required pattern={'0x[a-fA-F0-9]{40}'} class="monospace" placeholder="0x…" spellcheck="false" /></label>{#if /^0x[\da-fA-F]{40}$/.test(contract)}<ContractAddress address={contract} chainId={draft.chainId} />{/if}{:else if privateIdentity === 'native'}<p class="notice">Native asset. No ERC-20 contract address is used.</p>{/if}
       {#if privateIdentity === 'equity'}<div class="form-grid"><label>Exchange / MIC<input bind:value={exchange} required maxlength="20" placeholder="XNAS" list="exchanges" /></label><label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label></div><datalist id="exchanges"><option value="XNAS">Nasdaq</option><option value="XNYS">NYSE</option><option value="XHKG">Hong Kong</option><option value="XSHG">Shanghai / STAR</option><option value="XSHE">Shenzhen</option></datalist>{/if}
       {#if privateIdentity === 'provider'}<label>Exact CoinGecko ID<input bind:value={providerId} required placeholder="bitcoin" /><small>This records identity only. A private manual asset keeps its manual price.</small></label>{/if}
     {/if}
   {/if}
   <div class="form-grid">
     <SearchSelect label="Direction" bind:value={draft.direction} options={[{ value: 'asset', label: 'Asset' }, { value: 'liability', label: 'Liability / debt' }]} />
-    <label>Currency<input bind:value={draft.currency} required pattern={'[A-Za-z]{3}'} maxlength="3" placeholder="USD" list="common-currencies" style="text-transform: uppercase" /></label>
+    <SearchSelect label="Currency" bind:value={draft.currency} resetValue="USD" required options={currencies.map(currency => ({ value: currency.code, label: `${currency.code} · ${currency.name}`, currency: currency.code }))} />
   </div>
-  <datalist id="common-currencies">{#each currencies as currency}<option value={currency.code}>{currency.name}</option>{/each}</datalist>
   {#if cash}
     <label>Confirmed balance<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0.00" /><small>Converted using the shared FX rate. A missing rate leaves this balance unvalued.</small></label>
   {:else}

@@ -52,7 +52,7 @@ const schemas: Record<string, Record<string, string>> = {
     priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
     ...precisionFields
   },
-  settings: { timezone: 'timezone', observationStartedAt: '?date' },
+  settings: { timezone: 'timezone', timeFormat: '~12h|24h', observationStartedAt: '?date' },
   breakdown: { supplyUsd: '?decimal', debtUsd: '?decimal', rewardsUsd: '?decimal' },
   groups: { key: 'id', label: 'text', valueUsd: 'signed', sharePercent: '?decimal', missingCount: 'integer', ...precisionFields }
 };

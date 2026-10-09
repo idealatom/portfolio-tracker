@@ -8,6 +8,23 @@ test.beforeEach(({ page }) => {
 });
 test.afterEach(({ page }) => { expect(errors.get(page)).toEqual([]); });
 
+test('currency autocomplete shows flags, selects a currency and resets to USD', async ({ page }, testInfo) => {
+  await addAccount(page);
+  await page.goto('/assets');
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  const currency = page.getByRole('combobox', { name: 'Currency', exact: true });
+  await currency.fill('EUR');
+  const euro = page.getByRole('option', { name: /^EUR ·/ });
+  await expect(euro.locator('.fi-eu')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('currency-dropdown.png'), fullPage: true });
+  await euro.click();
+  await expect(currency).toHaveValue(/^EUR ·/);
+  await expect(currency.locator('..').locator('.fi-eu')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset currency', exact: true }).click();
+  await expect(currency).toHaveValue(/^USD ·/);
+  await expect(currency.locator('..').locator('.fi-us')).toBeVisible();
+});
+
 async function addAccount(page: Page, name = 'Everyday bank') {
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
@@ -24,6 +41,7 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Asset name', { exact: true }).fill(name);
   await dialog.getByLabel('Currency', { exact: true }).fill(currency);
+  await page.getByRole('option', { name: new RegExp(`^${currency} ·`) }).click();
   await dialog.getByLabel('Confirmed balance', { exact: false }).fill(amount);
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -207,6 +225,18 @@ test('a manually valued ERC-20 keeps its full contract and network identity', as
   await page.getByRole('option', { name: 'ERC-20 token — network & contract', exact: true }).click();
   await dialog.getByLabel('Symbol', { exact: true }).fill('USDT');
   await dialog.getByLabel('Network / chain ID', { exact: true }).fill('1');
+  await dialog.getByLabel('Full contract address', { exact: true }).fill('0x1111111111111111111111111111111111111111');
+  const contractLink = dialog.getByRole('link', { name: '0x1111111111111111111111111111111111111111', exact: true });
+  await expect(contractLink).toHaveAttribute('href', 'https://etherscan.io/token/0x1111111111111111111111111111111111111111');
+  await dialog.getByLabel('Network / chain ID', { exact: true }).fill('250');
+  await expect(contractLink).toHaveAttribute('href', 'https://explorer.fantom.network/assets/0x1111111111111111111111111111111111111111');
+  await dialog.getByLabel('Network / chain ID', { exact: true }).fill('1');
+  await expect(dialog.getByRole('button', { name: 'Copy contract address', exact: true })).toBeVisible();
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async () => {} }));
+  await dialog.getByRole('button', { name: 'Copy contract address', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Address copied', exact: true })).toBeVisible();
+  await dialog.getByLabel('Full contract address', { exact: true }).fill('0x2222222222222222222222222222222222222222');
+  await expect(dialog.getByRole('button', { name: 'Copy contract address', exact: true })).toBeVisible();
   await dialog.getByLabel('Full contract address', { exact: true }).fill('0x1111111111111111111111111111111111111111');
   await dialog.getByLabel('Confirmed quantity', { exact: true }).fill('1000');
   await dialog.getByLabel('Unit price (USD)', { exact: true }).fill('0.97');

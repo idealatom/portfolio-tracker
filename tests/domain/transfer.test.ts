@@ -33,6 +33,14 @@ function compactSnapshot(): Snapshot {
 const header = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note';
 
 describe('JSON transfer', () => {
+  it('round-trips clock preferences and still accepts backups without them', () => {
+    const data = portfolio();
+    data.settings.timeFormat = '12h';
+    expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).data?.settings.timeFormat).toBe('12h');
+    expect(validateImport(backup()).issues).toEqual([]);
+    const invalid = { ...backup(), settings: { ...data.settings, timeFormat: 'bad' } };
+    expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.timeFormat', message: 'Invalid timeFormat.' });
+  });
   it('retains position logos through export and import without accepting non-HTTPS images', () => {
     const data = portfolio();
     Object.assign(data.accounts[0], { websiteUrl: 'https://wio.io' });

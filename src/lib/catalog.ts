@@ -121,19 +121,19 @@ export function isCurrencyCode(code: string): boolean {
 }
 
 export const chains = [
-  { id: '1', debankId: 'eth', name: 'Ethereum', explorer: 'https://etherscan.io' },
-  { id: '10', debankId: 'op', name: 'Optimism', explorer: 'https://optimistic.etherscan.io' },
-  { id: '25', debankId: 'cro', name: 'Cronos', explorer: 'https://cronoscan.com' },
-  { id: '56', debankId: 'bsc', name: 'BNB Chain', explorer: 'https://bscscan.com' },
-  { id: '137', debankId: 'matic', name: 'Polygon', explorer: 'https://polygonscan.com' },
-  { id: '8453', debankId: 'base', name: 'Base', explorer: 'https://basescan.org' },
-  { id: '42161', debankId: 'arb', name: 'Arbitrum', explorer: 'https://arbiscan.io' },
-  { id: '43114', debankId: 'avax', name: 'Avalanche', explorer: 'https://snowtrace.io' },
-  { id: '100', debankId: 'xdai', name: 'Gnosis', explorer: 'https://gnosisscan.io' },
-  { id: '250', debankId: 'ftm', name: 'Fantom', explorer: 'https://ftmscan.com' },
-  { id: '59144', debankId: 'linea', name: 'Linea', explorer: 'https://lineascan.build' },
-  { id: '534352', debankId: 'scrl', name: 'Scroll', explorer: 'https://scrollscan.com' },
-  { id: '999', debankId: 'hyper', name: 'HyperEVM', explorer: 'https://hyperevmscan.io' }
+  { id: '1', debankId: 'eth', name: 'Ethereum', tokenExplorer: 'https://etherscan.io/token/' },
+  { id: '10', debankId: 'op', name: 'Optimism', tokenExplorer: 'https://optimistic.etherscan.io/token/' },
+  { id: '25', debankId: 'cro', name: 'Cronos', tokenExplorer: 'https://explorer.cronos.com/token/' },
+  { id: '56', debankId: 'bsc', name: 'BNB Chain', tokenExplorer: 'https://bscscan.com/token/' },
+  { id: '137', debankId: 'matic', name: 'Polygon', tokenExplorer: 'https://polygonscan.com/token/' },
+  { id: '8453', debankId: 'base', name: 'Base', tokenExplorer: 'https://basescan.org/token/' },
+  { id: '42161', debankId: 'arb', name: 'Arbitrum', tokenExplorer: 'https://arbiscan.io/token/' },
+  { id: '43114', debankId: 'avax', name: 'Avalanche', tokenExplorer: 'https://snowtrace.io/token/' },
+  { id: '100', debankId: 'xdai', name: 'Gnosis', tokenExplorer: 'https://gnosisscan.io/token/' },
+  { id: '250', debankId: 'ftm', name: 'Fantom', tokenExplorer: 'https://explorer.fantom.network/assets/' },
+  { id: '59144', debankId: 'linea', name: 'Linea', tokenExplorer: 'https://lineascan.build/token/' },
+  { id: '534352', debankId: 'scrl', name: 'Scroll', tokenExplorer: 'https://scrollscan.com/token/' },
+  { id: '999', debankId: 'hyper', name: 'HyperEVM', tokenExplorer: 'https://hyperevmscan.io/token/' }
 ];
 
 export const chainById = (id: string | null) => chains.find(chain => chain.id === id);

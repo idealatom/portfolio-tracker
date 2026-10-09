@@ -109,10 +109,12 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       break;
     }
     case 'save_settings': {
-      const settings = payload.settings as { timezone?: string };
+      const settings = payload.settings as { timezone?: string; timeFormat?: '12h' | '24h' };
       try { if (typeof settings?.timezone !== 'string') throw new Error(); new Intl.DateTimeFormat('en-US', { timeZone: settings.timezone }); }
       catch { throw new RequestError('INVALID_REQUEST', 'Choose a valid IANA time zone.'); }
+      if (settings.timeFormat !== undefined && !['12h', '24h'].includes(settings.timeFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid time format.');
       state.settings.timezone = settings.timezone!;
+      if (settings.timeFormat !== undefined) state.settings.timeFormat = settings.timeFormat;
       break;
     }
     default: throw new RequestError('INVALID_REQUEST', 'Unknown operation.');

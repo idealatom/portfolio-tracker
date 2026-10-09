@@ -8,6 +8,15 @@ const now = '2026-10-09T12:00:00.000Z';
 const state = (): PortfolioData => ({ accounts: [account], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
 describe('shared mutations', () => {
+  it('persists clock preferences, preserves them on timezone-only saves and rejects invalid formats', () => {
+    const saved = applyMutation(state(), 'save_settings', { settings: { timezone: 'Asia/Kolkata', timeFormat: '24h' } }, owner, now).state;
+    expect(saved.settings).toMatchObject({ timezone: 'Asia/Kolkata', timeFormat: '24h' });
+    expect(applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC' } }, owner, now).state.settings.timeFormat).toBe('24h');
+    expect(applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', timeFormat: '12h' } }, owner, now).state.settings.timeFormat).toBe('12h');
+    expect(() => applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', timeFormat: 'invalid' } }, owner, now)).toThrow('time format');
+    expect(() => applyMutation(saved, 'save_settings', { settings: { timezone: 'Not/AZone', timeFormat: '12h' } }, owner, now)).toThrow('time zone');
+    expect(saved.settings.timezone).toBe('Asia/Kolkata');
+  });
   it('saves and removes a favicon website on a synced account without changing its observed value', () => {
     const original = state();
     original.accounts[0] = { ...account, kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'account_total', totalValueUsd: '80', totalObservedAt: now };

@@ -173,6 +173,7 @@ export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
 
 export interface PortfolioSettings {
   timezone: string;
+  timeFormat?: '12h' | '24h';
   observationStartedAt: string | null;
 }
 

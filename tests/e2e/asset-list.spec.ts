@@ -28,7 +28,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('sorts values numerically, toggles groups and hides dust without hiding debts or unknown values', async ({ page }) => {
-  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name > strong');
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(names).toHaveText(['Zeta largest', 'Gamma medium', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
   await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
@@ -45,18 +45,21 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   await expect(page.getByText(/Approx\.|Breakdown only/)).toHaveCount(0);
 });
 
-test('combines network checkboxes and displays network and protocol icons', async ({ page }, testInfo) => {
-  await page.getByRole('button', { name: /Networks/ }).click();
-  await expect(page.getByRole('group', { name: 'Networks' }).getByRole('checkbox')).toHaveCount(3);
-  await page.getByRole('checkbox', { name: 'Ethereum', exact: true }).check();
-  await page.getByRole('checkbox', { name: 'Base', exact: true }).check();
-  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name > strong');
+test('combines network choices in a dropdown with icons and resets them', async ({ page }, testInfo) => {
+  const networks = page.getByRole('combobox', { name: 'Networks', exact: true });
+  await networks.click();
+  await expect(page.getByRole('option')).toHaveCount(3);
+  await page.getByRole('option', { name: 'Ethereum', exact: true }).click();
+  await page.getByRole('option', { name: 'Base', exact: true }).click();
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(names).toHaveText(['Zeta largest', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);
-  await expect(page.getByRole('checkbox', { name: 'Ethereum', exact: true })).toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'Base', exact: true })).toBeChecked();
-  await page.getByRole('button', { name: 'All networks', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'Ethereum', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('option', { name: 'Base', exact: true }).locator('img')).toBeVisible();
+  await networks.press('Escape');
+  await expect(networks).toHaveValue('Base, Ethereum');
+  await page.getByRole('button', { name: 'Reset networks', exact: true }).click();
   await expect(names).toHaveCount(6);
-  await page.getByRole('button', { name: /Networks/ }).click();
+  await expect(networks).toHaveValue('');
   await expect(page.locator('.entity-icon img:visible').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -79,12 +82,12 @@ test('searchable choices are alphabetical, keyboard accessible and restore the s
   await page.goto('/settings');
   const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });
   await timezone.fill('Cairo');
-  await page.getByRole('option', { name: 'Africa/Cairo', exact: true }).click();
-  await expect(timezone).toHaveValue('Africa/Cairo');
-  await page.getByRole('button', { name: 'Save timezone', exact: true }).click();
-  await expect(page.getByText('Timezone saved.', { exact: true })).toBeVisible();
+  await page.getByRole('option', { name: /^Africa\/Cairo \(UTC/ }).click();
+  await expect(timezone).toHaveValue(/^Africa\/Cairo \(UTC/);
+  await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
+  await expect(page.getByText('Preferences saved.', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(timezone).toHaveValue('Africa/Cairo');
+  await expect(timezone).toHaveValue(/^Africa\/Cairo \(UTC/);
 });
 
 test('keeps one instrument group when private labels differ and sorts its positions by value', async ({ page }) => {
@@ -100,7 +103,7 @@ test('keeps one instrument group when private labels differ and sorts its positi
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('instrument');
   await page.getByRole('option', { name: 'Instrument', exact: true }).click();
   await expect(page.locator('.asset-group:visible, .mobile-asset-group:visible')).toHaveCount(2);
-  const names = await page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name > strong').allTextContents();
+  const names = await page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong').allTextContents();
   expect(names.indexOf('Alpha dust')).toBe(names.indexOf('Beta one dollar') + 1);
 });
 
@@ -140,9 +143,116 @@ test('shows token amount, separate protocol/network icons and the full ERC-20 co
   await expect(page.locator('.asset-locations:visible')).toContainText('Ethereum');
   await expect(page.locator('.asset-locations:visible img[src="https://static.debank.com/protocol.png"]')).toBeVisible();
   await expect(page.getByText('1.2345 WBTC', { exact: true }).filter({ visible: true })).toBeVisible();
-  await page.locator('.asset-name-button:visible, .mobile-asset:visible').click();
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (value: string) => sessionStorage.setItem('copied-address', value) }));
+  await expect(page.locator('.contract-address:visible a')).toHaveAttribute('href', `https://etherscan.io/token/${contract}`);
+  await page.getByRole('button', { name: 'Copy contract address', exact: true }).filter({ visible: true }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem('copied-address'))).toBe(contract);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').click();
   await expect(page.getByRole('dialog').getByText(contract, { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'View on explorer' })).toHaveAttribute('href', `https://etherscan.io/token/${contract}`);
+  await expect(page.getByRole('dialog').getByRole('link', { name: contract })).toHaveAttribute('href', `https://etherscan.io/token/${contract}`);
+});
+
+test('combines protocol and network multiselects and groups by protocol with reset controls', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions[1].protocol = 'Compound';
+    saved.state.positions[2].protocol = null;
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const protocols = page.getByRole('combobox', { name: 'Protocols', exact: true });
+  await protocols.fill('comp');
+  await expect(page.getByRole('option', { name: 'Compound' }).locator('img')).toBeVisible();
+  await page.getByRole('option', { name: 'Compound' }).click();
+  await protocols.fill('aave');
+  await protocols.press('ArrowDown');
+  await protocols.press('Enter');
+  await protocols.press('Escape');
+  await expect(protocols).toHaveValue('Aave, Compound');
+  const networks = page.getByRole('combobox', { name: 'Networks', exact: true });
+  await networks.fill('Base');
+  await page.getByRole('option', { name: 'Base', exact: true }).click();
+  await networks.press('Escape');
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
+  await expect(names).toHaveText(['Zeta largest', 'Unknown value']);
+  await page.getByRole('button', { name: 'Reset networks', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset protocols', exact: true }).click();
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('Protocol');
+  await page.getByRole('option', { name: 'Protocol', exact: true }).click();
+  const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
+  await expect(headings).toHaveCount(3);
+  await expect(headings.nth(0)).toContainText('Compound');
+  await expect(headings.nth(0).locator('.number')).toHaveText('$100');
+  await expect(headings.nth(1)).toContainText('Aave');
+  await expect(headings.nth(2)).toContainText('No protocol');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('protocol-groups.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Reset group by', exact: true }).click();
+  await expect(headings).toHaveCount(0);
+});
+
+test('saves browser timezone and clock format and shows relative updates with exact tooltips', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions.forEach((position: Position) => position.observedAt = new Date(Date.now() - 3 * 3600000).toISOString());
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const timestamp = page.locator('.asset-table time:visible, .mobile-assets time:visible').first();
+  await expect(timestamp).toHaveText('3 hours ago');
+  await expect(timestamp).toHaveAttribute('title', /\d{2}:\d{2}$/);
+  await page.goto('/settings');
+  const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });
+  await timezone.fill('Kolkata');
+  if (!await page.getByRole('option', { name: /Kolkata/ }).count()) await timezone.fill('Calcutta');
+  await page.getByRole('option', { name: /UTC\+05:30/ }).click();
+  const format = page.getByRole('combobox', { name: 'Time format', exact: true });
+  await format.fill('12-hour');
+  await page.getByRole('option', { name: '12-hour · 11:59 PM', exact: true }).click();
+  await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
+  await expect(page.getByText('Preferences saved.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(timezone).toHaveValue(/UTC\+05:30/);
+  await expect(format).toHaveValue('12-hour · 11:59 PM');
+  await page.goto('/assets');
+  await expect(timestamp).toHaveAttribute('title', /[AP]M$/);
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Use browser timezone', exact: true }).click();
+  const system = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' '));
+  await expect(timezone).toHaveValue(new RegExp(system.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  await page.getByRole('button', { name: 'Reset time format', exact: true }).click();
+  await expect(format).toHaveValue('24-hour · 23:59');
+  await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
+  await expect(page.getByText('Preferences saved.', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('time-preferences.png'), fullPage: true });
+});
+
+test('allocation charts retain debts and missing values without drawing negative slices', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts[0].valuationMode = 'detailed';
+    saved.state.positions[4].assetType = 'other';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.goto('/');
+  await expect(page.getByRole('img', { name: 'Asset allocation: share of positive balances', exact: true })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'By account: share of positive balances', exact: true })).toBeVisible();
+  const allocation = page.locator('.allocation-panel').first();
+  await expect(allocation.locator('.allocation-segment')).toHaveCount(1);
+  await expect(allocation).toContainText('-$2');
+  await expect(allocation).toContainText('1 unvalued');
+  await page.screenshot({ path: testInfo.outputPath('allocation-charts.png'), fullPage: true });
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions = [saved.state.positions[4]];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(page.getByRole('img', { name: 'Asset allocation: no positive balances', exact: true })).toBeVisible();
+  await expect(page.locator('.allocation-segment')).toHaveCount(0);
+  await expect(allocation).toContainText('-$2');
 });
 
 test('persists an account website and displays its favicon using only the hostname', async ({ page }) => {

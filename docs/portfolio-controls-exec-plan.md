@@ -1,0 +1,59 @@
+# Refine portfolio controls and time display
+
+This living ExecPlan follows `/Users/idealatom/.codex/PLANS.md`.
+
+## Purpose / Big Picture
+
+Make token addresses link to their own network explorer and offer adjacent copy buttons. Add protocol grouping, searchable network/protocol multiselects with icons and reset controls, aligned group values, overview allocation doughnuts, themed currency choices with flags, timezone offsets/browser detection and saved 12/24-hour preferences. Updated cells show relative time with an exact-date tooltip. Commit and deploy only this work; keep unrelated Wio work unpublished.
+
+## Progress
+
+- [x] 2026-10-09: Investigated existing selectors, chain catalog, address details, allocation and settings persistence.
+- [x] 2026-10-09: Implemented shared controls and presentation changes.
+- [x] 2026-10-09: Added regressions, completed review/fixes and simplification; isolated release passes 202 tests and 110 browser scenarios.
+- [ ] Assemble and test isolated Wio-free release, commit, deploy and verify production.
+
+## Surprises & Discoveries
+
+The chain catalog already assigns an explorer to every supported network. Detail popups already offer a separate explorer action and copying, but list addresses do not. Currency uses native datalist styling. Settings persist as JSON, but commit_portfolio rebuilt that JSON using only timezone and observationStartedAt. A code-only SQL migration must replace this routine to retain timeFormat; it neither alters tables nor rewrites existing rows. Wio modifies Settings, types and transfer in the shared checkout. A concurrent task added refresh-status changes; these must also be excluded from this release.
+
+## Decision Log
+
+- 2026-10-09: Extend the existing Bits UI combobox for multiple selection and resets; reuse EntityIcon and currency flag rendering. Keep required form choices valid; reset optional/filter choices to their neutral option.
+- 2026-10-09: Default existing portfolios to 24-hour display and preserve optional timeFormat through mutation/export/import. Use current browser offset rules, including DST, in timezone options.
+- 2026-10-09: Reuse one allocation component for both cards. Draw positive-value segments; retain negative and missing amounts in the legend with a clear explanation, avoiding misleading pie slices.
+- 2026-10-09: Replace only commit_portfolio using the repository's existing CREATE OR REPLACE migration convention. Validate timeFormat and merge the two editable preferences with stored settings. Preserve ownership checks, grants and observationStartedAt. Production routine metadata was read: database postgres, Supabase project jbiscjsislapgbunqlfs, original body matches the versioned baseline, SECURITY DEFINER, search_path public/pg_temp, execute restricted to postgres/service_role.
+
+## Outcomes & Retrospective
+
+Implementation complete. Review fixed missing explorer/copy controls on private token forms and stale copy confirmation after editing an address. Visual review confirmed group Value alignment and themed currency choices. During search the old selected icon is now hidden, avoiding a USD flag beside an EUR query. SQL persistence regression failed against the old routine and passes with the change, including an older timezone-only save and invalid-format rollback. Follow-up SQL review found no issues. The isolated release passes 202 tests, 110 browser scenarios across five desktop/mobile configurations, type checking (zero errors/warnings), Deno checking and production build. Final simplification removed obsolete network-panel styles, reused flags/address/precision components and replaced network-specific UI branching with explicit catalog URL prefixes. Concurrent refresh changes in Accounts, client and asset-list tests were excluded from the release without altering that work in the shared checkout.
+
+Explorer verification found deprecated FTMScan (https://docs.ftmscan.com/) and an active replacement at https://explorer.fantom.network/ with `/assets/:address` routes. Cronos token pages use https://explorer.cronos.com/token/ (verified through its token tracker). The catalog now stores explicit token-explorer URL prefixes per network, so different route shapes require no UI branching.
+
+## Context and Orientation
+
+SearchSelect owns the common combobox. Assets owns filters, grouping and desktop/mobile rows. AssetDetails and AssetForm display contracts. Catalog defines chains/explorers and currency flags. Workspace owns overview cards. Settings, client portfolio, shared operations and domain transfer/types own saved preferences. display.ts formats dates; HistoryChart, Accounts and asset views use it.
+
+## Plan of Work
+
+Extend the shared combobox with optional multiple selection, reset values and network/currency icons. Replace inline filters and native currency datalist. Reuse a contract-address component at display sites. Split group name/value cells. Add relative-time rendering and persist/display time preferences across the project. Replace duplicate overview allocation lists with a shared chart/list component. Test new behavior and existing critical flows, review the complete diff and simplify. Build a release from committed baseline plus this task's changes, excluding Wio hunks.
+
+## Concrete Steps
+
+In `/Users/idealatom/projects/portfolio-tracker`: run targeted Vitest and Playwright regressions, `npm run check`, `npm test`, `npx playwright test --workers=4`, `deno check --config supabase/functions/deno.json supabase/functions/portfolio-api/index.ts`, production build and `git diff --check`. Repeat full checks in `/private/tmp/portfolio-controls.NfO1Bi` without Wio or concurrent refresh changes. An isolated Playwright config uses port 4317 because 4173 is occupied by another task. Deploy the single SQL routine and backend to existing Supabase project `jbiscjsislapgbunqlfs`, then Cloudflare Pages `portfolio-tracker` branch main.
+
+## Validation and Acceptance
+
+Test combined network/protocol choices, keyboard search and clearing, protocol groups and aligned sums, correct network explorer/copy, currency selection and flags, DST-aware timezone labels/browser zone, 12/24 persistence and exact tooltips, relative-time updates, positive/negative/zero/missing chart data. Inspect desktop/mobile screenshots. Verify production canonical commit/build and public routes without changing user data.
+
+## Idempotence and Recovery
+
+The SQL migration only replaces the code of commit_portfolio; it executes no DML and changes no table structure. Retain the versioned original routine and previous deployments for rollback. No manual refresh or destructive data operation is required. Preserve Wio and concurrent refresh files/hunks. Use disposable test fixtures only. Stage source bytes from the tested isolated release, verifying each staged file before committing. Deploy only the explicit SQL migration, not an unreviewed batch of pending migrations, and verify the installed body and privileges afterward.
+
+## Artifacts and Notes
+
+Baseline is `3427bbe`; deployed application code is `fc553ca`. Production is https://portfolio-tracker-2mw.pages.dev.
+
+## Interfaces and Dependencies
+
+Reuse Bits UI, Decimal, browser Intl/clipboard, flag-icons and existing chain metadata. Extend PortfolioSettings only with optional timeFormat. No new dependency or table schema change; one database routine receives the preference-preservation fix.

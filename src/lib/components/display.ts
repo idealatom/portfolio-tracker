@@ -1,12 +1,12 @@
 import { formatMoney } from '#lib/domain/index.ts';
-import type { ValuedItem } from '#lib/domain/types.ts';
+import type { PortfolioSettings, ValuedItem } from '#lib/domain/types.ts';
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Equities', fund: 'Funds & ETFs', cash: 'Cash', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
 export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
 export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
 
-export function dateTime(value: string | null | undefined, timezone = 'UTC') {
-  return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(value)) : 'Not available';
+export function dateTime(value: string | null | undefined, settings: Partial<PortfolioSettings> = {}) {
+  return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: settings.timezone ?? 'UTC', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23' }).format(new Date(value)) : 'Not available';
 }
 
 export function dateInput(value: string | null | undefined) {
