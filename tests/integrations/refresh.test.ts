@@ -65,7 +65,7 @@ describe('one persisted refresh coordinator', () => {
     };
     let browserCalls = 0;
     // Reduced captured layout with synthetic balances verifies the full coordinator path.
-    const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated ${age}</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div></main>`;
+    const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated ${age}</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}"><img src="https://static.debank.com/image/token/logo/usdc.png" />USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div><div id="eth_aave3" class="ProjectTitle_projectTitle__test"><img src="https://static.debank.com/image/project/logo/aave.png" /><div class="ProjectTitle_name__test">Aave V3</div><div class="projectTitle-number">$20.00</div></div></main>`;
     const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { browserCalls++; return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }); });
     expect(browserCalls).toBe(1);
     const commit = writes.find((write) => write.name === 'commit_portfolio');
@@ -80,7 +80,9 @@ describe('one persisted refresh coordinator', () => {
     const updated = commit!.params.p_state as PortfolioData;
     expect(updated.accounts.find((row) => row.id === account.id)).toMatchObject({ totalValueUsd: '100', detailComplete: false });
     expect(updated.accounts.find((row) => row.id === account.id)?.totalObservedAt).toBeNull();
-    expect(updated.positions).toHaveLength(1);
+    expect(updated.positions).toHaveLength(2);
+    expect(updated.positions.find((position) => position.protocol === 'Aave V3')).toMatchObject({ kind: 'defi', iconUrl: 'https://static.debank.com/image/project/logo/aave.png' });
+    expect(updated.positions.find((position) => position.name === 'USDC')?.privateInstrument?.iconUrl).toBe('https://static.debank.com/image/token/logo/usdc.png');
     expect(updated.observations[0].sourceAge).toBe('2 mins ago');
     expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
   });

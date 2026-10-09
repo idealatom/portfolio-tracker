@@ -21,6 +21,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",
+    "@web3icons/core": "^4.0.58",
+    "bits-ui": "^2.19.5",
     "decimal.js": "^10.6.0",
     "echarts": "^6.0.0",
     "flag-icons": "^7.5.0",

@@ -47,6 +47,7 @@ export interface Position {
   accountId: string;
   instrumentId: string | null;
   privateInstrument?: Instrument;
+  iconUrl?: string | null;
   name: string;
   assetType: AssetType;
   kind: 'standard' | 'bank_deposit' | 'defi';

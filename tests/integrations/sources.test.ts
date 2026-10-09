@@ -106,6 +106,16 @@ describe('Frankfurter adapter', () => {
 });
 
 describe('DeBank conservative parser', () => {
+  it('preserves token and protocol logos, including lazy images, without accepting untrusted URLs', () => {
+    const tokenIcon = 'https://static.debank.com/image/token/logo/test.png';
+    const protocolIcon = 'https://static.debank.com/image/project/logo/aave.png';
+    const tokenRow = row().replace('>USDC</a>', `><img aria-hidden="true" src="data:image/gif;base64,placeholder" data-src="${tokenIcon}" />USDC</a>`);
+    const protocol = `<div id="eth_aave3" class="ProjectTitle_projectTitle__test"><img src="${protocolIcon}" /><div class="ProjectTitle_name__test">Aave V3</div><div class="projectTitle-number">$20.00</div></div>`;
+    const html = page('$100.00', tokenRow, protocol);
+    expect(parseDeBank(html, address, fetchedAt).positions.map((item) => item.icon_url)).toEqual([tokenIcon, protocolIcon]);
+    expect(parseDeBank(html.replaceAll('https://static.debank.com', 'https://untrusted.example'), address, fetchedAt).positions.map((item) => item.icon_url)).toEqual([null, null]);
+  });
+
   it('keeps a credible rounded total and source age without inventing a source timestamp', () => {
     const result = parseDeBank(page('$1.2M'), address.toUpperCase().replace('0X', '0x'), fetchedAt);
     expect(result).toMatchObject({ address, status: 'partial', total_usd: '1200000', precision: 'rounded', total_rounding_error_usd: '50000', source_age: '2 mins ago', source_updated_at: null, detail_complete: false, reconciliation_delta: '1200000' });

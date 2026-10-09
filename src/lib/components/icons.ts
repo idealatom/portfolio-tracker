@@ -1,0 +1,27 @@
+import ethereum from '@web3icons/core/svgs/networks/branded/ethereum.svg.js';
+import optimism from '@web3icons/core/svgs/networks/branded/optimism.svg.js';
+import cronos from '@web3icons/core/svgs/networks/branded/cronos.svg.js';
+import binance from '@web3icons/core/svgs/networks/branded/binance-smart-chain.svg.js';
+import polygon from '@web3icons/core/svgs/networks/branded/polygon.svg.js';
+import base from '@web3icons/core/svgs/networks/branded/base.svg.js';
+import arbitrum from '@web3icons/core/svgs/networks/branded/arbitrum-one.svg.js';
+import avalanche from '@web3icons/core/svgs/networks/branded/avalanche.svg.js';
+import gnosis from '@web3icons/core/svgs/networks/branded/gnosis.svg.js';
+import fantom from '@web3icons/core/svgs/networks/branded/fantom.svg.js';
+import linea from '@web3icons/core/svgs/networks/branded/linea.svg.js';
+import scroll from '@web3icons/core/svgs/networks/branded/scroll.svg.js';
+import hyper from '@web3icons/core/svgs/networks/branded/hyper-evm.svg.js';
+import btc from '@web3icons/core/svgs/tokens/branded/BTC.svg.js';
+import eth from '@web3icons/core/svgs/tokens/branded/ETH.svg.js';
+import usdt from '@web3icons/core/svgs/tokens/branded/USDT.svg.js';
+import usdc from '@web3icons/core/svgs/tokens/branded/USDC.svg.js';
+import dai from '@web3icons/core/svgs/tokens/branded/DAI.svg.js';
+import bnb from '@web3icons/core/svgs/tokens/branded/BNB.svg.js';
+import avax from '@web3icons/core/svgs/tokens/branded/AVAX.svg.js';
+import pol from '@web3icons/core/svgs/tokens/branded/POL.svg.js';
+import ftm from '@web3icons/core/svgs/tokens/branded/FTM.svg.js';
+import cro from '@web3icons/core/svgs/tokens/branded/CRO.svg.js';
+
+export const networkIcons: Record<string, string> = { '1': ethereum, '10': optimism, '25': cronos, '56': binance, '137': polygon, '8453': base, '42161': arbitrum, '43114': avalanche, '100': gnosis, '250': fantom, '59144': linea, '534352': scroll, '999': hyper };
+export const tokenIcons: Record<string, string> = { bitcoin: btc, ethereum: eth, tether: usdt, 'usd-coin': usdc, dai, hyperliquid: hyper, binancecoin: bnb, 'avalanche-2': avax, 'polygon-ecosystem-token': pol, fantom: ftm, 'crypto-com-chain': cro };
+export const nativeTokens: Record<string, string> = { '1': 'ethereum', '10': 'ethereum', '25': 'crypto-com-chain', '56': 'binancecoin', '137': 'polygon-ecosystem-token', '8453': 'ethereum', '42161': 'ethereum', '43114': 'avalanche-2', '100': 'dai', '250': 'fantom', '59144': 'ethereum', '534352': 'ethereum', '999': 'hyperliquid' };

@@ -155,7 +155,8 @@ test('canceling a DeFi breakdown edit does not alter the saved position', async 
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).selectOption('defi');
+  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('DeFi');
+  await page.getByRole('option', { name: 'DeFi position', exact: true }).click();
   await dialog.getByLabel('Asset name', { exact: true }).fill('Lending position');
   await dialog.getByLabel('Total value (USD)', { exact: false }).fill('70');
   await dialog.getByLabel('Protocol', { exact: true }).fill('Aave');
@@ -199,9 +200,11 @@ test('a manually valued ERC-20 keeps its full contract and network identity', as
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).selectOption('crypto');
+  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Crypto');
+  await page.getByRole('option', { name: 'Crypto', exact: true }).click();
   await dialog.getByLabel('Asset name', { exact: true }).fill('Test stablecoin');
-  await dialog.getByRole('combobox', { name: 'Instrument identity', exact: true }).selectOption('erc20');
+  await dialog.getByRole('combobox', { name: 'Instrument identity', exact: true }).fill('ERC-20');
+  await page.getByRole('option', { name: 'ERC-20 token — network & contract', exact: true }).click();
   await dialog.getByLabel('Symbol', { exact: true }).fill('USDT');
   await dialog.getByLabel('Network / chain ID', { exact: true }).fill('1');
   await dialog.getByLabel('Full contract address', { exact: true }).fill('0x1111111111111111111111111111111111111111');

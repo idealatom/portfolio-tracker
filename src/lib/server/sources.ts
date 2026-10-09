@@ -1,11 +1,12 @@
 import { Decimal } from '../domain/decimal.ts';
 import { debankSourceAgeMs } from '../domain/valuation.ts';
-import { parse } from 'node-html-parser';
+import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
 import type { Quote } from '../domain/types.ts';
 import { readBoundedText } from './http.ts';
+import { safeIconUrl } from '../shared/icon-origins.ts';
 
-export const DEBANK_PARSER_VERSION = 'debank-dom-v2';
+export const DEBANK_PARSER_VERSION = 'debank-dom-v3';
 
 export class SourceError extends Error {
   constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
@@ -124,7 +125,7 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
   if (!result.address) return { ...result, status: 'blocked', error_code: 'invalid_address' };
   if (!html.trim() || html.length > 8_000_000) return { ...result, error_code: 'invalid_dom' };
   const dom = parse(html, { blockTextElements: { script: false, style: false, noscript: false } });
-  for (const element of dom.querySelectorAll('script, style, noscript, template, [hidden], [aria-hidden="true"]')) element.remove();
+  for (const element of dom.querySelectorAll('script, style, noscript, template, [hidden], [aria-hidden="true"]:not(img)')) element.remove();
   for (const element of dom.querySelectorAll('[style]')) if (/(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(element.getAttribute('style') ?? '')) element.remove();
   const text = dom.structuredText.replace(/\u00a0/g, ' ');
   if (/captcha|verify (?:you are|that you are) human|access denied|sign in to (?:view|continue)|log ?in (?:to view|required)/i.test(text)) return { ...result, status: 'blocked', error_code: 'source_blocked' };
@@ -172,6 +173,15 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
   const quantityIndex = headers.indexOf('Amount');
   const ids = new Set<string>();
   const duplicates = new Set<string>();
+  const logo = (element: HTMLElement) => {
+    for (const image of element.querySelectorAll('img')) {
+      for (const attribute of ['data-src', 'src']) {
+        const url = safeIconUrl(image.getAttribute(attribute));
+        if (url) return url;
+      }
+    }
+    return null;
+  };
   for (const row of wallet?.querySelectorAll('.db-table-row') ?? []) {
     const links = row.querySelectorAll('a[href]');
     const tokens = links.flatMap((link) => {
@@ -203,11 +213,7 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
       });
       if (/^\d+(?:\.\d+)?$/.test(normal) && normal.length <= 100) quantity = new Decimal(normal).toFixed();
     }
-    let iconUrl: string | null = null;
-    try {
-      const icon = new URL(row.querySelector('img')?.getAttribute('src') ?? '');
-      if (icon.protocol === 'https:' && !icon.username && !icon.password) iconUrl = icon.toString();
-    } catch { /* An absent image uses the application's local fallback. */ }
+    const iconUrl = logo(entry.link) ?? logo(cells[0]);
     result.positions.push({ source_id: sourceId, name: identified ? symbol : 'Unidentified crypto position', symbol: identified ? symbol : null, chain_id: chain?.id ?? null, provider_chain_id: entry.chain, contract_address: contract, native, protocol: null, icon_url: iconUrl, value_usd: value.value, quantity, precision: 'rounded', rounding_error_usd: value.error });
   }
   for (const title of dom.querySelectorAll('[class*="ProjectTitle_projectTitle__"][id]')) {
@@ -222,7 +228,7 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
     const chain = chains.find((chain) => id.startsWith(`${chain.debankId}_`));
     const name = title.querySelector('[class*="ProjectTitle_name__"]')?.text.trim().slice(0, 200);
     if (!name) continue;
-    result.positions.push({ source_id: sourceId, name, symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, icon_url: null, value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error });
+    result.positions.push({ source_id: sourceId, name, symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, icon_url: logo(title), value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error });
   }
   result.positions = result.positions.filter((position) => !duplicates.has(position.source_id));
   if (explicitlyEmpty && result.positions.length) return { ...emptyDeBank(address, fetchedAt), error_code: 'contradictory_empty_state' };

@@ -3,6 +3,7 @@
   import { evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, dateInput, estimateMoney, englishValidation } from './display';
+  import SearchSelect from './SearchSelect.svelte';
   let { account, wallet = false, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; wallet?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ account, wallet, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.wallet ? 'evm' : 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
@@ -29,13 +30,13 @@
 
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
   <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={wallet ? 'Main EVM wallet' : 'Bank — checking account'} autocomplete="off" /></label>
-  <label>Account type<select bind:value={draft.kind} disabled={!!account}>{#each Object.entries(accountLabels) as [value, label]}<option {value}>{label}</option>{/each}</select></label>
+  <SearchSelect label="Account type" bind:value={draft.kind} disabled={!!account} options={Object.entries(accountLabels).map(([value, label]) => ({ value: value as Account['kind'], label }))} />
   {#if draft.kind === 'evm'}
     <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
     {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
-    <label>Data source<select bind:value={draft.source}><option value="manual">Manual confirmation</option><option value="debank">DeBank browser sync</option></select></label>
+    <SearchSelect label="Data source" bind:value={draft.source} options={[{ value: 'manual', label: 'Manual confirmation' }, { value: 'debank', label: 'DeBank browser sync' }]} />
     {#if draft.source === 'debank'}<p class="notice">DeBank sync depends on source availability and the free browser budget. The last confirmed value stays visible if a sync fails.</p>{/if}
-    <label>Valuation method<select bind:value={draft.valuationMode}><option value="detailed">Sum of individual positions</option><option value="account_total">One net value for this address</option></select></label>
+    <SearchSelect label="Valuation method" bind:value={draft.valuationMode} options={[{ value: 'detailed', label: 'Sum of individual positions' }, { value: 'account_total', label: 'One net value for this address' }]} />
     {#if draft.valuationMode === 'account_total' && draft.source === 'manual'}
       <label>Net value (USD)<input inputmode="decimal" value={draft.totalValueUsd ?? ''} oninput={(event) => draft.totalValueUsd = event.currentTarget.value || null} required placeholder="0.00" /><small>Includes debt. Individual positions are a breakdown and are not added again.</small></label>
       <label>Observed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>

@@ -25,7 +25,7 @@ const schemas: Record<string, Record<string, string>> = {
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: 'manual|debank', stale: 'boolean', note: 'text',
-    unlockAt: '?date', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer'
+    unlockAt: '?date', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url'
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',

@@ -4,6 +4,7 @@
   import { compareSnapshots, groupValuation } from '#lib/domain/index.ts';
   import type { Snapshot } from '#lib/domain/types.ts';
   import { assetLabels, dateTime, estimateMoney } from './display';
+  import SearchSelect from './SearchSelect.svelte';
   let { snapshots, timezone = 'UTC', detailed = false, positionId, accountId, historyStartedAt, onrange }: { snapshots: Snapshot[]; timezone?: string; detailed?: boolean; positionId?: string; accountId?: string; historyStartedAt?: string | null; onrange?: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
   let container: HTMLDivElement;
   let chart = $state<ECharts | null>(null);
@@ -81,7 +82,7 @@
 <section class="chart-panel">
   <div class="section-heading"><div><h2>Portfolio value</h2><p class="muted">Saved observations · USD{historyLoading ? ' · Loading history…' : ''}</p></div><div class="periods" aria-label="History period">{#each periods as value}<button class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div></div>
   {#if historyError}<p class="form-error" role="alert">{historyError}</p>{/if}
-  {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<label>Historical category<select bind:value={category}><option value="all">All categories</option>{#each Object.entries(assetLabels) as [value, label]}<option {value}>{label}</option>{/each}</select></label>{/if}{#if period === 'CUSTOM'}<label>From (UTC)<input type="date" bind:value={from}></label><label>To (UTC)<input type="date" bind:value={to} min={from}></label>{/if}</div>{/if}
+  {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<SearchSelect label="Historical category" bind:value={category} options={[{ value: 'all', label: 'All categories' }, ...Object.entries(assetLabels).map(([value, label]) => ({ value, label }))]} />{/if}{#if period === 'CUSTOM'}<label>From (UTC)<input type="date" bind:value={from}></label><label>To (UTC)<input type="date" bind:value={to} min={from}></label>{/if}</div>{/if}
   <div class="chart-wrap"><div bind:this={container} class="chart-canvas" role="img" aria-label="Portfolio value history"></div>{#if !points.length}<div class="chart-empty"><strong>Your history starts here</strong><span>Save a balance or refresh a source to record your first observation.</span></div>{/if}</div>
   {#if points.length}<div class="chart-footer"><div><span class="muted">Value change</span><strong>{change ? estimateMoney(change.changeUsd, points[0]?.precision === 'rounded' || points[points.length - 1]?.precision === 'rounded' ? { precision: 'rounded' } : undefined) : 'More observations needed'}{#if !compositionChanges.length && change?.changePercent !== null && change?.changePercent !== undefined}<span class="change-percent">({Number(change.changePercent).toFixed(2)}%)</span>{/if}</strong></div><p>{dateTime(points[0].timestamp, timezone)}{#if points.length > 1} — {dateTime(points[points.length - 1].timestamp, timezone)}{/if}</p></div>{/if}
   {#if compositionChanges.length}<p class="notice">Portfolio composition changed. Percentage change is not comparable.</p>{/if}

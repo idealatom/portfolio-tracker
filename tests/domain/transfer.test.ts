@@ -33,6 +33,17 @@ function compactSnapshot(): Snapshot {
 const header = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note';
 
 describe('JSON transfer', () => {
+  it('retains position logos through export and import without accepting non-HTTPS images', () => {
+    const data = portfolio();
+    data.positions[0].iconUrl = 'https://static.debank.com/image/project/logo/aave.png';
+    const result = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    expect(result.issues).toEqual([]);
+    expect(result.data?.positions[0].iconUrl).toBe(data.positions[0].iconUrl);
+    const unsafe = backup();
+    unsafe.positions[0].iconUrl = 'javascript:alert(1)';
+    expect(validateImport(unsafe).issues).toContainEqual({ path: 'positions.0.iconUrl', message: 'Invalid iconUrl.' });
+  });
+
   it('validates a complete exported portfolio', () => {
     const result = validateImport(backup());
     expect(result.issues).toEqual([]);

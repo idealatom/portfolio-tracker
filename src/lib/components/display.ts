@@ -21,7 +21,7 @@ export function estimateMoney(value: string | null, evidence?: Pick<ValuedItem, 
   if (value === null || !evidence?.precision || evidence.precision === 'exact') return formatMoney(value);
   const uncertainty = Number(evidence.roundingErrorUsd);
   const decimals = evidence.roundingErrorUsd == null ? 0 : uncertainty >= 0.5 ? 0 : uncertainty >= 0.05 ? 1 : 2;
-  return `${evidence.precision === 'less_than' ? 'Less than' : 'Approx.'} ${formatMoney(value, 'USD', decimals)}`;
+  return `${evidence.precision === 'less_than' ? 'Less than ' : ''}${formatMoney(value, 'USD', decimals)}`;
 }
 
 export function englishValidation(event: Event) {
