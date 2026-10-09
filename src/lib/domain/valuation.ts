@@ -7,7 +7,7 @@ function olderThan(date: string | null | undefined, now: string, days: number): 
   return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
 }
 
-function aggregatePrecision(items: ValuedItem[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+export function aggregatePrecision(items: ValuedItem[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
   const rounded = items.filter(item => item.precision === 'rounded' || item.precision === 'less_than' || item.source === 'debank');
   if (!rounded.length) return {};
   return { precision: 'rounded', roundingErrorUsd: rounded.some(item => item.roundingErrorUsd == null) ? null

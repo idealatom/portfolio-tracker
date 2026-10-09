@@ -8,6 +8,10 @@ const account: Account = { id: 'a', ownerId: 'u', name: 'Wallet', kind: 'evm', a
 const position: Position = { id: 'p', ownerId: 'u', accountId: 'a', instrumentId: null, name: 'Cash', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '3500', valuationMode: 'fx', currency: 'THB', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-09T00:00:00Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
 
 describe('identity and authoritative validation', () => {
+  it('accepts optional account websites and rejects unsafe or malformed URLs', () => {
+    for (const websiteUrl of ['https://wio.io/accounts?private=value', null, undefined]) expect(validateAccount({ ...account, websiteUrl } as Account, [])).toEqual([]);
+    for (const websiteUrl of ['javascript:alert(1)', 'http://wio.io', 'https://user:password@wio.io', 'not a URL']) expect(validateAccount({ ...account, websiteUrl } as Account, [])).toContainEqual(expect.objectContaining({ path: 'websiteUrl' }));
+  });
   it('normalizes an EVM address and prevents same-user case duplicates, including archives', () => {
     expect(normalizeAddress(address)).toBe(address.toLowerCase());
     expect(checksumAddress(address.toLowerCase())).toBe(address);

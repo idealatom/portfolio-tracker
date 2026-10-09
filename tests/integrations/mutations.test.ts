@@ -8,6 +8,14 @@ const now = '2026-10-09T12:00:00.000Z';
 const state = (): PortfolioData => ({ accounts: [account], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
 describe('shared mutations', () => {
+  it('saves and removes a favicon website on a synced account without changing its observed value', () => {
+    const original = state();
+    original.accounts[0] = { ...account, kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'account_total', totalValueUsd: '80', totalObservedAt: now };
+    const saved = applyMutation(original, 'save_account', { account: { ...original.accounts[0], websiteUrl: 'https://wio.io' } }, owner, now, true).state;
+    expect(saved.accounts[0]).toMatchObject({ websiteUrl: 'https://wio.io', totalValueUsd: '80', totalObservedAt: now, source: 'debank' });
+    expect(applyMutation(saved, 'save_account', { account: { ...saved.accounts[0], websiteUrl: null } }, owner, now, true).state.accounts[0].websiteUrl).toBeNull();
+    expect(saved.observations).toEqual(original.observations);
+  });
   it('archives an account without changing its existing history or source data', () => {
     const original = state();
     const result = applyMutation(original, 'archive_account', { id: account.id, version: 1 }, owner, now);

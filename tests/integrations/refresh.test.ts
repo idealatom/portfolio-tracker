@@ -81,7 +81,7 @@ describe('one persisted refresh coordinator', () => {
     expect(updated.accounts.find((row) => row.id === account.id)).toMatchObject({ totalValueUsd: '100', detailComplete: false });
     expect(updated.accounts.find((row) => row.id === account.id)?.totalObservedAt).toBeNull();
     expect(updated.positions).toHaveLength(2);
-    expect(updated.positions.find((position) => position.protocol === 'Aave V3')).toMatchObject({ kind: 'defi', iconUrl: 'https://static.debank.com/image/project/logo/aave.png' });
+    expect(updated.positions.find((position) => position.protocol === 'Aave V3')).toMatchObject({ kind: 'defi', iconUrl: null, protocolIconUrl: 'https://static.debank.com/image/project/logo/aave.png' });
     expect(updated.positions.find((position) => position.name === 'USDC')?.privateInstrument?.iconUrl).toBe('https://static.debank.com/image/token/logo/usdc.png');
     expect(updated.observations[0].sourceAge).toBe('2 mins ago');
     expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');

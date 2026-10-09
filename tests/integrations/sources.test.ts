@@ -21,6 +21,37 @@ function row(value = '$80.00', chain = 'eth', contract = token) {
   return `<div class="db-table-row"><div class="db-table-cell"><a href="/token/${chain}/${contract}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">${value}</div></div>`;
 }
 
+function protocolTable(id = 'yieldbasis', values = ['$80.00'], total = '$80.00') {
+  return `<div class="Project_project__test"><div id="${id}" class="ProjectTitle_projectTitle__test"><img src="https://static.debank.com/protocol.png"><div class="ProjectTitle_name__test">Yield protocol</div><div class="projectTitle-number">${total}</div></div><div class="Panel_container__test"><div class="table_header__test"><div></div><div>Pool</div><div>Balance</div><div>USD Value</div></div><div class="table_content__test">${values.map((value, i) => `<div class="table_contentRow__test"><div>Vault ${i}</div><div><img src="https://static.debank.com/token.png"><a href="/token/eth/${token}">WBTC</a></div><div><div>1,234.5678 <a href="/token/eth/${token}">WBTC</a></div><button>Withdraw</button></div><div>${value}</div></div>`).join('')}</div></div></div>`;
+}
+
+describe('protocol token holdings', () => {
+  it('extracts token identity, amount and separate logos instead of the protocol header', () => {
+    const result = parseDeBank(page('$100.00', row('$20.00'), protocolTable()), address, fetchedAt);
+    expect(result.positions.filter(position => position.protocol)).toEqual([expect.objectContaining({
+      source_id: 'protocol:yieldbasis', name: 'WBTC', symbol: 'WBTC', chain_id: '1', contract_address: token,
+      quantity: '1234.5678', value_usd: '80', icon_url: 'https://static.debank.com/token.png', protocol_icon_url: 'https://static.debank.com/protocol.png'
+    })]);
+    expect(result.reconciliation_delta).toBe('0');
+  });
+
+  it('counts multiple supported rows once and retains an aggregate if details are incomplete or ambiguous', () => {
+    const complete = parseDeBank(page('$100.00', row('$20.00'), protocolTable('yieldbasis', ['$30.00', '$50.00'])), address, fetchedAt);
+    expect(complete.positions.filter(position => position.protocol).map(position => position.value_usd)).toEqual(['80']);
+    expect(complete.positions.find(position => position.protocol)?.quantity).toBe('2469.1356');
+    for (const html of [protocolTable('yieldbasis', ['$30.00']), protocolTable().replace('1,234.5678', '1.23K'), protocolTable().replace('>WBTC</a></div><button>', `>WBTC</a><a href="/token/eth/0x${'2'.repeat(40)}">OTHER</a></div><button>`)]) {
+      const result = parseDeBank(page('$100.00', row('$20.00'), html), address, fetchedAt);
+      expect(result.positions.filter(position => position.protocol)).toHaveLength(1);
+      expect(result.positions.find(position => position.protocol)).toMatchObject({ source_id: 'protocol:yieldbasis', quantity: null, contract_address: null, value_usd: '80' });
+      expect(result.positions.find(position => position.protocol)?.chain_id).toBe('1');
+    }
+    for (const chain of ['base', 'unknown']) {
+      const result = parseDeBank(page('$100.00', row('$20.00'), protocolTable().replace('/token/eth/', `/token/${chain}/`)), address, fetchedAt);
+      expect(result.positions.find(position => position.protocol)?.chain_id).toBeNull();
+    }
+  });
+});
+
 describe('Frankfurter adapter', () => {
   it('normalizes USD-per-unit rates, preserves data dates, filters unsupported and duplicate codes', async () => {
     const requests: string[] = [];
@@ -112,7 +143,8 @@ describe('DeBank conservative parser', () => {
     const tokenRow = row().replace('>USDC</a>', `><img aria-hidden="true" src="data:image/gif;base64,placeholder" data-src="${tokenIcon}" />USDC</a>`);
     const protocol = `<div id="eth_aave3" class="ProjectTitle_projectTitle__test"><img src="${protocolIcon}" /><div class="ProjectTitle_name__test">Aave V3</div><div class="projectTitle-number">$20.00</div></div>`;
     const html = page('$100.00', tokenRow, protocol);
-    expect(parseDeBank(html, address, fetchedAt).positions.map((item) => item.icon_url)).toEqual([tokenIcon, protocolIcon]);
+    expect(parseDeBank(html, address, fetchedAt).positions.map((item) => item.icon_url)).toEqual([tokenIcon, null]);
+    expect(parseDeBank(html, address, fetchedAt).positions[1].protocol_icon_url).toBe(protocolIcon);
     expect(parseDeBank(html.replaceAll('https://static.debank.com', 'https://untrusted.example'), address, fetchedAt).positions.map((item) => item.icon_url)).toEqual([null, null]);
   });
 

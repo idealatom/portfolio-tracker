@@ -3,6 +3,7 @@ import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
 import { getAddress } from 'viem';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
+import { accountIconUrl } from '../shared/icon-origins.ts';
 
 export function isDecimal(value: unknown, allowNegative = false): value is string {
   return typeof value === 'string' && value.length <= 160 && (allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/).test(value);
@@ -58,6 +59,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   for (const field of ['id', 'ownerId'] as const) if (typeof account[field] !== 'string' || !account[field]) add(field, 'A record identifier is required');
   for (const field of ['detailComplete', 'stale', 'archived'] as const) if (typeof account[field] !== 'boolean') add(field, 'Expected a boolean');
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
+  if (account.websiteUrl != null && !accountIconUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
   if (!['manual', 'debank'].includes(account.source) || (account.source === 'debank' && account.kind !== 'evm')) add('source', 'Invalid account source');

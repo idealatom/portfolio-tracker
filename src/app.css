@@ -38,6 +38,7 @@ dialog{border:1px solid #e1e8eb;border-radius:14px;padding:26px;width:min(560px,
 .asset-location{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:var(--muted)}
 .asset-group th,.mobile-asset-group{background:#eaf2f1;color:#285c55;font-size:12px;font-weight:650;letter-spacing:0;text-transform:none;border-block:1px solid #ccddda;border-left:4px solid var(--accent);padding:13px 23px}
 .asset-group:not(:first-child) th{border-top:10px solid #fff}
+.asset-group-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}.asset-group-heading small{font-size:10px;font-weight:400}.account-name,.select-option-label{display:inline-flex;align-items:center;gap:7px;min-width:0}.account-name>span:last-child{overflow-wrap:anywhere}.account-title>.account-name{color:inherit;font:inherit}.account-title .entity-icon{width:25px;height:25px;flex-basis:25px}.mobile-asset-heading{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;background:#f7f9fa;font-size:10px;color:var(--muted)}.select-control>.entity-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%)}.select-control.has-icon input{padding-left:35px}
 .mobile-asset-group{margin-top:10px;padding-inline:14px}
 .table-sort{border:0;padding:0;background:transparent;color:inherit;text-transform:inherit;letter-spacing:inherit;min-height:30px;font-size:inherit;font-weight:650}
 .mobile-asset>.number small{white-space:normal}

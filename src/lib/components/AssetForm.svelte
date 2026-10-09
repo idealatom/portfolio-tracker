@@ -5,6 +5,7 @@
   import { chains, currencies } from '#lib/catalog.ts';
   import { assetLabels, dateInput, modeLabels, englishValidation } from './display';
   import SearchSelect from './SearchSelect.svelte';
+  import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
@@ -44,7 +45,7 @@
 
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
   <div class="form-grid">
-    <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name }))} />
+    <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
     <SearchSelect label="Asset type" value={draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : draft.assetType} onchange={setType} options={[...Object.entries(assetLabels).filter(([value]) => value !== 'unallocated').map(([value, label]) => ({ value, label })), { value: 'defi', label: 'DeFi position' }]} />
   </div>
   <label>Asset name<input bind:value={draft.name} required maxlength="160" placeholder={cash ? 'Checking balance' : 'Asset or strategy name'} /></label>

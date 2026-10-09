@@ -31,7 +31,7 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name > strong');
   await expect(names).toHaveText(['Zeta largest', 'Gamma medium', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Value: high to low', exact: true }).click();
+  await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
   await expect(names).toHaveText(['Debt', 'Alpha dust', 'Beta one dollar', 'Gamma medium', 'Zeta largest', 'Unknown value']);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await expect(names).toHaveText(['Debt', 'Beta one dollar', 'Gamma medium', 'Zeta largest', 'Unknown value']);
@@ -41,7 +41,7 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('no');
   await page.getByRole('option', { name: 'No grouping', exact: true }).click();
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
-  await expect(page.getByText('Already in account total', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText('Already in account total', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Approx\.|Breakdown only/)).toHaveCount(0);
 });
 
@@ -57,9 +57,9 @@ test('combines network checkboxes and displays network and protocol icons', asyn
   await page.getByRole('button', { name: 'All networks', exact: true }).click();
   await expect(names).toHaveCount(6);
   await page.getByRole('button', { name: /Networks/ }).click();
-  await expect(page.locator('.asset-icon img:visible').first()).toBeVisible();
   await expect(page.locator('.entity-icon img:visible').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('asset-list.png'), fullPage: true });
 });
 
@@ -102,4 +102,72 @@ test('keeps one instrument group when private labels differ and sorts its positi
   await expect(page.locator('.asset-group:visible, .mobile-asset-group:visible')).toHaveCount(2);
   const names = await page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name > strong').allTextContents();
   expect(names.indexOf('Alpha dust')).toBe(names.indexOf('Beta one dollar') + 1);
+});
+
+test('orders groups by visible net value and recomputes totals after filtering', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const second = { ...saved.state.accounts[0], id: '00000000-0000-4000-8000-000000000099', name: 'A small wallet', address: `0x${'2'.repeat(40)}` };
+    saved.state.accounts.push(second);
+    saved.state.positions[0].accountId = second.id;
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  const groups = page.locator('.asset-group:visible, .mobile-asset-group:visible');
+  await expect(groups.nth(0)).toContainText('Wallet');
+  await expect(groups.nth(0).locator('.number')).toHaveText('$119 · 1 unvalued');
+  await expect(groups.nth(0)).toContainText('1 unvalued');
+  await expect(groups.nth(1).locator('.number')).toHaveText('$1');
+  await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
+  await expect(groups.nth(0)).toContainText('A small wallet');
+  await page.getByLabel('Hide values below $1', { exact: true }).check();
+  await expect(groups).toHaveCount(1);
+  await expect(groups.locator('.number')).toHaveText('$119 · 1 unvalued');
+});
+
+test('shows token amount, separate protocol/network icons and the full ERC-20 contract', async ({ page }) => {
+  const contract = `0x${'3'.repeat(40)}`;
+  await page.evaluate((contract) => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions = [{ ...saved.state.positions[1], name: 'WBTC', quantity: '1.2345', chainId: '1', iconUrl: 'https://static.debank.com/token.png', protocolIconUrl: 'https://static.debank.com/protocol.png',
+      privateInstrument: { id: 'token', assetType: 'crypto', name: 'WBTC', symbol: 'WBTC', currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: 'token', exchange: null, isin: null, chainId: '1', contractAddress: contract, native: false, iconUrl: 'https://static.debank.com/token.png' } }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  }, contract);
+  await page.reload();
+  await expect(page.locator('.asset-icon img:visible')).toHaveAttribute('src', 'https://static.debank.com/token.png');
+  await expect(page.locator('.asset-locations:visible')).toContainText('Ethereum');
+  await expect(page.locator('.asset-locations:visible img[src="https://static.debank.com/protocol.png"]')).toBeVisible();
+  await expect(page.getByText('1.2345 WBTC', { exact: true }).filter({ visible: true })).toBeVisible();
+  await page.locator('.asset-name-button:visible, .mobile-asset:visible').click();
+  await expect(page.getByRole('dialog').getByText(contract, { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View on explorer' })).toHaveAttribute('href', `https://etherscan.io/token/${contract}`);
+});
+
+test('persists an account website and displays its favicon using only the hostname', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts[0].source = 'manual';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  const requests: string[] = [];
+  await page.route('https://icons.duckduckgo.com/**', route => { requests.push(route.request().url()); return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="teal"/></svg>' }); });
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
+  await page.getByLabel('Website for account icon', { exact: true }).fill('https://wio.io/private/path?secret=123');
+  await page.getByRole('button', { name: 'Save account', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.account-title img')).toHaveAttribute('src', 'https://icons.duckduckgo.com/ip3/wio.io.ico');
+  await page.goto('/assets');
+  await expect(page.locator('.account-name img:visible').first()).toBeVisible();
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.every(url => url === 'https://icons.duckduckgo.com/ip3/wio.io.ico')).toBe(true);
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
+  await expect(page.getByLabel('Website for account icon', { exact: true })).toHaveValue('https://wio.io/private/path?secret=123');
+  await page.getByLabel('Website for account icon', { exact: true }).fill('');
+  await page.getByRole('button', { name: 'Save account', exact: true }).click();
+  await expect(page.locator('.account-title img')).toHaveCount(0);
 });

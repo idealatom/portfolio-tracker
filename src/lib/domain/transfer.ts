@@ -12,7 +12,7 @@ const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: 'manual|debank', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer'
+    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
   },
   instruments: {
     id: 'id', assetType: assetTypes, name: 'id', symbol: 'text', currency: 'currency', quoteUnitFactor: 'decimal',
@@ -25,7 +25,7 @@ const schemas: Record<string, Record<string, string>> = {
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: 'manual|debank', stale: 'boolean', note: 'text',
-    unlockAt: '?date', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url'
+    unlockAt: '?date', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url'
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',

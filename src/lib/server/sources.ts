@@ -6,7 +6,7 @@ import type { Quote } from '../domain/types.ts';
 import { readBoundedText } from './http.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
 
-export const DEBANK_PARSER_VERSION = 'debank-dom-v3';
+export const DEBANK_PARSER_VERSION = 'debank-dom-v4';
 
 export class SourceError extends Error {
   constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
@@ -28,6 +28,7 @@ export interface DeBankPosition {
   native: boolean;
   protocol: string | null;
   icon_url: string | null;
+  protocol_icon_url?: string | null;
   value_usd: string;
   quantity: string | null;
   precision: 'rounded';
@@ -182,9 +183,7 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
     }
     return null;
   };
-  for (const row of wallet?.querySelectorAll('.db-table-row') ?? []) {
-    const links = row.querySelectorAll('a[href]');
-    const tokens = links.flatMap((link) => {
+  const tokenLinks = (element: HTMLElement) => element.querySelectorAll('a[href]').flatMap((link) => {
       try {
         const url = new URL(link.getAttribute('href') ?? '', 'https://debank.com');
         if (url.origin !== 'https://debank.com' || url.search || url.hash) return [];
@@ -192,6 +191,15 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
         return match ? [{ link, chain: match[1].toLowerCase(), token: match[2].toLowerCase() }] : [];
       } catch { return []; }
     });
+  const quantityAmount = (raw: string) => {
+    const normal = raw.trim().replace(/0\.0([₀₁₂₃₄₅₆₇₈₉]+)(\d+)/, (_, zeros: string, digits: string) => {
+      const count = Number([...zeros].map((char) => '₀₁₂₃₄₅₆₇₈₉'.indexOf(char)).join(''));
+      return count > 0 && count <= 80 ? `0.${'0'.repeat(count)}${digits}` : 'invalid';
+    });
+    return /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(normal) && normal.length <= 100 ? new Decimal(normal.replaceAll(',', '')).toFixed() : null;
+  };
+  for (const row of wallet?.querySelectorAll('.db-table-row') ?? []) {
+    const tokens = tokenLinks(row);
     const cells = row.children.filter((cell) => cell.classList.contains('db-table-cell'));
     const value = valueIndex < 0 || cells.length !== headers.length ? null : amount(cells[valueIndex].text);
     if (tokens.length !== 1 || !value || value.lessThan || new Decimal(value.value).isNegative()) continue;
@@ -205,14 +213,7 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
     const identified = Boolean(chain && (contract || native));
     const symbol = entry.link.text.trim().slice(0, 80);
     const rawQuantity = quantityIndex < 0 ? null : cells[quantityIndex]?.text.trim();
-    let quantity: string | null = null;
-    if (rawQuantity) {
-      const normal = rawQuantity.replace(/0\.0([₀₁₂₃₄₅₆₇₈₉]+)(\d+)/, (_, zeros: string, digits: string) => {
-        const count = Number([...zeros].map((char) => '₀₁₂₃₄₅₆₇₈₉'.indexOf(char)).join(''));
-        return count > 0 && count <= 80 ? `0.${'0'.repeat(count)}${digits}` : 'invalid';
-      });
-      if (/^\d+(?:\.\d+)?$/.test(normal) && normal.length <= 100) quantity = new Decimal(normal).toFixed();
-    }
+    const quantity = rawQuantity ? quantityAmount(rawQuantity) : null;
     const iconUrl = logo(entry.link) ?? logo(cells[0]);
     result.positions.push({ source_id: sourceId, name: identified ? symbol : 'Unidentified crypto position', symbol: identified ? symbol : null, chain_id: chain?.id ?? null, provider_chain_id: entry.chain, contract_address: contract, native, protocol: null, icon_url: iconUrl, value_usd: value.value, quantity, precision: 'rounded', rounding_error_usd: value.error });
   }
@@ -225,10 +226,40 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
     const sourceId = `protocol:${id}`;
     if (ids.has(sourceId)) { duplicates.add(sourceId); continue; }
     ids.add(sourceId);
-    const chain = chains.find((chain) => id.startsWith(`${chain.debankId}_`));
+    const project = title.closest('[class*="Project_project__"]');
+    const projectChains = new Set(project ? tokenLinks(project).map(token => token.chain) : []);
+    const chain = chains.find((chain) => id.startsWith(`${chain.debankId}_`)) ?? (projectChains.size === 1 ? chains.find(chain => projectChains.has(chain.debankId)) : undefined);
     const name = title.querySelector('[class*="ProjectTitle_name__"]')?.text.trim().slice(0, 200);
     if (!name) continue;
-    result.positions.push({ source_id: sourceId, name, symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, icon_url: logo(title), value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error });
+    const position: DeBankPosition = { source_id: sourceId, name: 'DeFi position', symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, icon_url: null, protocol_icon_url: logo(title), value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error };
+    const detailRows = project?.querySelectorAll('[class*="table_contentRow__"]') ?? [];
+    const details = detailRows.flatMap((row) => {
+      const labels = row.parentNode?.parentNode?.querySelector('[class*="table_header__"]')?.children.map(cell => cell.text.trim()) ?? [];
+      if (row.children.length !== labels.length) return [];
+      const balance = row.children[labels.indexOf('Balance')];
+      const usd = row.children[labels.indexOf('USD Value')];
+      const tokens = tokenLinks(row);
+      const entry = tokens[0];
+      const balanceTokens = balance ? tokenLinks(balance) : [];
+      const rowValue = usd ? amount(usd.text) : null;
+      if (!entry || tokens.some(token => token.chain !== entry.chain || token.token !== entry.token) || balanceTokens.length !== 1 || !rowValue || rowValue.lessThan) return [];
+      const quantity = quantityAmount(balanceTokens[0].link.parentNode!.childNodes.filter(node => node.nodeType === 3).map(node => node.text).join(''));
+      const tokenChain = chains.find(chain => chain.debankId === entry.chain);
+      if (quantity === null || !tokenChain || (!/^0x[\da-f]{40}$/.test(entry.token) && entry.token !== entry.chain)) return [];
+      return [{ ...entry, chainId: tokenChain.id, quantity, value: rowValue, icon: logo(row.children[labels.indexOf('Pool')] ?? entry.link.parentNode) }];
+    });
+    const first = details[0];
+    if (first && (!chain || chain.id === first.chainId) && details.length === detailRows.length && details.every(detail => detail.chain === first.chain && detail.token === first.token && new Decimal(detail.value.value).isNegative() === new Decimal(value.value).isNegative())) {
+      const sum = details.reduce((sum, detail) => sum.plus(detail.value.value), new Decimal(0));
+      const tolerance = details.reduce((sum, detail) => sum.plus(detail.value.error), new Decimal(value.error));
+      if (sum.minus(value.value).abs().lte(tolerance)) Object.assign(position, {
+        name: first.link.text.trim().slice(0, 80), symbol: first.link.text.trim().slice(0, 80),
+        chain_id: first.chainId, provider_chain_id: first.chain,
+        contract_address: first.token.startsWith('0x') ? first.token : null, native: first.token === first.chain,
+        quantity: details.reduce((sum, detail) => sum.plus(detail.quantity), new Decimal(0)).toFixed(), icon_url: first.icon
+      });
+    }
+    result.positions.push(position);
   }
   result.positions = result.positions.filter((position) => !duplicates.has(position.source_id));
   if (explicitlyEmpty && result.positions.length) return { ...emptyDeBank(address, fetchedAt), error_code: 'contradictory_empty_state' };

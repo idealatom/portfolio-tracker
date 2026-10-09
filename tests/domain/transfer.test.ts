@@ -35,9 +35,13 @@ const header = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,cu
 describe('JSON transfer', () => {
   it('retains position logos through export and import without accepting non-HTTPS images', () => {
     const data = portfolio();
+    Object.assign(data.accounts[0], { websiteUrl: 'https://wio.io' });
+    Object.assign(data.positions[0], { protocolIconUrl: 'https://static.debank.com/protocol.png' });
     data.positions[0].iconUrl = 'https://static.debank.com/image/project/logo/aave.png';
     const result = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
     expect(result.issues).toEqual([]);
+    expect(result.data?.accounts[0]).toHaveProperty('websiteUrl', 'https://wio.io');
+    expect(result.data?.positions[0]).toHaveProperty('protocolIconUrl', 'https://static.debank.com/protocol.png');
     expect(result.data?.positions[0].iconUrl).toBe(data.positions[0].iconUrl);
     const unsafe = backup();
     unsafe.positions[0].iconUrl = 'javascript:alert(1)';

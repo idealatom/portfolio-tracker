@@ -11,6 +11,7 @@ export interface Account {
   id: string;
   ownerId: string;
   name: string;
+  websiteUrl?: string | null;
   kind: AccountKind;
   address: string | null;
   valuationMode: 'detailed' | 'account_total';
@@ -48,6 +49,7 @@ export interface Position {
   instrumentId: string | null;
   privateInstrument?: Instrument;
   iconUrl?: string | null;
+  protocolIconUrl?: string | null;
   name: string;
   assetType: AssetType;
   kind: 'standard' | 'bank_deposit' | 'defi';

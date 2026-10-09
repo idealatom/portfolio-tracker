@@ -4,6 +4,7 @@
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, dateInput, estimateMoney, englishValidation } from './display';
   import SearchSelect from './SearchSelect.svelte';
+  import AccountName from './AccountName.svelte';
   let { account, wallet = false, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; wallet?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ account, wallet, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.wallet ? 'evm' : 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
@@ -30,6 +31,9 @@
 
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
   <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={wallet ? 'Main EVM wallet' : 'Bank — checking account'} autocomplete="off" /></label>
+  <label>Website for account icon<input type="url" value={draft.websiteUrl ?? ''} oninput={(event) => draft.websiteUrl = event.currentTarget.value.trim() || null} maxlength="2048" placeholder="https://wio.io" /></label>
+  <small class="muted">Optional. Uses the site's favicon; only its hostname is sent to the icon provider.</small>
+  {#if draft.websiteUrl}<AccountName account={draft} />{/if}
   <SearchSelect label="Account type" bind:value={draft.kind} disabled={!!account} options={Object.entries(accountLabels).map(([value, label]) => ({ value: value as Account['kind'], label }))} />
   {#if draft.kind === 'evm'}
     <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
