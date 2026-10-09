@@ -1,0 +1,102 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PortfolioData } from '../../src/lib/domain/types.ts';
+
+const { invoke, signOut } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn() }));
+vi.mock('$app/env', () => ({ browser: false }));
+vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false' }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut } }) }));
+
+const empty = (): PortfolioData => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
+
+describe('client session and concurrent reads', () => {
+  beforeEach(() => {
+    vi.resetModules(); vi.clearAllMocks();
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn() });
+  });
+
+  async function signedIn() {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+    portfolio.data = empty();
+    return portfolio;
+  }
+
+  it('does not roll back a successful save when an older read finishes later', async () => {
+    const portfolio = await signedIn();
+    let finishRead!: (value: unknown) => void;
+    invoke.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    const read = portfolio.load();
+    const updated = empty(); updated.settings.timezone = 'Europe/London';
+    invoke.mockResolvedValueOnce({ data: { state: updated, version: 2 }, error: null });
+    expect(await portfolio.mutate('save_settings', { settings: updated.settings })).toBe(true);
+    finishRead({ data: { state: empty(), version: 1 }, error: null });
+    await read;
+    expect(portfolio.data?.settings.timezone).toBe('Europe/London');
+    expect(portfolio.version).toBe(2);
+  });
+
+  it('history requests do not replace current portfolio state or each other', async () => {
+    const portfolio = await signedIn();
+    portfolio.version = 4;
+    const historical = empty(); historical.settings.timezone = 'Europe/Paris';
+    invoke.mockResolvedValueOnce({ data: { state: historical, version: 3 }, error: null });
+    expect(await portfolio.loadHistory('2020-01-01T00:00:00Z', undefined, true)).toEqual([]);
+    expect(invoke).toHaveBeenCalledWith('portfolio-api', { body: { action: 'read', from: '2020-01-01T00:00:00Z', historyDetails: true } });
+    expect(portfolio.data?.settings.timezone).toBe('UTC');
+    expect(portfolio.version).toBe(4);
+  });
+
+  it('loads an active portfolio even when a stale invitation is present', async () => {
+    const portfolio = await signedIn();
+    vi.stubGlobal('sessionStorage', { getItem: () => 'already-used-token', removeItem: vi.fn() });
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 1, profile: { id: 'user-one', active: true, operator: false } }, error: null });
+    await portfolio.load();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(portfolio.profile?.active).toBe(true);
+    expect(sessionStorage.removeItem).toHaveBeenCalledWith('portfolio-invitation');
+    expect(portfolio.error).toBe('');
+  });
+
+  it('signs out this device and discards an old in-flight response', async () => {
+    const portfolio = await signedIn();
+    let finishRead!: (value: unknown) => void;
+    invoke.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    const read = portfolio.load();
+    signOut.mockResolvedValueOnce({ error: null });
+    await portfolio.signOut();
+    finishRead({ data: { state: empty(), version: 1 }, error: null });
+    await read;
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(portfolio.data).toBeNull();
+    expect(portfolio.session).toBeNull();
+  });
+
+  it('clears an invalid invitation while preserving a visible activation error', async () => {
+    const portfolio = await signedIn();
+    vi.stubGlobal('sessionStorage', { getItem: () => 'expired-token', removeItem: vi.fn() });
+    invoke.mockResolvedValueOnce({ data: { state: null, version: 0, profile: { id: 'user-one', active: false, operator: false } }, error: null });
+    invoke.mockResolvedValueOnce({ data: { error: { code: 'INVITATION_INVALID', message: 'This invitation has expired.' } }, error: null });
+    await portfolio.load();
+    expect(sessionStorage.removeItem).toHaveBeenCalledWith('portfolio-invitation');
+    expect(portfolio.error).toBe('This invitation has expired.');
+    expect(portfolio.data).toBeNull();
+  });
+
+  it('keeps private data cleared and exposes a sign-out failure', async () => {
+    const portfolio = await signedIn();
+    signOut.mockResolvedValueOnce({ error: new Error('Unable to sign out.') });
+    await expect(portfolio.signOut()).rejects.toThrow('Unable to sign out.');
+    expect(portfolio.data).toBeNull();
+    expect(portfolio.error).toBe('Unable to sign out.');
+  });
+
+  it('clears cached data when workspace access has been deactivated', async () => {
+    const portfolio = await signedIn();
+    portfolio.version = 8;
+    invoke.mockResolvedValueOnce({ data: { state: null, version: 0, profile: { id: 'user-one', active: false, operator: false } }, error: null });
+    await portfolio.load();
+    expect(portfolio.data).toBeNull();
+    expect(portfolio.profile?.active).toBe(false);
+  });
+});

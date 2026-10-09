@@ -1,0 +1,304 @@
+import { browser } from '$app/env';
+import * as publicEnv from '$app/env/public';
+import { createClient, type Session } from '@supabase/supabase-js';
+import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
+import type { PortfolioData, PortfolioSettings } from '#lib/domain/types.ts';
+
+const environment = publicEnv as Record<string, string | undefined>;
+const url = environment.PUBLIC_SUPABASE_URL;
+const key = environment.PUBLIC_SUPABASE_ANON_KEY;
+const configured = Boolean(url && key);
+const client = configured ? createClient(url!, key!, {
+  auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true }
+}) : null;
+const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
+const demoOwner = '00000000-0000-4000-8000-000000000001';
+
+export const portfolio = new class {
+  data = $state<PortfolioData | null>(null);
+  profile = $state<{ id: string; active: boolean; operator: boolean; email?: string } | null>(null);
+  session = $state<Session | { user: { id: string; email: string } } | null>(null);
+  loading = $state(true);
+  busy = $state(false);
+  error = $state('');
+  notice = $state('');
+  online = $state(true);
+  importPreview = $state<any>(null);
+  invitationUrl = $state<string | null>(null);
+  lastExportAt = $state<string | null>(null);
+  operatorStatus = $state<Record<string, unknown> | null>(null);
+  refreshRuns = $state<Array<{ status: string; error?: string; errors?: Array<{ source: string; code: string; accountId?: string; retryAfter?: string }>; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
+  configured = configured;
+  demo = demo;
+  version = 0;
+  private epoch = 0;
+  private started = false;
+  private importBackup: unknown = null;
+  private importingVersion = 0;
+  private importCsv: string | null = null;
+  private importTimezone: string | undefined;
+  get valuation() { return this.data ? evaluatePortfolio(this.data) : null; }
+
+  private async request(action: string, payload: Record<string, unknown> = {}) {
+    if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
+    if (!client) throw new Error('Connect Supabase before saving a portfolio.');
+    const epoch = this.epoch;
+    const { data, error } = await client.functions.invoke('portfolio-api', { body: { action, ...payload } });
+    if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
+    const failure = error ? (await error.context?.json?.().catch(() => null))?.error ?? error : data?.error;
+    if (failure) throw Object.assign(new Error(typeof failure === 'string' ? failure : failure.message ?? 'The request failed. Please try again.'), { code: failure.code });
+    return data;
+  }
+
+  private accept(response: any) {
+    if (!this.session) return;
+    if (response.profile?.active !== false && typeof response.version === 'number' && response.version < this.version) return;
+    if ('state' in response) this.data = response.state;
+    if (response.profile) this.profile = { ...response.profile, email: this.session?.user.email };
+    if (typeof response.version === 'number') this.version = response.version;
+    if (response.refresh) this.refreshRuns = [{ ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') }];
+    if (this.demo && this.data) sessionStorage.setItem('portfolio-demo', JSON.stringify({ state: this.data, version: this.version }));
+  }
+
+  private async run(task: () => Promise<void>) {
+    if (this.busy) return false;
+    this.busy = true;
+    this.error = '';
+    this.notice = '';
+    try { await task(); return true; }
+    catch (error) { this.error = error instanceof Error ? error.message : 'Something went wrong. Please try again.'; return false; }
+    finally { this.busy = false; }
+  }
+
+  async init() {
+    if (!browser || this.started) return;
+    this.started = true;
+    this.online = navigator.onLine;
+    window.addEventListener('online', () => { this.online = true; void this.load(); });
+    window.addEventListener('offline', () => { this.online = false; });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.load(); });
+    window.setInterval(() => { if (!document.hidden && this.online && !this.busy) void this.load(); }, 30_000);
+    const invitationParams = new URLSearchParams(location.hash.slice(1));
+    const invitation = invitationParams.get('token') ?? invitationParams.get('invite');
+    if (invitation) {
+      sessionStorage.setItem('portfolio-invitation', invitation);
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+    try {
+      if (this.demo) {
+        this.session = { user: { id: demoOwner, email: 'demo@example.test' } };
+        this.profile = { id: demoOwner, active: true, operator: true, email: 'demo@example.test' };
+        const saved = sessionStorage.getItem('portfolio-demo');
+        if (saved) this.accept(JSON.parse(saved));
+        else this.data = { accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, observationStartedAt: null } };
+      } else if (client) {
+        const { data, error } = await client.auth.getSession();
+        if (error) throw error;
+        this.session = data.session;
+        client.auth.onAuthStateChange((event, session) => {
+          if (event === 'SIGNED_OUT' || (this.session && session?.user.id !== this.session.user.id)) this.clear();
+          this.session = session;
+          if (session && event !== 'INITIAL_SESSION') setTimeout(() => { void this.load(); }, 0);
+        });
+        await this.load();
+        if (this.profile?.active) void this.refresh(undefined, 'open');
+      }
+    } catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.'; }
+    finally { this.loading = false; }
+  }
+
+  async load() {
+    if (this.demo || !this.session || !this.online || this.busy) return;
+    const epoch = this.epoch;
+    try {
+      const response = await this.request('read');
+      if (epoch !== this.epoch) return;
+      this.accept(response);
+      const token = sessionStorage.getItem('portfolio-invitation');
+      if (token) {
+        if (!response.profile?.active) {
+          await this.request('activate_invitation', { token });
+          this.accept(await this.request('read'));
+        }
+        sessionStorage.removeItem('portfolio-invitation');
+      }
+      if (epoch === this.epoch) this.error = '';
+    } catch (error) {
+      if (epoch === this.epoch) {
+        if (['INVITATION_INVALID', 'PROFILE_ALREADY_ACTIVE'].includes((error as { code?: string }).code ?? '')) sessionStorage.removeItem('portfolio-invitation');
+        this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.';
+      }
+    }
+  }
+
+  async loadHistory(from?: string, to?: string, details = false) {
+    if (this.demo) return this.data?.snapshots ?? [];
+    if (!this.session) return [];
+    const response = await this.request('read', { from: from ?? '1970-01-01T00:00:00.000Z', ...(to ? { to } : {}), historyDetails: details });
+    return (response.state as PortfolioData | null)?.snapshots ?? [];
+  }
+
+  async loadOperatorStatus() {
+    if (this.demo || !this.profile?.operator) return;
+    try { this.operatorStatus = (await this.request('operator_status')).quotas; }
+    catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load project usage.'; }
+  }
+
+  async signIn(inviteToken?: string) {
+    await this.run(async () => {
+      if (!client) throw new Error('Supabase is not configured. Follow the setup guide to enable Google sign-in.');
+      if (inviteToken) sessionStorage.setItem('portfolio-invitation', inviteToken);
+      const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}/auth/callback` } });
+      if (error) throw error;
+    });
+  }
+
+  private clear() {
+    this.epoch++;
+    this.data = null;
+    this.profile = null;
+    this.session = null;
+    this.importPreview = null;
+    this.importBackup = null;
+    this.invitationUrl = null;
+    this.lastExportAt = null;
+    this.operatorStatus = null;
+    this.importCsv = null;
+    this.refreshRuns = [];
+    this.version = 0;
+    this.error = '';
+    this.notice = '';
+  }
+
+  async signOut() {
+    this.clear();
+    sessionStorage.removeItem('portfolio-invitation');
+    if (client) {
+      const { error } = await client.auth.signOut({ scope: 'local' });
+      if (error) { this.error = error.message; throw error; }
+    }
+  }
+
+  async mutate(action: string, payload: Record<string, unknown> = {}) {
+    return this.run(async () => {
+      if (!this.online) throw new Error('You are offline. Changes have not been saved.');
+      if (action === 'create_invitation') {
+        if (this.demo) throw new Error('Invitations require a connected Supabase project.');
+        const response = await this.request(action);
+        this.invitationUrl = response.url ?? `${location.origin}/join#invite=${encodeURIComponent(response.token)}`;
+        return;
+      }
+      if (this.demo) {
+        if (!this.data) throw new Error('Sign in to continue.');
+        const { applyMutation } = await import('#lib/shared/operations.ts');
+        const now = new Date().toISOString();
+        const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data)), action, payload, demoOwner, now);
+        state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey: crypto.randomUUID(), previous: state.snapshots.at(-1) }));
+        this.accept({ state, version: this.version + 1 });
+      } else {
+        this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
+      }
+      this.notice = 'Saved';
+    });
+  }
+
+  async refresh(accountId?: string, trigger: 'manual' | 'open' = 'manual') {
+    return this.run(async () => {
+      if (!this.online) throw new Error('You are offline. Existing values have been kept.');
+      if (this.demo) { this.notice = 'Demo mode uses manual values. Connect Supabase to refresh market data.'; return; }
+      this.accept(await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
+      this.notice = 'Refresh requested. Manual balances keep their confirmation dates.';
+    });
+  }
+
+  setTimezone(timezone: string) { return this.mutate('save_settings', { settings: { timezone } satisfies Partial<PortfolioSettings> }); }
+
+  private download(content: string, extension: 'json' | 'csv') {
+    const blob = new Blob([content], { type: extension === 'json' ? 'application/json' : 'text/csv;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = `portfolio-${new Date().toISOString().replaceAll(':', '-')}.${extension}`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+
+  exportJson() {
+    return this.run(async () => {
+      if (!this.data) throw new Error('No portfolio to export.');
+      const value = this.demo ? exportPortfolioJson(this.data, demoOwner) : (await this.request('export_json')).backup;
+      this.download(typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'json');
+      this.lastExportAt = new Date().toISOString();
+      this.notice = 'Backup downloaded. Keep it in private, durable storage.';
+    });
+  }
+
+  exportCsv() {
+    return this.run(async () => {
+      if (!this.data) throw new Error('No portfolio to export.');
+      const value = this.demo ? positionsToCsv(this.data) : (await this.request('export_csv')).csv;
+      this.download(value, 'csv');
+    });
+  }
+
+  previewImport(file: File, timezone?: string) {
+    return this.run(async () => {
+      this.importBackup = null;
+      this.importPreview = null;
+      this.importCsv = null;
+      this.importTimezone = timezone;
+      if (file.size > 64 * 1024 * 1024) throw new Error('Backup exceeds the 64 MiB import limit.');
+      const text = await file.text();
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        if (!this.data) throw new Error('Load your portfolio before importing.');
+        this.importCsv = text;
+        this.importingVersion = this.version;
+        const result = this.demo ? parsePositionCsv(text, this.data, timezone) : (await this.request('preview_csv', { csv: text, timezone })).preview;
+        this.importPreview = { ...result, format: 'csv', errors: result.issues, canConfirm: !result.issues?.length && result.positions?.length > 0, warnings: result.duplicates?.length ? ['Some rows may duplicate existing positions. Select only the rows you want to add.'] : [] };
+        return;
+      }
+      try { this.importBackup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
+      this.importingVersion = this.version;
+      if (this.demo) {
+        const result = validateImport(this.importBackup);
+        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.data?.snapshots.length);
+        this.importPreview = { ...result, format: 'json', errors: result.issues, canConfirm: !!result.data && !result.issues.length && !nonempty, warnings: nonempty ? ['Replacing a nonempty portfolio requires a verified durable backup and is blocked.'] : [] };
+      } else {
+        const preview = (await this.request('preview_import', { backup: this.importBackup })).preview;
+        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.data?.snapshots.length);
+        this.importPreview = { ...preview, format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && !nonempty, warnings: nonempty ? ['Replacing a nonempty portfolio requires a verified durable backup and is blocked.'] : [] };
+      }
+    });
+  }
+
+  confirmImport(selectedRows?: string[]) {
+    return this.run(async () => {
+      if (!this.importPreview?.canConfirm || (!this.importBackup && !this.importCsv)) throw new Error('Preview and validate an import first.');
+      if (this.importingVersion !== this.version) throw new Error('Your portfolio changed. Preview the import again.');
+      if (this.importCsv) {
+        const payload = { csv: this.importCsv, selectedRows: selectedRows ?? [], timezone: this.importTimezone, expectedVersion: this.importingVersion, idempotencyKey: crypto.randomUUID() };
+        if (this.demo) {
+          const { applyMutation } = await import('#lib/shared/operations.ts');
+          const now = new Date().toISOString();
+          const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data!)), 'import_csv', payload, demoOwner, now);
+          state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey: payload.idempotencyKey, previous: state.snapshots.at(-1) }));
+          this.accept({ state, version: this.version + 1 });
+        } else this.accept(await this.request('import_csv', payload));
+        this.importCsv = null;
+        this.importPreview = null;
+        this.notice = 'Selected positions imported';
+        return;
+      }
+      if (this.demo) {
+        if (this.data?.accounts.length || this.data?.positions.length || this.data?.snapshots.length) throw new Error('Restore is available only for an empty portfolio.');
+        const result = validateImport(this.importBackup);
+        if (!result.data || result.issues.length) throw new Error('The backup is not valid.');
+        const state = remapImport(result.data, demoOwner, () => crypto.randomUUID());
+        this.accept({ state, version: this.version + 1 });
+      } else this.accept(await this.request('import_json', { backup: this.importBackup, expectedVersion: this.importingVersion, idempotencyKey: crypto.randomUUID() }));
+      this.importBackup = null;
+      this.importPreview = null;
+      this.notice = 'Portfolio restored';
+    });
+  }
+}();

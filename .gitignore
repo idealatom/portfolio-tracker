@@ -1,0 +1,11 @@
+node_modules/
+.svelte-kit/
+build/
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+.DS_Store
+supabase/.temp/
+coverage/

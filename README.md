@@ -1,0 +1,93 @@
+# Portfolio Tracker
+
+A private, English-only portfolio tracker built with SvelteKit, Supabase PostgreSQL/Auth/Edge Functions, and Cloudflare Pages. It tracks confirmed balances and observations, not investment returns or tax accounting.
+
+The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details; standalone market prices remain manual pending an approved provider.
+
+## Run locally
+
+Use Node 22.17 or newer.
+
+```sh
+npm ci
+npm run dev
+```
+
+Without configuration, the application displays a connection setup screen. To exercise the application with an explicitly local, empty demo workspace:
+
+```sh
+PUBLIC_DEMO_MODE=true npm run dev
+```
+
+Demo mode is restricted to `localhost` and `127.0.0.1`. Its data is isolated in the current browser session; it does not represent a cloud portfolio or cross-device persistence. It uses the same mutation validation and decimal calculations as the server.
+
+## Verify
+
+```sh
+npm run check
+npm test
+npm run build
+npx playwright install chromium firefox webkit
+npm run test:e2e
+```
+
+SQL tests execute the real migration in an isolated in-memory PostgreSQL instance with test-only Auth claims. They never connect to a development or production database. Browser tests use the local demo. Hosted OAuth, concurrent sessions, Cron and Edge runtime checks require a configured Supabase project.
+
+`scripts/supabase-smoke.mjs` is a separate, opt-in hosted check for the explicitly identified deployment. It creates two disposable Auth users, verifies real persistence, tenant isolation and concurrent edits, then removes only its marked test records. `--daily-cron` also makes one populated test portfolio eligible for the existing Cron job and waits up to seven minutes for a detailed USD 100.25 daily snapshot; it never invokes or reschedules Cron itself. This mode requires the active five-minute job, UTC time between 00:10 and 23:52, and no other active profile awaiting its first dispatch. Normal shared FX refresh may run; FX unavailability is reported separately from daily-snapshot success. Cleanup disables the marked profile and waits up to two minutes for an existing refresh lease before removing test data. `--large-export` uses one disposable user and a capacity-limited annual-history fixture; `--position-limit` uses one user with 200 current positions and one detailed snapshot, then measures a real Edge mutation that recalculates the exact portfolio total. `--check-large-fixture` and `--check-position-fixture` validate the corresponding fixtures entirely offline. Hosted modes require password authentication for temporary test accounts; they do not verify Google OAuth. Run hosted modes only with `RUN_HOSTED_SMOKE=1` and the public configuration plus management token in the environment. See `docs/supabase-report.md` for completed runs and remaining provider checks.
+
+## Application
+
+- Accounts for banks, brokers, exchanges and public EVM wallets; archive and restore without deleting history.
+- Cash in ISO currencies, deposits, equities, ETFs, private assets, crypto and DeFi; separate balance and price timestamps.
+- Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
+- Historical observations, composition changes, category/account views and value change without claiming ROI.
+- Private manual instrument metadata including exchange, quote currency, chain and full checksum contract address.
+- Shared FX, conservative DeBank parsing, bounded background refresh, persisted quota/lease controls and failure retention.
+- Owner-isolated Google sign-in and single-use operator-issued invitations.
+- JSON backup/validated empty-portfolio restore and CSV export/selected-row append after preview.
+
+Automatic security and crypto price feeds remain disabled until a provider's free redistribution/storage rights and instrument coverage are verified. Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
+
+The verified-instrument selector exposes the small, service-managed public catalog even before a user owns an instrument. There is no fabricated catalog or price-feed seed: an approved source populates public metadata through the service-only `store_quotes` RPC after its identity and usage rights are checked. Until then the selector is empty and users can enter private manual instrument metadata. Metadata availability alone does not imply an automatic quote. Restored private metadata remains visible only to its owner.
+
+## Connect a fresh Supabase project
+
+Create a Free project. Before applying the migration, confirm that the target is the intended new project and contains no valuable existing data. The initial migration is not a reset/repair procedure for an existing database. Do not delete or recreate a database to recover from an error.
+
+1. Apply all `supabase/migrations/*.sql` files in version order using the project SQL editor or an authenticated Supabase CLI linked to that exact new project.
+2. Enable Google OAuth in Supabase Auth. Configure the Google callback using the URI supplied by Supabase. Set the app Site URL and allowed redirect URL to your final Pages domain and `/auth/callback`; allow localhost only for development.
+3. Copy `.env.example` to `.env` and set `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_ANON_KEY` (the public/publishable key). Keep `PUBLIC_DEMO_MODE=false` in deployed builds.
+4. Set Edge secrets: `APP_ORIGIN` to the final HTTPS app origin, `CRON_SECRET` to a cryptographically random server-only value, and, when ready, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_BROWSER_TOKEN`, `DEBANK_IMPORT_VERIFIED`. Hosted functions receive `SUPABASE_URL` and key dictionaries: this function selects the `default` entries from `SUPABASE_PUBLISHABLE_KEYS` and `SUPABASE_SECRET_KEYS`, falling back to `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` when modern defaults are absent. Malformed dictionaries fail initialization without displaying their contents. The frontend's existing `PUBLIC_SUPABASE_ANON_KEY` setting accepts a publishable key or legacy anon key. Never put a secret/service-role key, Cron secret or Cloudflare token into `PUBLIC_*` variables or the frontend. See [Supabase key migration](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys) and [function environment variables](https://supabase.com/docs/guides/functions/secrets).
+
+5. Deploy `supabase/functions/portfolio-api` using its `deno.json` import map. The function performs its own verified user authentication and separate scheduler authentication; `verify_jwt=false` in `supabase/config.toml` is required for the scheduler path, not an authorization bypass.
+6. Sign in once with the operator Google account, then activate that exact Auth user UUID from the protected SQL editor. The bootstrap RPC requires a service claim, which this trusted administrative transaction sets locally and clears on commit:
+
+   ```sql
+   begin;
+   set local request.jwt.claims = '{"role":"service_role"}';
+   select public.bootstrap_operator('<auth-user-uuid>'::uuid);
+   commit;
+   ```
+
+   This only bootstraps the first operator. The normal UI never accepts an operator role from user metadata.
+7. Configure the Vault-backed Cron template supplied in `supabase/cron.sql`. Verify a real scheduled invocation, daily snapshot, bounded retries and a second independent user's isolation before inviting others.
+
+Opaque `sb_secret_*` keys authenticate server RPCs through `apikey` only; legacy service-role JWTs retain their bearer header. User requests always supply their separate session JWT in `Authorization`, verified through Supabase Auth with the public key on `apikey`. An API key alone does not create a user session. See [Supabase authorization headers](https://supabase.com/docs/guides/functions/auth-headers).
+
+Supabase Free can pause inactive projects and does not include automatic database backups/PITR. Export privately and arrange durable independent backup and restore verification appropriate to your data. The application blocks replacement of a nonempty portfolio until that protective workflow exists; it does not silently clear data.
+
+## Cloudflare Pages
+
+The authorized project is `portfolio-tracker`, with production branch `main` and domain [portfolio-tracker-2mw.pages.dev](https://portfolio-tracker-2mw.pages.dev). It serves only the static `build` directory. Rebuild after changing public Supabase configuration. The generated `index.html` uses Cloudflare Pages' built-in SPA fallback for direct navigation and OAuth callback reloads; do not add a wildcard rewrite to an `.html` file, because Pages canonicalizes those paths. The content security policy is generated with hashes for Svelte's bootstrap script; response headers disallow framing.
+
+Cloudflare account and Browser Run checks are recorded in `docs/cloudflare-report.md`. Credentials are never stored in source. Live HTML captures are temporary private diagnostic files and are not committed as fixtures.
+
+## Operating limits and recovery
+
+Initial caps are 10 activated users, 10 EVM addresses and 200 manual positions per user. Browser execution is serialized with a daily application budget; this budget does not measure unrelated consumers of the same Cloudflare account. The operator view reports measured database usage and warnings. Unlimited multi-year detailed history is not promised by the free tier.
+
+No import changes global quotes. JSON restore remaps ownership/IDs and requires an empty target. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
+
+## Code map
+
+`src/lib/domain` contains calculations, identity, validation and transfer formats; `src/lib/shared/operations.ts` owns pure mutations; `src/lib/server` contains authenticated orchestration and provider adapters; `src/lib/client` owns session state; `supabase/migrations` owns transactional persistence and RLS. `docs/exec-plan.md` records implementation progress and verification boundaries.

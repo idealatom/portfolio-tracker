@@ -1,0 +1,32 @@
+import { formatMoney } from '#lib/domain/index.ts';
+import type { ValuedItem } from '#lib/domain/types.ts';
+
+export const assetLabels = { crypto: 'Crypto', equity: 'Equities', fund: 'Funds & ETFs', cash: 'Cash', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
+export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
+export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
+
+export function dateTime(value: string | null | undefined, timezone = 'UTC') {
+  return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(value)) : 'Not available';
+}
+
+export function dateInput(value: string | null | undefined) {
+  return new Date(value ?? Date.now()).toISOString().slice(0, 16);
+}
+
+export function qualityLabel(quality: string) {
+  return quality === 'complete' ? 'Complete valuation' : quality === 'mixed' ? 'Includes stale values' : 'Partially valued';
+}
+
+export function estimateMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
+  if (value === null || !evidence?.precision || evidence.precision === 'exact') return formatMoney(value);
+  const uncertainty = Number(evidence.roundingErrorUsd);
+  const decimals = evidence.roundingErrorUsd == null ? 0 : uncertainty >= 0.5 ? 0 : uncertainty >= 0.05 ? 1 : 2;
+  return `${evidence.precision === 'less_than' ? 'Less than' : 'Approx.'} ${formatMoney(value, 'USD', decimals)}`;
+}
+
+export function englishValidation(event: Event) {
+  const field = event.target;
+  if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) {
+    field.setCustomValidity(event.type !== 'invalid' ? '' : field.validity.valueMissing ? 'This field is required.' : field.validity.patternMismatch ? 'Enter a value in the required format.' : 'Enter a valid value.');
+  }
+}

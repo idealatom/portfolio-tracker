@@ -1,0 +1,194 @@
+export type DecimalString = string;
+export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'other'] as const;
+export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'other'] as const;
+export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
+export type AssetType = typeof ASSET_TYPES[number];
+export type AccountKind = typeof ACCOUNT_KINDS[number];
+export type ValuationMode = typeof VALUATION_MODES[number];
+export type Quality = 'complete' | 'mixed' | 'partial';
+
+export interface Account {
+  id: string;
+  ownerId: string;
+  name: string;
+  kind: AccountKind;
+  address: string | null;
+  valuationMode: 'detailed' | 'account_total';
+  source: 'manual' | 'debank';
+  totalValueUsd: DecimalString | null;
+  totalObservedAt: string | null;
+  observationId: string | null;
+  detailComplete: boolean;
+  stale: boolean;
+  archived: boolean;
+  version: number;
+}
+
+export interface Instrument {
+  id: string;
+  assetType: AssetType;
+  name: string;
+  symbol: string;
+  currency: string;
+  quoteUnitFactor: DecimalString;
+  provider: string | null;
+  providerId: string | null;
+  exchange: string | null;
+  isin: string | null;
+  chainId: string | null;
+  contractAddress: string | null;
+  native: boolean;
+  iconUrl: string | null;
+}
+
+export interface Position {
+  id: string;
+  ownerId: string;
+  accountId: string;
+  instrumentId: string | null;
+  privateInstrument?: Instrument;
+  name: string;
+  assetType: AssetType;
+  kind: 'standard' | 'bank_deposit' | 'defi';
+  direction: 'asset' | 'liability';
+  quantity: DecimalString | null;
+  valuationMode: ValuationMode;
+  currency: string;
+  manualUnitPrice: DecimalString | null;
+  manualTotalValue: DecimalString | null;
+  chainId: string | null;
+  protocol: string | null;
+  pool: string | null;
+  observedAt: string;
+  priceObservedAt: string | null;
+  observationId: string | null;
+  source: 'manual' | 'debank';
+  stale: boolean;
+  note: string;
+  unlockAt: string | null;
+  withdrawalRestriction: string;
+  closed: boolean;
+  version: number;
+  breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
+}
+
+export interface Quote {
+  id: string;
+  instrumentId: string | null;
+  currency: string;
+  price: DecimalString;
+  kind: 'realtime' | 'delayed' | 'close' | 'fx';
+  source: string;
+  observedAt: string;
+  fetchedAt: string;
+  /** FX prices are USD per currency; date is independent of request time. */
+  dataDate: string | null;
+  stale: boolean;
+}
+
+export interface Observation {
+  id: string;
+  ownerId: string;
+  accountId: string;
+  positionId: string | null;
+  source: 'manual' | 'debank';
+  observedAt: string;
+  fetchedAt: string;
+  sourceAge: string | null;
+  parserVersion: string;
+  totalValueUsd: DecimalString | null;
+  detailComplete: boolean;
+  precision?: 'rounded' | 'exact' | 'less_than';
+  roundingErrorUsd?: DecimalString | null;
+}
+
+export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+  key: string;
+  accountId: string;
+  accountName: string;
+  accountKind: AccountKind;
+  positionId: string | null;
+  instrumentId: string | null;
+  instrumentKey: string | null;
+  name: string;
+  assetType: AssetType;
+  category: AssetType | 'deposits' | 'unallocated';
+  kind: 'position' | 'account_total' | 'unallocated';
+  direction: 'asset' | 'liability';
+  chainId: string | null;
+  protocol: string | null;
+  valueUsd: DecimalString | null;
+  quantity: DecimalString | null;
+  unitPrice: DecimalString | null;
+  quoteUnitFactor: DecimalString | null;
+  fxRate: DecimalString | null;
+  fxObservedAt?: string | null;
+  fxDataDate?: string | null;
+  currency: string;
+  includedInTotal: boolean;
+  includedInAllocation: boolean;
+  observedAt: string | null;
+  priceObservedAt: string | null;
+  priceKind: Quote['kind'] | 'manual' | 'missing';
+  source: 'manual' | 'debank' | 'market';
+  stale: boolean;
+}
+
+export interface PortfolioValuation extends Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+  valueUsd: DecimalString;
+  quality: Quality;
+  valuedCount: number;
+  totalCount: number;
+  assetsUsd: DecimalString;
+  liabilitiesUsd: DecimalString;
+  compositionKey: string;
+  latestObservedAt: string | null;
+  items: ValuedItem[];
+}
+
+export interface ValuationGroup extends Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+  key: string;
+  label: string;
+  valueUsd: DecimalString;
+  sharePercent: DecimalString | null;
+  missingCount: number;
+}
+
+export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
+  id: string;
+  ownerId: string;
+  timestamp: string;
+  reason: 'manual' | 'refresh' | 'daily' | 'archive' | 'import' | 'mode_change';
+  idempotencyKey: string;
+  calculationVersion: string;
+  carryOnly: boolean;
+  detailed: boolean;
+  items: ValuedItem[];
+  observationFingerprint?: string;
+  summaries?: { accounts: ValuationGroup[]; categories: ValuationGroup[] };
+}
+
+export interface PortfolioSettings {
+  timezone: string;
+  observationStartedAt: string | null;
+}
+
+export interface PortfolioData {
+  accounts: Account[];
+  positions: Position[];
+  instruments: Instrument[];
+  quotes: Quote[];
+  observations: Observation[];
+  snapshots: Snapshot[];
+  settings: PortfolioSettings;
+}
+
+export interface PortfolioExport extends PortfolioData {
+  schemaVersion: 1;
+  exportedAt: string;
+}
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}

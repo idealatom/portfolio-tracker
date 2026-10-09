@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { applyMutation } from '../../src/lib/shared/operations.ts';
+import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
+
+const owner = '11111111-1111-4111-8111-111111111111';
+const account: Account = { id: '22222222-2222-4222-8222-222222222222', ownerId: owner, name: 'Bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
+const now = '2026-10-09T12:00:00.000Z';
+const state = (): PortfolioData => ({ accounts: [account], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
+
+describe('shared mutations', () => {
+  it('archives an account without changing its existing history or source data', () => {
+    const original = state();
+    const result = applyMutation(original, 'archive_account', { id: account.id, version: 1 }, owner, now);
+    expect(result.state.accounts[0]).toMatchObject({ archived: true, version: 2 });
+    expect(original.accounts[0].archived).toBe(false);
+    expect(result.reason).toBe('archive');
+  });
+
+  it('rejects editing a record version no longer current', () => {
+    expect(() => applyMutation(state(), 'save_account', { account: { ...account, version: 0 } }, owner, now)).toThrow('changed');
+  });
+
+  it('does not allow a position to reference an account outside the portfolio', () => {
+    expect(() => applyMutation(state(), 'save_position', { position: { id: crypto.randomUUID(), ownerId: owner, accountId: crypto.randomUUID(), version: 0 } }, owner, now)).toThrow();
+  });
+
+  it('rejects a manual observation dated in the future', () => {
+    expect(() => applyMutation(state(), 'save_observation', { observation: { id: crypto.randomUUID(), accountId: account.id, positionId: null, observedAt: '2030-01-01T00:00:00Z', totalValueUsd: '100' } }, owner, now)).toThrow('future');
+  });
+
+  it('preserves the market price date when confirming a balance', () => {
+    const original = state();
+    const position: Position = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'USD', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '100', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-01T00:00:00Z', priceObservedAt: '2026-10-01T00:00:00Z', observationId: null, source: 'manual', stale: true, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+    original.positions.push(position);
+    const updated = applyMutation(original, 'confirm_position', { id: position.id, version: 1 }, owner, now).state.positions[0];
+    expect(updated.observedAt).toBe(now);
+    expect(updated.priceObservedAt).toBe(position.priceObservedAt);
+    expect(updated.version).toBe(2);
+  });
+
+  it('does not label an edited manual total as an automatic source observation', () => {
+    const data = state();
+    data.accounts[0] = { ...account, kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: '2026-10-01T00:00:00Z' };
+    expect(() => applyMutation(data, 'save_account', { account: { ...data.accounts[0], totalValueUsd: '999999' } }, owner, now, true)).toThrow('manual');
+  });
+});

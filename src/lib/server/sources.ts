@@ -1,0 +1,268 @@
+import { Decimal } from '../domain/decimal.ts';
+import { parse } from 'node-html-parser';
+import { chains } from '../catalog.ts';
+import type { Quote } from '../domain/types.ts';
+import { readBoundedText } from './http.ts';
+
+export const DEBANK_PARSER_VERSION = 'debank-dom-v1';
+
+export class SourceError extends Error {
+  constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
+}
+
+function retryAfter(response: Response, now: Date): string | null {
+  const value = response.headers.get('retry-after');
+  const timestamp = value && /^\d+(?:\.\d+)?$/.test(value) ? now.getTime() + Number(value) * 1000 : Date.parse(value ?? '');
+  return Number.isFinite(timestamp) && timestamp > now.getTime() && timestamp < 8.64e15 ? new Date(timestamp).toISOString() : null;
+}
+
+export interface DeBankPosition {
+  source_id: string;
+  name: string;
+  symbol: string | null;
+  chain_id: string | null;
+  provider_chain_id: string | null;
+  contract_address: string | null;
+  native: boolean;
+  protocol: string | null;
+  icon_url: string | null;
+  value_usd: string;
+  quantity: string | null;
+  precision: 'rounded';
+  rounding_error_usd: string;
+}
+
+export interface DeBankResult {
+  address: string;
+  fetched_at: string;
+  source_updated_at: string | null;
+  source_age: string | null;
+  parser_version: string;
+  status: 'ok' | 'partial' | 'blocked' | 'layout_changed' | 'timeout' | 'quota_exceeded';
+  total_usd: string | null;
+  precision: 'rounded' | 'less_than' | null;
+  total_rounding_error_usd: string | null;
+  total_upper_bound_usd: string | null;
+  positions: DeBankPosition[];
+  detail_complete: boolean;
+  reconciliation_delta: string | null;
+  reconciliation_warning: boolean;
+  duration_ms: number;
+  browser_ms_used: number | null;
+  quota_uncertain: boolean;
+  retry_after: string | null;
+  error_code: string | null;
+}
+
+function emptyDeBank(address: string, fetchedAt: string): DeBankResult {
+  return {
+    address: /^0x[\da-f]{40}$/i.test(address) ? address.toLowerCase() : '',
+    fetched_at: fetchedAt, source_updated_at: null, source_age: null,
+    parser_version: DEBANK_PARSER_VERSION, status: 'layout_changed', total_usd: null,
+    precision: null, total_rounding_error_usd: null, total_upper_bound_usd: null,
+    positions: [], detail_complete: false, reconciliation_delta: null,
+    reconciliation_warning: false, duration_ms: 0, browser_ms_used: null,
+    quota_uncertain: true, retry_after: null, error_code: null
+  };
+}
+
+export async function fetchFx(currencies: string[], fetchImpl: typeof fetch = fetch, now = new Date()): Promise<Quote[]> {
+  const requested = new Set(currencies.map((code) => code.trim().toUpperCase()).filter((code) => /^[A-Z]{3}$/.test(code)));
+  const fetchedAt = now.toISOString();
+  const quotes: Quote[] = [];
+  if (requested.delete('USD')) {
+    quotes.push({ id: 'fx:USD', instrumentId: null, currency: 'USD', price: '1', kind: 'fx', source: 'USD identity', observedAt: fetchedAt, fetchedAt, dataDate: fetchedAt.slice(0, 10), stale: false });
+  }
+  if (!requested.size) return quotes;
+  let response: Response | undefined;
+  let body = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 250));
+    try {
+      // Fetch the supported set once: an unsupported requested currency cannot reject the whole batch.
+      response = await fetchImpl('https://api.frankfurter.dev/v2/rates?base=USD&expand=providers', { redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json' } });
+    } catch {
+      if (attempt === 2) throw new SourceError('fx_unavailable');
+      continue;
+    }
+    if (response.status === 429) throw new SourceError('fx_rate_limited', retryAfter(response, now));
+    if (response.ok) {
+      try { body = await readBoundedText(response, 256_000); } catch (error) {
+        if (error instanceof Error && error.message === 'body_too_large') throw new SourceError('fx_invalid_response');
+        if (attempt === 2) throw new SourceError('fx_unavailable');
+        continue;
+      }
+      break;
+    }
+    if (response.status < 500) break;
+    await response.body?.cancel().catch(() => undefined);
+  }
+  if (!response?.ok) throw new SourceError('fx_unavailable');
+  let rows: unknown;
+  try { rows = JSON.parse(body); } catch { throw new SourceError('fx_invalid_response'); }
+  if (!Array.isArray(rows)) throw new SourceError('fx_invalid_response');
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || row.base !== 'USD' || !requested.has(row.quote) || seen.has(row.quote)) continue;
+    const date = typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? new Date(`${row.date}T00:00:00.000Z`) : null;
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== row.date || date > now) continue;
+    if (!['string', 'number'].includes(typeof row.rate) || !/^\d+(?:\.\d+)?$/.test(String(row.rate))) continue;
+    const rate = new Decimal(row.rate);
+    if (!rate.isFinite() || !rate.gt(0)) continue;
+    seen.add(row.quote);
+    const providers = Array.isArray(row.providers) ? row.providers.flatMap((provider: unknown) =>
+      provider && typeof provider === 'object' && 'key' in provider && typeof provider.key === 'string'
+        && /^[a-z\d_-]{1,32}$/i.test(provider.key) && !('excluded' in provider && provider.excluded === true) ? [provider.key] : []).join(', ') : '';
+    quotes.push({ id: `fx:${row.quote}`, instrumentId: null, currency: row.quote, price: new Decimal(1).div(rate).toFixed(), kind: 'fx', source: `Frankfurter v2${providers ? ` (${providers})` : ' (reference)'}`, observedAt: date.toISOString(), fetchedAt, dataDate: row.date, stale: false });
+  }
+  return quotes;
+}
+
+export function parseDeBank(html: string, address: string, fetchedAt: string): DeBankResult {
+  const result = emptyDeBank(address, fetchedAt);
+  if (!result.address) return { ...result, status: 'blocked', error_code: 'invalid_address' };
+  if (!html.trim() || html.length > 8_000_000) return { ...result, error_code: 'invalid_dom' };
+  const dom = parse(html, { blockTextElements: { script: false, style: false, noscript: false } });
+  for (const element of dom.querySelectorAll('script, style, noscript, template, [hidden], [aria-hidden="true"]')) element.remove();
+  for (const element of dom.querySelectorAll('[style]')) if (/(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(element.getAttribute('style') ?? '')) element.remove();
+  const text = dom.structuredText.replace(/\u00a0/g, ' ');
+  if (/captcha|verify (?:you are|that you are) human|access denied|sign in to (?:view|continue)|log ?in (?:to view|required)/i.test(text)) return { ...result, status: 'blocked', error_code: 'source_blocked' };
+  if (/updating data|loading (?:portfolio|data)|failed to load|something went wrong/i.test(text) || dom.querySelector('[aria-busy="true"], [class*="skeleton"]')) return { ...result, status: 'partial', error_code: 'source_not_ready' };
+  if (/\bproxy (?:wallet|address)|combined wallets|includes linked wallets/i.test(text)) return { ...result, error_code: 'coverage_unverified' };
+  const profileAddresses = dom.querySelectorAll('[class*="HeaderInfo_address__"]');
+  if (profileAddresses.length !== 1 || profileAddresses[0].text.trim().toLowerCase() !== result.address) return { ...result, error_code: 'address_mismatch' };
+  const selectedChains = dom.querySelectorAll('[class*="ChainPopover_chainLable__"][class*="ChainPopover_isSelected__"]');
+  const allChains = selectedChains.length === 1 && /^All Chain$/i.test(selectedChains[0].querySelector('[class*="ChainPopover_chainLableText__"]')?.text.trim() ?? '');
+  if (!allChains) return { ...result, error_code: 'coverage_unverified' };
+  const updated = text.match(/Data updated\s*(just now|[\d.,]+\s*(?:secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\s+ago)?/i);
+  if (!updated) return { ...result, status: 'partial', error_code: 'source_not_ready' };
+  result.source_age = updated[1] ?? null;
+
+  const amount = (raw: string) => {
+    const match = raw.trim().replace(/\u2212/g, '-').match(/^(<\s*)?(-)?\$\s*(-)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([KMB])?$/i);
+    if (!match || (match[2] && match[3])) return null;
+    const number = match[4].replaceAll(',', '');
+    if (number.length > 100) return null;
+    const multiplier = new Decimal(match[5] ? ({ K: '1000', M: '1000000', B: '1000000000' }[match[5].toUpperCase()] ?? '1') : '1');
+    const value = new Decimal(number).times(multiplier).times(match[2] || match[3] ? -1 : 1);
+    if (match[1] && value.lte(0)) return null;
+    const error = multiplier.times(new Decimal(10).pow(-(number.split('.')[1]?.length ?? 0))).div(2);
+    return { value: value.toFixed(), error: error.toFixed(), lessThan: Boolean(match[1]) };
+  };
+  const totals = dom.querySelectorAll('[class*="HeaderInfo_totalAssetInner__"]');
+  if (totals.length !== 1) return { ...result, error_code: 'ambiguous_total' };
+  const total = amount(totals[0].childNodes.filter((node) => node.nodeType === 3).map((node) => node.text).join(''));
+  if (!total) return { ...result, error_code: 'invalid_total' };
+  if (total.lessThan) return { ...result, status: 'partial', precision: 'less_than', total_upper_bound_usd: total.value, error_code: 'total_below_display_precision' };
+  const explicitlyEmpty = /no assets found|no assets (?:in|on) (?:this )?(?:wallet|address)|empty portfolio/i.test(text);
+  if (new Decimal(total.value).isZero() && !explicitlyEmpty) return { ...result, status: 'partial', error_code: 'zero_unverified' };
+  result.total_usd = total.value;
+  result.precision = 'rounded';
+  result.total_rounding_error_usd = total.error;
+
+  const wallets = dom.querySelectorAll('[class*="TokenWallet_container__"]');
+  if (wallets.length !== 1 && !explicitlyEmpty) return { ...emptyDeBank(address, fetchedAt), error_code: 'wallet_layout_changed' };
+  const wallet = wallets[0];
+  const headers = wallet?.querySelectorAll('.db-table-headerItem').map((element) => element.text.trim()) ?? [];
+  const valueIndex = headers.indexOf('USD Value');
+  const quantityIndex = headers.indexOf('Amount');
+  const ids = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const row of wallet?.querySelectorAll('.db-table-row') ?? []) {
+    const links = row.querySelectorAll('a[href]');
+    const tokens = links.flatMap((link) => {
+      try {
+        const url = new URL(link.getAttribute('href') ?? '', 'https://debank.com');
+        if (url.origin !== 'https://debank.com' || url.search || url.hash) return [];
+        const match = url.pathname.match(/^\/token\/([a-z\d_-]+)\/(0x[\da-f]{40}|[a-z][a-z\d_-]*)\/?$/i);
+        return match ? [{ link, chain: match[1].toLowerCase(), token: match[2].toLowerCase() }] : [];
+      } catch { return []; }
+    });
+    const cells = row.children.filter((cell) => cell.classList.contains('db-table-cell'));
+    const value = valueIndex < 0 || cells.length !== headers.length ? null : amount(cells[valueIndex].text);
+    if (tokens.length !== 1 || !value || value.lessThan || new Decimal(value.value).isNegative()) continue;
+    const entry = tokens[0];
+    const sourceId = `token:${entry.chain}:${entry.token}`;
+    if (ids.has(sourceId)) { duplicates.add(sourceId); continue; }
+    ids.add(sourceId);
+    const chain = chains.find((chain) => chain.debankId === entry.chain);
+    const native = entry.token === entry.chain;
+    const contract = /^0x[\da-f]{40}$/.test(entry.token) ? entry.token : null;
+    const identified = Boolean(chain && (contract || native));
+    const symbol = entry.link.text.trim().slice(0, 80);
+    const rawQuantity = quantityIndex < 0 ? null : cells[quantityIndex]?.text.trim();
+    let quantity: string | null = null;
+    if (rawQuantity) {
+      const normal = rawQuantity.replace(/0\.0([₀₁₂₃₄₅₆₇₈₉]+)(\d+)/, (_, zeros: string, digits: string) => {
+        const count = Number([...zeros].map((char) => '₀₁₂₃₄₅₆₇₈₉'.indexOf(char)).join(''));
+        return count > 0 && count <= 80 ? `0.${'0'.repeat(count)}${digits}` : 'invalid';
+      });
+      if (/^\d+(?:\.\d+)?$/.test(normal) && normal.length <= 100) quantity = new Decimal(normal).toFixed();
+    }
+    let iconUrl: string | null = null;
+    try {
+      const icon = new URL(row.querySelector('img')?.getAttribute('src') ?? '');
+      if (icon.protocol === 'https:' && !icon.username && !icon.password) iconUrl = icon.toString();
+    } catch { /* An absent image uses the application's local fallback. */ }
+    result.positions.push({ source_id: sourceId, name: identified ? symbol : 'Unidentified crypto position', symbol: identified ? symbol : null, chain_id: chain?.id ?? null, provider_chain_id: entry.chain, contract_address: contract, native, protocol: null, icon_url: iconUrl, value_usd: value.value, quantity, precision: 'rounded', rounding_error_usd: value.error });
+  }
+  for (const title of dom.querySelectorAll('[class*="ProjectTitle_projectTitle__"][id]')) {
+    const id = title.id;
+    if (id === 'Wallet' || !/^[a-z_][a-z\d_-]{0,99}$/.test(id)) continue;
+    const valueElements = title.querySelectorAll('.projectTitle-number');
+    const value = valueElements.length === 1 ? amount(valueElements[0].text) : null;
+    if (!value || value.lessThan) continue;
+    const sourceId = `protocol:${id}`;
+    if (ids.has(sourceId)) { duplicates.add(sourceId); continue; }
+    ids.add(sourceId);
+    const chain = chains.find((chain) => id.startsWith(`${chain.debankId}_`));
+    const name = title.querySelector('[class*="ProjectTitle_name__"]')?.text.trim().slice(0, 200);
+    if (!name) continue;
+    result.positions.push({ source_id: sourceId, name, symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, icon_url: null, value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error });
+  }
+  result.positions = result.positions.filter((position) => !duplicates.has(position.source_id));
+  if (explicitlyEmpty && result.positions.length) return { ...emptyDeBank(address, fetchedAt), error_code: 'contradictory_empty_state' };
+  const sum = result.positions.reduce((total, position) => total.plus(position.value_usd), new Decimal(0));
+  const delta = new Decimal(result.total_usd).minus(sum);
+  const rounding = result.positions.reduce((sum, position) => sum.plus(position.rounding_error_usd), new Decimal(total.error));
+  const tolerance = Decimal.max(1, new Decimal(result.total_usd).abs().times('0.005'), rounding);
+  result.reconciliation_delta = delta.toFixed();
+  result.reconciliation_warning = delta.abs().gt(tolerance);
+  // Equal visible rows cannot prove that hidden tokens, protocols, or proxy exposure were included.
+  result.detail_complete = explicitlyEmpty && new Decimal(result.total_usd).isZero() && !/not displayed|show all|hidden/i.test(text);
+  result.status = result.detail_complete ? 'ok' : 'partial';
+  return result;
+}
+
+export async function fetchDeBank(address: string, config: { cloudflareAccountId: string; apiToken: string; fetchImpl?: typeof fetch; now?: () => Date }): Promise<DeBankResult> {
+  const now = config.now ?? (() => new Date());
+  const startedAt = now();
+  const result = emptyDeBank(address, startedAt.toISOString());
+  if (!result.address) return { ...result, status: 'blocked', error_code: 'invalid_address', browser_ms_used: 0, quota_uncertain: false };
+  if (!/^[\da-f]{32}$/i.test(config.cloudflareAccountId) || !config.apiToken.trim()) return { ...result, status: 'blocked', error_code: 'provider_not_configured', browser_ms_used: 0, quota_uncertain: false };
+  const url = `https://debank.com/profile/${result.address}`;
+  let measured: number | null = null;
+  try {
+    const response = await (config.fetchImpl ?? fetch)(`https://api.cloudflare.com/client/v4/accounts/${config.cloudflareAccountId}/browser-rendering/content?cacheTTL=0`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55_000),
+      headers: { authorization: `Bearer ${config.apiToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ url, gotoOptions: { waitUntil: 'networkidle2', timeout: 15_000 }, waitForTimeout: 15_000, actionTimeout: 25_000 })
+    });
+    const metric = response.headers.get('x-browser-ms-used');
+    measured = metric !== null && /^\d+(?:\.\d+)?$/.test(metric) && Number.isFinite(Number(metric)) ? Math.ceil(Number(metric)) : null;
+    result.browser_ms_used = measured;
+    result.quota_uncertain = measured === null;
+    result.duration_ms = Math.max(0, now().getTime() - startedAt.getTime());
+    if (response.status === 429) {
+      return { ...result, status: 'quota_exceeded', error_code: 'provider_rate_limited', retry_after: retryAfter(response, now()) };
+    }
+    if (!response.ok) return { ...result, status: response.status === 408 || response.status === 504 ? 'timeout' : 'blocked', error_code: 'provider_unavailable' };
+    const raw = JSON.parse(await readBoundedText(response, 8_000_000)) as { success?: boolean; result?: unknown; meta?: { finalUrl?: unknown } };
+    if (!raw || raw.success !== true || typeof raw.result !== 'string') return { ...result, error_code: 'provider_invalid_response' };
+    if (raw.meta?.finalUrl && raw.meta.finalUrl !== url && raw.meta.finalUrl !== `${url}/`) return { ...result, status: 'blocked', error_code: 'source_redirect' };
+    return { ...parseDeBank(raw.result, result.address, now().toISOString()), browser_ms_used: measured, quota_uncertain: measured === null, duration_ms: Math.max(0, now().getTime() - startedAt.getTime()) };
+  } catch (error) {
+    const timeout = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name);
+    return { ...result, status: timeout ? 'timeout' : 'blocked', error_code: timeout ? 'provider_timeout' : 'provider_unavailable', browser_ms_used: measured, quota_uncertain: measured === null, duration_ms: Math.max(0, now().getTime() - startedAt.getTime()) };
+  }
+}

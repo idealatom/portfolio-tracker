@@ -1,0 +1,146 @@
+import { Decimal } from './decimal.ts';
+import { instrumentIdentity } from './validation.ts';
+import { keccak256, stringToHex } from 'viem';
+import type { Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
+
+function olderThan(date: string | null | undefined, now: string, days: number): boolean {
+  return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
+}
+
+function aggregatePrecision(items: ValuedItem[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+  const rounded = items.filter(item => item.precision === 'rounded' || item.precision === 'less_than' || item.source === 'debank');
+  if (!rounded.length) return {};
+  return { precision: 'rounded', roundingErrorUsd: rounded.some(item => item.roundingErrorUsd == null) ? null
+    : rounded.reduce((sum, item) => sum.plus(item.roundingErrorUsd!), new Decimal(0)).toFixed() };
+}
+
+export function debankObservationStale(observation: Observation | undefined, now = new Date().toISOString()): boolean {
+  if (!observation?.sourceAge) return true;
+  const age = observation.sourceAge.trim().toLowerCase();
+  let sourceAgeMs = 0;
+  if (age !== 'just now') {
+    const match = age.match(/^(\d+(?:\.\d+)?)\s*(secs?|seconds?|mins?|minutes?|hrs?|hours?|days?)\s+ago$/);
+    if (!match) return true;
+    const unitMs = match[2].startsWith('s') ? 1000 : match[2].startsWith('m') ? 60000 : match[2].startsWith('h') ? 3600000 : 86400000;
+    sourceAgeMs = Number(match[1]) * unitMs;
+  }
+  const elapsed = Date.parse(now) - Date.parse(observation.fetchedAt);
+  return !Number.isFinite(elapsed) || elapsed < 0 || sourceAgeMs + elapsed >= 86400000;
+}
+
+export function normalizeFx(rate: string, direction: 'usd_per_currency' | 'currency_per_usd'): string {
+  const value = new Decimal(rate);
+  if (!value.isFinite() || !value.gt(0)) throw new Error('Exchange rate must be positive');
+  return (direction === 'currency_per_usd' ? new Decimal(1).dividedBy(value) : value).toFixed();
+}
+
+export function compositionKey(items: ValuedItem[]): string {
+  const composition = items.filter(item => item.includedInTotal)
+    .map(item => [item.key, item.accountId, item.instrumentKey, item.category, item.direction])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return keccak256(stringToHex(JSON.stringify(composition)));
+}
+
+export function evaluatePosition(position: Position, instruments: Instrument[], quotes: Quote[], now = new Date().toISOString()) {
+  const instrument = instruments.find(item => item.id === position.instrumentId) ?? position.privateInstrument;
+  const market = quotes.filter(quote => quote.kind !== 'fx' && quote.instrumentId === position.instrumentId)
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const currency = position.valuationMode === 'market' ? instrument?.currency ?? position.currency : position.currency;
+  const fx = quotes.filter(quote => quote.kind === 'fx' && quote.currency === currency)
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const fxRate = currency === 'USD' ? '1' : fx?.price ?? null;
+  const unitPrice = position.valuationMode === 'fx' ? '1' : position.valuationMode === 'market' ? market?.price ?? null : position.valuationMode === 'manual_price' ? position.manualUnitPrice : null;
+  const quoteUnitFactor = position.valuationMode === 'fx' || position.valuationMode === 'manual_total' ? '1' : instrument?.quoteUnitFactor ?? '1';
+  const priceObservedAt = position.source === 'debank' ? position.priceObservedAt : position.valuationMode === 'market' ? market?.observedAt ?? null : position.valuationMode === 'fx' ? (currency === 'USD' ? position.observedAt : fx?.observedAt ?? null) : position.priceObservedAt ?? position.observedAt;
+  let value: InstanceType<typeof Decimal> | null = null;
+  if (position.closed || (position.valuationMode !== 'manual_total' && position.quantity !== null && new Decimal(position.quantity).isZero())) value = new Decimal(0);
+  else if (position.valuationMode === 'manual_total' && position.manualTotalValue !== null) value = new Decimal(position.manualTotalValue);
+  else if (position.quantity !== null && unitPrice !== null) value = new Decimal(position.quantity).times(unitPrice).times(quoteUnitFactor);
+  if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
+  if (value !== null && position.direction === 'liability') value = value.negated();
+  const manualPrice = position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total';
+  const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
+    || (position.valuationMode === 'market' && (!!market?.stale || olderThan(market?.observedAt, now, market?.kind === 'close' ? 7 : 1)))
+    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? 7 : 1));
+  return {
+    valueUsd: value?.toFixed() ?? null, unitPrice, quoteUnitFactor, fxRate, fxObservedAt: currency === 'USD' ? null : fx?.observedAt ?? null, fxDataDate: currency === 'USD' ? null : fx?.dataDate ?? null, currency, priceObservedAt, stale,
+    priceKind: (position.source === 'debank' ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
+    source: (position.source === 'debank' ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
+    instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,
+  };
+}
+
+export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOString()): PortfolioValuation {
+  const items: ValuedItem[] = [];
+  for (const account of data.accounts.filter(account => !account.archived)) {
+    const accountItems: ValuedItem[] = [];
+    for (const position of data.positions.filter(position => position.accountId === account.id && !position.closed)) {
+      const evaluated = evaluatePosition(position, data.instruments, data.quotes, now);
+      if (position.source === 'debank' && position.priceObservedAt === null) evaluated.stale = position.stale || debankObservationStale(data.observations.find(observation => observation.id === position.observationId), now);
+      const { instrumentIdentity: identity, ...values } = evaluated;
+      accountItems.push({
+        ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
+        positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: position.kind === 'defi' ? null : identity, name: position.name, assetType: position.assetType,
+        category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType, kind: 'position', direction: position.direction,
+        chainId: position.chainId ?? position.privateInstrument?.chainId ?? data.instruments.find(item => item.id === position.instrumentId)?.chainId ?? null,
+        protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
+        ...(position.source === 'debank' ? { precision: 'rounded' as const } : {}),
+        includedInTotal: account.valuationMode === 'detailed',
+        includedInAllocation: account.valuationMode === 'detailed' || (account.observationId !== null && position.observationId === account.observationId),
+      });
+    }
+    if (account.valuationMode === 'account_total') {
+      const observation = data.observations.find(observation => observation.id === account.observationId);
+      const total: ValuedItem = {
+        key: `account:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
+        positionId: null, instrumentId: null, instrumentKey: null, name: account.name, assetType: account.kind === 'evm' ? 'crypto' : 'other',
+        category: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', chainId: null, protocol: null,
+        valueUsd: account.totalValueUsd, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD',
+        includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
+        priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source,
+        ...(observation?.precision ? { precision: observation.precision, roundingErrorUsd: observation.roundingErrorUsd } : {}),
+        stale: account.stale || (account.source === 'debank' && account.totalObservedAt === null ? debankObservationStale(observation, now) : olderThan(account.totalObservedAt, now, account.source === 'manual' ? 7 : 1)),
+      };
+      items.push(total);
+      if (total.valueUsd !== null) {
+        const allocated = accountItems.filter(item => item.includedInAllocation && item.valueUsd !== null)
+          .reduce((sum, item) => sum.plus(item.valueUsd!), new Decimal(0));
+        const remainder = new Decimal(total.valueUsd).minus(allocated);
+        if (!remainder.isZero()) accountItems.push({ ...total, key: `unallocated:${account.id}`, name: 'Unallocated', kind: 'unallocated', category: 'unallocated', valueUsd: remainder.toFixed(), includedInTotal: false, includedInAllocation: true });
+      } else {
+        accountItems.push({ ...total, key: `unallocated:${account.id}`, name: 'Unallocated', kind: 'unallocated', category: 'unallocated', includedInTotal: false, includedInAllocation: true });
+      }
+    }
+    items.push(...accountItems);
+  }
+  const included = items.filter(item => item.includedInTotal);
+  const valued = included.filter(item => item.valueUsd !== null);
+  const assets = valued.filter(item => new Decimal(item.valueUsd!).gte(0)).reduce((sum, item) => sum.plus(item.valueUsd!), new Decimal(0));
+  const liabilities = valued.filter(item => new Decimal(item.valueUsd!).lt(0)).reduce((sum, item) => sum.minus(item.valueUsd!), new Decimal(0));
+  const observations = included.flatMap(item => [item.observedAt, item.priceObservedAt, item.fxObservedAt ?? null]).filter((value): value is string => value !== null).sort((a, b) => Date.parse(a) - Date.parse(b));
+  return { ...aggregatePrecision(included), valueUsd: assets.minus(liabilities).toFixed(), assetsUsd: assets.toFixed(), liabilitiesUsd: liabilities.toFixed(),
+    quality: valued.length !== included.length ? 'partial' : included.some(item => item.stale) ? 'mixed' : 'complete',
+    valuedCount: valued.length, totalCount: included.length, compositionKey: compositionKey(items),
+    latestObservedAt: observations.at(-1) ?? null, items };
+}
+
+export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'account' | 'instrument' | 'protocol') {
+  const groups = new Map<string, ValuationGroup & { items: ValuedItem[] }>();
+  for (const item of valuation.items.filter(item => item.includedInAllocation)) {
+    let key: string, label: string;
+    if (by === 'category') key = label = item.category;
+    else if (by === 'account') { key = item.accountId; label = item.accountName; }
+    else if (by === 'protocol') { key = `${item.accountId}:${item.chainId ?? ''}:${item.protocol ?? item.kind}`; label = item.protocol ?? (item.kind === 'unallocated' ? 'Unallocated' : 'Wallet'); }
+    else { key = item.protocol || item.kind === 'unallocated' ? item.key : item.instrumentKey ?? item.key; label = item.name; }
+    const group = groups.get(key) ?? { key, label, valueUsd: '0', sharePercent: null, missingCount: 0, items: [] };
+    group.items.push(item);
+    if (item.valueUsd === null) group.missingCount++;
+    else group.valueUsd = new Decimal(group.valueUsd).plus(item.valueUsd).toFixed();
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    if (valuation.quality !== 'partial' && new Decimal(valuation.valueUsd).gt(0) && new Decimal(group.valueUsd).gte(0) && !group.missingCount)
+      group.sharePercent = new Decimal(group.valueUsd).dividedBy(valuation.valueUsd).times(100).toFixed();
+  }
+  return [...groups.values()].map(({ items, ...group }) => ({ ...group, ...aggregatePrecision(items) }));
+}

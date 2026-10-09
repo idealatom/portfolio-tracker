@@ -1,0 +1,11 @@
+{
+  "imports": {
+    "decimal.js": "npm:decimal.js@10.6.0",
+    "node-html-parser": "npm:node-html-parser@9.0.4",
+    "viem": "npm:viem@2.57.4"
+  },
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["deno.window", "dom", "dom.iterable"]
+  }
+}

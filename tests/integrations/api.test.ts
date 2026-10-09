@@ -1,0 +1,312 @@
+import { describe, expect, it } from 'vitest';
+import { createHandler, type ServerConfig, type StoredPortfolio } from '../../src/lib/server/api.ts';
+import { createSnapshot, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
+import type { Account } from '../../src/lib/domain/types.ts';
+
+const owner = '11111111-1111-4111-8111-111111111111';
+const accountId = '22222222-2222-4222-8222-222222222222';
+const config = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public-key', serviceRoleKey: 'private-key', allowedOrigin: 'https://portfolio.example', cronSecret: 'server-cron-secret' };
+const empty = (): StoredPortfolio => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 0, profile: { id: owner, active: true, operator: false } });
+const account = (): Account => ({ id: accountId, ownerId: owner, name: 'Savings', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 0 });
+
+function harness(state = empty(), options: { active?: boolean; replayAction?: string; authStatus?: number; activationError?: string; config?: ServerConfig; rpc?: (name: string, body: Record<string, unknown>) => Response | undefined } = {}) {
+  const writes: { name: string; body: Record<string, unknown> }[] = [];
+  const handler = createHandler(options.config ?? config, async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/auth/v1/user')) return Response.json({ id: owner }, { status: options.authStatus ?? 200 });
+    const name = url.split('/').at(-1)!;
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const response = options.rpc?.(name, body);
+    if (response) return response;
+    if (name === 'redeem_invitation' && options.activationError) return Response.json({ message: options.activationError }, { status: 400 });
+    if (name === 'get_profile') return Response.json({ activated: options.active ?? true, isOperator: false });
+    if (name === 'get_portfolio') return Response.json(state);
+    if (name === 'get_refresh_status') return Response.json(null);
+    if (name === 'get_operation_result') return Response.json(options.replayAction ? { action: options.replayAction } : null);
+    writes.push({ name, body });
+    return Response.json({ version: 1, snapshotId: 'snapshot' });
+  });
+  const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization: 'Bearer user-token', 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }));
+  return { call, writes, handler };
+}
+
+describe('authenticated portfolio endpoint', () => {
+  it('rejects anonymous and unauthorized origins before database access', async () => {
+    const { handler, call, writes } = harness();
+    expect((await handler(new Request('https://edge.example', { method: 'POST', body: '{}' }))).status).toBe(401);
+    expect((await call({ action: 'read' }, { origin: 'https://attacker.example' })).status).toBe(403);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('never trusts a caller supplied portfolio owner', async () => {
+    const { call } = harness();
+    const response = await call({ action: 'read', ownerId: 'someone-else' });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe('INVALID_REQUEST');
+  });
+
+  it('creates canonical snapshots on the server and ignores submitted totals', async () => {
+    const { call, writes } = harness();
+    const response = await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'request-create-account-1', snapshot: { valueUsd: '999999' } });
+    expect(response.status).toBe(200);
+    const commit = writes.find((write) => write.name === 'commit_portfolio')!;
+    expect(commit.body.p_owner_id).toBe(owner);
+    expect(commit.body.p_snapshot).toMatchObject({ valueUsd: '0', ownerId: owner });
+    expect((commit.body.p_state as ReturnType<typeof empty>).accounts[0]).toMatchObject({ version: 1, ownerId: owner });
+  });
+
+  it('rejects optimistic conflicts before a write', async () => {
+    const state = empty();
+    state.version = 2;
+    const { call, writes } = harness(state);
+    expect((await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'conflict' })).status).toBe(409);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('cannot replace current public FX through a user mutation', async () => {
+    const { call, writes } = harness();
+    expect((await call({ action: 'save_quote', quote: { kind: 'fx', price: '100' } })).status).toBe(400);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('rejects automatic DeBank mode before the operator verification gate passes', async () => {
+    const { call, writes } = harness();
+    expect((await call({ action: 'save_account', account: { ...account(), kind: 'evm', address: '0x' + '1'.repeat(40), source: 'debank' }, expectedVersion: 0, idempotencyKey: 'gate-1' })).status).toBe(409);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('does not issue invitations to ordinary users', async () => {
+    const { call, writes } = harness();
+    expect((await call({ action: 'create_invitation' })).status).toBe(403);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('keeps an invalid input from reaching mutation RPCs', async () => {
+    const { call, writes } = harness();
+    expect((await call({ action: 'save_account', account: { ...account(), name: '' }, expectedVersion: 0, idempotencyKey: 'invalid' })).status).toBe(422);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('replays a committed request without applying an outdated edit twice', async () => {
+    const state = empty();
+    state.version = 5;
+    const { call, writes } = harness(state, { replayAction: 'save_account' });
+    const response = await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'already-committed' });
+    expect(response.status).toBe(200);
+    expect((await response.json()).version).toBe(5);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('replays a concurrent duplicate that commits between the state and operation reads', async () => {
+    let committed = false;
+    let writes = 0;
+    const saved = { ...empty(), version: 1, accounts: [{ ...account(), version: 1 }] };
+    const handler = createHandler(config, async (input) => {
+      const name = String(input).split('/').at(-1);
+      if (name === 'user') return Response.json({ id: owner });
+      if (name === 'get_profile') return Response.json({ activated: true, isOperator: false });
+      if (name === 'get_refresh_status') return Response.json(null);
+      if (name === 'get_portfolio' || name === 'get_operation_result') {
+        const result = name === 'get_portfolio' ? committed ? saved : empty() : committed ? { action: 'save_account' } : null;
+        // Another request atomically commits after this read, before the next one.
+        committed = true;
+        return Response.json(result);
+      }
+      writes += 1;
+      return Response.json({ version: 1 });
+    });
+    const response = await handler(new Request('https://edge.example', {
+      method: 'POST', headers: { authorization: 'Bearer user-token' },
+      body: JSON.stringify({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'concurrent-duplicate' })
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ version: 1, state: { accounts: saved.accounts } });
+    expect(writes).toBe(0);
+  });
+
+  it('does not let the same idempotency key authorize a different operation', async () => {
+    const { call, writes } = harness(empty(), { replayAction: 'archive_account' });
+    expect((await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'already-committed' })).status).toBe(409);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('keeps an uninvited OAuth user away from portfolio data', async () => {
+    const { call, writes } = harness(empty(), { active: false });
+    const response = await call({ action: 'read' });
+    expect(await response.json()).toMatchObject({ state: null, profile: { active: false } });
+    expect((await call({ action: 'export_json' })).status).toBe(403);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('rejects an invalid JWT and a public key posing as the scheduler secret', async () => {
+    const { call, writes } = harness(empty(), { authStatus: 401 });
+    expect((await call({ action: 'read' })).status).toBe(401);
+    expect((await call({ action: 'cron' }, { 'x-cron-secret': config.anonKey })).status).toBe(401);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('does not let the browser select the scheduler refresh trigger', async () => {
+    const { call, writes } = harness();
+    expect((await call({ action: 'refresh', trigger: 'cron' })).status).toBe(400);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('finishes an FX refresh after store_quotes succeeds with an empty HTTP 204 response', async () => {
+    const data = empty();
+    const { call, writes } = harness(data, { rpc: (name, body) => {
+      if (name === 'acquire_refresh') return Response.json({ status: 'acquired', runId: 'run', leaseToken: 'lease' });
+      if (name === 'claim_quote_refresh') return Response.json(true);
+      if (name === 'rates?base=USD&expand=providers') return Response.json([{ base: 'USD', quote: 'EUR', rate: '0.8', date: new Date().toISOString().slice(0, 10) }]);
+      if (name === 'store_quotes') {
+        data.quotes = body.p_quotes as StoredPortfolio['quotes'];
+        return new Response(null, { status: 204 });
+      }
+    } });
+    const response = await call({ action: 'refresh' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ refresh: { status: 'complete', errors: [] } });
+    expect(data.quotes).toContainEqual(expect.objectContaining({ currency: 'EUR', price: '1.25' }));
+    expect(writes.find((write) => write.name === 'commit_portfolio')?.body.p_snapshot).toMatchObject({ reason: 'refresh' });
+    expect(writes.find((write) => write.name === 'finish_refresh')?.body).toMatchObject({ p_status: 'success', p_errors: [] });
+  });
+
+  it('continues to reject an unexpected empty HTTP 200 database response', async () => {
+    const { call } = harness(empty(), { rpc: (name) => name === 'get_portfolio' ? new Response(null, { status: 200 }) : undefined });
+    const response = await call({ action: 'read' });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_UNAVAILABLE' } });
+  });
+
+  it('commits a DeBank observation after browser accounting returns HTTP 204', async () => {
+    const data = empty();
+    const address = `0x${'1'.repeat(40)}`;
+    data.accounts = [{ ...account(), version: 1, kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '100', totalObservedAt: '2026-10-01T00:00:00.000Z' }];
+    const { call, writes } = harness(data, {
+      config: { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'test-token' },
+      rpc: (name) => {
+        if (name === 'acquire_refresh') return Response.json({ status: 'acquired', runId: 'run', leaseToken: 'lease' });
+        if (name === 'reserve_browser_attempt') return Response.json({ status: 'acquired', attemptId: 'attempt' });
+        if (name === 'content?cacheTTL=0') return Response.json({ success: true, result: `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$0.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated just now</p><p>No assets found</p></main>` }, { headers: { 'x-browser-ms-used': '1000' } });
+        if (name === 'finish_browser_attempt') return new Response(null, { status: 204 });
+      }
+    });
+    const response = await call({ action: 'refresh', accountId });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ refresh: { status: 'complete', errors: [] } });
+    const commit = writes.find((write) => write.name === 'commit_portfolio')?.body;
+    expect(commit?.p_snapshot).toMatchObject({ valueUsd: '0', reason: 'refresh' });
+    expect(commit?.p_observations).toEqual([expect.objectContaining({ accountId, source: 'debank', totalValueUsd: '0' })]);
+    expect(writes.find((write) => write.name === 'finish_refresh')?.body).toMatchObject({ p_status: 'success', p_errors: [] });
+  });
+
+  it.each(['REGISTRATIONS_PAUSED', 'USER_LIMIT_REACHED'])('reports %s as a capacity decision instead of a generic server outage', async (code) => {
+    const { call } = harness(empty(), { active: false, activationError: code });
+    const result = await call({ action: 'activate_invitation', token: 'a'.repeat(64) });
+    expect(result.status).toBe(409);
+    expect((await result.json()).error.code).toBe(code);
+  });
+});
+
+describe('bounded portfolio export', () => {
+  const fixture = () => {
+    const data = empty();
+    const timestamp = '2026-10-01T00:00:00.000Z';
+    data.accounts = [{ ...account(), version: 1, kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: timestamp }];
+    data.snapshots = Array.from({ length: 23 }, (_, index) => createSnapshot(data, { id: crypto.randomUUID(), ownerId: owner, timestamp, reason: 'manual', idempotencyKey: `export-${index}` }));
+    data.snapshots.splice(5, 0, createSnapshot(data, { id: crypto.randomUUID(), ownerId: owner, timestamp, reason: 'manual', idempotencyKey: 'compact-export', detailed: false }));
+    return data;
+  };
+
+  it('preserves same-time history through bounded ID batches while skipping compact snapshot details', async () => {
+    const data = fixture();
+    let reads = 0;
+    const batches: string[][] = [];
+    const { call } = harness(data, { rpc: (name, body) => {
+      if (name === 'get_portfolio') {
+        reads += 1;
+        if (body.p_history_details !== false) return Response.json({ message: 'Monolithic history query timed out.' }, { status: 400 });
+        return Response.json({ ...data, snapshots: data.snapshots.map((snapshot) => ({ ...snapshot, items: [] })) });
+      }
+      if (name === 'get_snapshot_items') {
+        expect(body.p_owner_id).toBe(owner);
+        const ids = body.p_snapshot_ids as string[];
+        batches.push(ids);
+        return Response.json(data.snapshots.filter((snapshot) => ids.includes(snapshot.id)).reverse().flatMap((snapshot) => snapshot.items.map((item) => ({ snapshotId: snapshot.id, item: { ...item, token: 'must-not-export' } }))));
+      }
+    } });
+    const response = await call({ action: 'export_json' });
+    expect(response.status).toBe(200);
+    const backup = (await response.json()).backup;
+    const restored = JSON.parse(backup);
+    expect(reads).toBe(1);
+    expect(batches.map((ids) => ids.length)).toEqual([20, 3]);
+    expect(restored.snapshots).toEqual(data.snapshots);
+    expect(validateImport(restored).issues).toEqual([]);
+    expect(backup).not.toContain('must-not-export');
+  });
+
+  it('returns an error instead of a partial backup when a later batch fails', async () => {
+    const data = fixture();
+    let pages = 0;
+    const { call } = harness(data, { rpc: (name, body) => {
+      if (name === 'get_portfolio') return Response.json({ ...data, snapshots: data.snapshots.map((snapshot) => ({ ...snapshot, items: [] })) });
+      if (name === 'get_snapshot_items') {
+        if (++pages === 2) return Response.json({ message: 'Snapshot read failed.' }, { status: 400 });
+        return Response.json(data.snapshots.filter((snapshot) => (body.p_snapshot_ids as string[]).includes(snapshot.id)).flatMap((snapshot) => snapshot.items.map((item) => ({ snapshotId: snapshot.id, item }))));
+      }
+    } });
+    const response = await call({ action: 'export_json' });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_ERROR' } });
+  });
+
+  it('exports current CSV without loading snapshot history', async () => {
+    const { call, writes } = harness(empty(), { rpc: (name, body) => {
+      if (name === 'get_portfolio' && (body.p_history_from !== 'infinity' || body.p_history_to !== '-infinity')) return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
+    } });
+    const response = await call({ action: 'export_csv' });
+    expect(response.status).toBe(200);
+    expect((await response.json()).csv).toContain('account_name');
+    expect(writes).toHaveLength(0);
+  });
+
+  it('rejects cumulative history larger than 64 MiB even when every batch is smaller', async () => {
+    const data = fixture();
+    data.snapshots = Array.from({ length: 40 }, () => ({ ...data.snapshots[0], id: crypto.randomUUID(), items: [] }));
+    const { call } = harness(data, { rpc: (name, body) => {
+      if (name === 'get_snapshot_items') return Response.json((body.p_snapshot_ids as string[]).flatMap((snapshotId) => [0, 1].map((index) => ({ snapshotId, item: { key: `large-${index}`, name: 'x'.repeat(900 * 1024) } }))));
+    } });
+    const response = await call({ action: 'export_json' });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { code: 'EXPORT_TOO_LARGE' } });
+  }, 10_000);
+
+  it.each([['canonical backup metadata', 1], ['restore request envelope', -128]] as const)('includes %s in the restorable size limit', async (_label, overflow) => {
+    const data = empty();
+    delete data.profile;
+    data.accounts = [{ ...account(), version: 1 }];
+    data.positions = [{ id: crypto.randomUUID(), ownerId: owner, accountId, instrumentId: null, name: 'USD cash', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-01T00:00:00.000Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 }];
+    const encoder = new TextEncoder();
+    const limit = 64 * 1024 * 1024;
+    const padding = limit + overflow - encoder.encode(exportPortfolioJson(data, owner)).byteLength;
+    data.positions[0].note = '€'.repeat(Math.floor(padding / 3)) + 'x'.repeat(padding % 3);
+    expect(encoder.encode(JSON.stringify(data)).byteLength).toBeLessThan(limit);
+    const backupBytes = encoder.encode(exportPortfolioJson(data, owner)).byteLength;
+    const envelopeBytes = JSON.stringify({ action: 'import_json', backup: null, expectedVersion: Number.MAX_SAFE_INTEGER, idempotencyKey: 'x'.repeat(128) }).length - 4;
+    expect(backupBytes).toBe(limit + overflow);
+    expect(backupBytes + envelopeBytes).toBeGreaterThan(limit);
+    const { call } = harness(data);
+    const response = await call({ action: 'export_json' });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { code: 'EXPORT_TOO_LARGE' } });
+  }, 10_000);
+
+  it('rejects unexpected snapshot IDs instead of leaking uncaptured history', async () => {
+    const { call } = harness(fixture(), { rpc: (name) => {
+      if (name === 'get_snapshot_items') return Response.json([{ snapshotId: crypto.randomUUID(), item: { name: 'Another portfolio' } }]);
+    } });
+    const response = await call({ action: 'export_json' });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_ERROR' } });
+  });
+});

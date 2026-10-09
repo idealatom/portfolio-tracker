@@ -1,0 +1,125 @@
+import { parsePositionCsv, validatePortfolio } from '../domain/index.ts';
+import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
+
+export class RequestError extends Error {
+  constructor(public code: string, message: string, public status = 400) { super(message); }
+}
+
+export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), automaticDeBank = false): { state: PortfolioData; reason: Snapshot['reason'] } {
+  const state = structuredClone(data);
+  let reason: Snapshot['reason'] = 'manual';
+  const versioned = <T extends Account | Position>(incoming: T, rows: T[]): T => {
+    if (!incoming || typeof incoming !== 'object' || !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(incoming.id)) throw new RequestError('INVALID_REQUEST', 'A valid record ID is required.');
+    if (incoming.ownerId && incoming.ownerId !== ownerId) throw new RequestError('FORBIDDEN', 'This record is not part of your portfolio.', 403);
+    const previous = rows.find((row) => row.id === incoming.id);
+    if (previous && incoming.version !== previous.version) throw new RequestError('VERSION_CONFLICT', 'This record changed on another device. Reload and try again.', 409);
+    return { ...incoming, ownerId, version: previous ? previous.version + 1 : 1 };
+  };
+  const existing = <T extends Account | Position>(rows: T[]): T => {
+    const record = rows.find((row) => row.id === payload.id && row.ownerId === ownerId);
+    if (!record) throw new RequestError('NOT_FOUND', 'Record not found.', 404);
+    if (record.version !== payload.version) throw new RequestError('VERSION_CONFLICT', 'This record changed on another device. Reload and try again.', 409);
+    record.version += 1;
+    return record;
+  };
+
+  switch (action) {
+    case 'import_csv': {
+      if (typeof payload.csv !== 'string' || !Array.isArray(payload.selectedRows) || !payload.selectedRows.length || !payload.selectedRows.every((id) => typeof id === 'string')) throw new RequestError('INVALID_REQUEST', 'Select CSV rows to import.');
+      if (payload.timezone !== undefined && typeof payload.timezone !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid time zone.');
+      const preview = parsePositionCsv(payload.csv, data, payload.timezone as string | undefined);
+      if (preview.issues.length) throw new RequestError('INVALID_DATA', preview.issues[0].message, 422);
+      const selected = new Set(payload.selectedRows as string[]);
+      const positions = preview.positions.filter((position) => selected.has(position.id));
+      if (positions.length !== selected.size) throw new RequestError('INVALID_REQUEST', 'The selected rows are not in this CSV file.');
+      state.positions.push(...positions.map((position) => ({ ...position, id: crypto.randomUUID(), ownerId, version: 1 })));
+      if (state.positions.filter((row) => !row.closed && row.source === 'manual').length > 200) throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 200 current manual positions.', 422);
+      reason = 'import';
+      break;
+    }
+    case 'save_account': {
+      const account = versioned(payload.account as Account, state.accounts);
+      if (account.source === 'debank' && !automaticDeBank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank imports require deployment verification. Use manual confirmation for now.', 409);
+      if (account.address) {
+        if (typeof account.address !== 'string') throw new RequestError('INVALID_DATA', 'Invalid EVM address.', 422);
+        account.address = account.address.toLowerCase();
+      }
+      const index = state.accounts.findIndex((row) => row.id === account.id);
+      const previous = index < 0 ? undefined : state.accounts[index];
+      if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
+      if (account.source === 'debank') {
+        if (previous && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');
+        Object.assign(account, { totalValueUsd: previous?.totalValueUsd ?? null, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null, detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'debank' ? previous.stale : true });
+      }
+      if (account.source === 'manual' && account.totalValueUsd !== null && (account.totalValueUsd !== previous?.totalValueUsd || account.totalObservedAt !== previous?.totalObservedAt || !previous?.observationId)) {
+        if (!account.totalObservedAt || Date.parse(account.totalObservedAt) > Date.parse(now)) throw new RequestError('INVALID_DATA', 'A valid observation date in the past is required.', 422);
+        const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId: account.id, positionId: null, source: 'manual', observedAt: account.totalObservedAt, fetchedAt: now, sourceAge: null, parserVersion: 'manual-v1', totalValueUsd: account.totalValueUsd, detailComplete: false };
+        state.observations.push(observation);
+        account.observationId = observation.id;
+      } else if (previous) account.observationId = previous.observationId;
+      if (index >= 0) {
+        if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
+        state.accounts[index] = account;
+      } else state.accounts.push(account);
+      if (state.accounts.filter((row) => row.kind === 'evm' && !row.archived).length > 10) throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active EVM addresses.', 422);
+      break;
+    }
+    case 'save_position': {
+      const position = versioned(payload.position as Position, state.positions);
+      const account = state.accounts.find((row) => row.id === position.accountId && !row.archived);
+      if (!account) throw new RequestError('INVALID_ACCOUNT', 'Choose an active account in your portfolio.', 422);
+      if (account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Switch the account to manual mode before editing its positions.');
+      if (position.source !== 'manual') throw new RequestError('FORBIDDEN', 'Source observations cannot be edited as manual positions.', 403);
+      if (account.valuationMode === 'account_total') position.observationId = account.observationId;
+      const index = state.positions.findIndex((row) => row.id === position.id);
+      if (index >= 0) state.positions[index] = position;
+      else state.positions.push(position);
+      if (state.positions.filter((row) => !row.closed && row.source === 'manual').length > 200) throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 200 current manual positions.', 422);
+      break;
+    }
+    case 'archive_account':
+      existing(state.accounts).archived = true;
+      reason = 'archive';
+      break;
+    case 'close_position': {
+      const position = existing(state.positions);
+      if (!state.accounts.some((row) => row.id === position.accountId && row.source === 'manual')) throw new RequestError('INVALID_REQUEST', 'Switch the account to manual mode before closing its positions.');
+      Object.assign(position, { closed: true, source: 'manual', observedAt: now, quantity: position.quantity === null ? null : '0', manualTotalValue: position.manualTotalValue === null ? null : '0' });
+      reason = 'archive';
+      break;
+    }
+    case 'confirm_position': {
+      const position = existing(state.positions);
+      if (position.source !== 'manual' || position.closed) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
+      position.observedAt = now;
+      position.stale = false;
+      break;
+    }
+    case 'save_observation': {
+      const input = payload.observation as Observation;
+      if (!input || !state.accounts.some((row) => row.id === input.accountId && !row.archived)) throw new RequestError('INVALID_ACCOUNT', 'Choose an active account in your portfolio.', 422);
+      if (!Number.isFinite(Date.parse(input.observedAt))) throw new RequestError('INVALID_REQUEST', 'A valid observation date is required.');
+      if (Date.parse(input.observedAt) > Date.parse(now)) throw new RequestError('INVALID_REQUEST', 'An observation cannot be in the future.');
+      if (input.positionId !== null && input.positionId !== undefined) throw new RequestError('INVALID_REQUEST', 'Use the position form to update a position.');
+      const account = state.accounts.find((row) => row.id === input.accountId)!;
+      if (account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Switch this account to manual mode before confirming a value.');
+      const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId: account.id, positionId: null, source: 'manual', observedAt: input.observedAt, fetchedAt: now, sourceAge: null, parserVersion: 'manual-v1', totalValueUsd: input.totalValueUsd, detailComplete: false };
+      state.observations.push(observation);
+      Object.assign(account, { totalValueUsd: observation.totalValueUsd, totalObservedAt: observation.observedAt, observationId: observation.id, stale: false, version: account.version + 1 });
+      break;
+    }
+    case 'save_settings': {
+      const settings = payload.settings as { timezone?: string };
+      try { if (typeof settings?.timezone !== 'string') throw new Error(); new Intl.DateTimeFormat('en-US', { timeZone: settings.timezone }); }
+      catch { throw new RequestError('INVALID_REQUEST', 'Choose a valid IANA time zone.'); }
+      state.settings.timezone = settings.timezone!;
+      break;
+    }
+    default: throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
+  }
+  let issues;
+  try { issues = validatePortfolio(state); }
+  catch { throw new RequestError('INVALID_DATA', 'The submitted record has invalid fields.', 422); }
+  if (issues.length) throw new RequestError('INVALID_DATA', issues[0].message, 422);
+  return { state, reason };
+}

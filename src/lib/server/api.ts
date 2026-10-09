@@ -1,0 +1,201 @@
+import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, validateImport, parsePositionCsv } from '../domain/index.ts';
+import type { PortfolioData, ValuedItem } from '../domain/types.ts';
+import { applyMutation, RequestError } from '../shared/operations.ts';
+import { runRefresh } from './refresh.ts';
+import { readBoundedText } from './http.ts';
+
+export interface ServerConfig {
+  supabaseUrl: string;
+  anonKey: string;
+  serviceRoleKey: string;
+  allowedOrigin: string;
+  cronSecret: string;
+  cloudflareAccountId?: string;
+  cloudflareApiToken?: string;
+  debankImportVerified?: boolean;
+}
+
+export type Rpc = <T = unknown>(name: string, params?: Record<string, unknown>) => Promise<T>;
+export type StoredPortfolio = PortfolioData & { version: number; profile?: { id: string; active: boolean; operator: boolean } };
+
+export function createHandler(config: ServerConfig, transport: typeof fetch = fetch) {
+  const base = config.supabaseUrl.replace(/\/$/, '');
+  const maxBytes = 64 * 1024 * 1024;
+  const adminHeaders = { apikey: config.serviceRoleKey, 'content-type': 'application/json', ...(config.serviceRoleKey.startsWith('sb_secret_') ? {} : { authorization: `Bearer ${config.serviceRoleKey}` }) };
+  const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
+    const response = await transport(`${base}/rest/v1/rpc/${name}`, { method: 'POST', headers: adminHeaders, body: JSON.stringify(params), signal: AbortSignal.timeout(20_000), redirect: 'error' });
+    if (response.status === 204) return undefined as T;
+    const text = await readBoundedText(response, maxBytes);
+    let value;
+    try { value = JSON.parse(text); } catch { throw new RequestError('DATABASE_UNAVAILABLE', 'The database returned an invalid response.', 503); }
+    if (!response.ok) {
+      const message = String(value?.message ?? '');
+      const messages: Record<string, string> = {
+        PROFILE_INACTIVE: 'Activate an invitation to use your portfolio.',
+        PROFILE_ALREADY_ACTIVE: 'Your portfolio is already active. Continue to your workspace.',
+        VERSION_CONFLICT: 'Your portfolio changed on another device. Reload and try again.',
+        PORTFOLIO_NOT_EMPTY: 'Replacing a nonempty portfolio requires a verified durable backup and an operator.',
+        INVITATION_INVALID: 'This invitation is invalid, expired, or already used.',
+        USER_LIMIT_REACHED: 'This project has reached its invitation limit.',
+        REGISTRATIONS_PAUSED: 'New registrations are paused. Ask the operator to restore capacity before trying again.',
+        FORBIDDEN: 'This operation is not permitted.',
+        NOT_FOUND: 'Record not found.',
+        IDEMPOTENCY_CONFLICT: 'This request ID was already used for another operation.'
+      };
+      const code = Object.keys(messages).find((code) => message.includes(code));
+      if (code) throw new RequestError(code, messages[code], code === 'FORBIDDEN' || code === 'PROFILE_INACTIVE' ? 403 : 409);
+      throw new RequestError('DATABASE_ERROR', 'The operation could not be saved. Your existing data has been retained.', 503);
+    }
+    return value as T;
+  };
+  const profile = (ownerId: string) => rpc<{ activated: boolean; isOperator: boolean }>('get_profile', { p_owner_id: ownerId });
+  const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
+  const envelope = async (ownerId: string, extra: Record<string, unknown> = {}, range: Record<string, unknown> = {}) => {
+    const stored = await state(ownerId, range);
+    const { version, profile: _profile, ...data } = stored;
+    const access = await profile(ownerId);
+    const refresh = await rpc('get_refresh_status', { p_owner_id: ownerId });
+    return { state: data, version, profile: { id: ownerId, active: access.activated, operator: access.isOperator }, refresh, ...extra };
+  };
+
+  return async (request: Request): Promise<Response> => {
+    const headers = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': config.allowedOrigin, 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS', vary: 'Origin' };
+    const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
+    try {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== config.allowedOrigin) throw new RequestError('FORBIDDEN', 'This origin is not allowed.', 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      if (request.method !== 'POST') throw new RequestError('METHOD_NOT_ALLOWED', 'Use POST for this endpoint.', 405);
+      const authorization = request.headers.get('authorization') ?? '';
+      const cron = request.headers.get('x-cron-secret');
+      if (!/^Bearer \S+$/.test(authorization) && !cron) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
+      let input: Record<string, unknown>;
+      try { input = JSON.parse(await readBoundedText(request, maxBytes)); }
+      catch { throw new RequestError('INVALID_REQUEST', 'Provide a JSON object smaller than 64 MB.'); }
+      if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || 'ownerId' in input || 'owner_id' in input) throw new RequestError('INVALID_REQUEST', 'Invalid request.');
+      if (input.action === 'cron') {
+        if (!config.cronSecret || !cron || cron.length !== config.cronSecret.length || !(await constantTimeEqual(cron, config.cronSecret))) throw new RequestError('UNAUTHORIZED', 'Scheduler authentication failed.', 401);
+        const owners = await rpc<{ ownerId: string; dailyDue: boolean }[]>('due_users', { p_limit: 1 });
+        const result = owners.length ? await runRefresh(owners[0].ownerId, 'cron', { dailyDue: owners[0].dailyDue }, rpc, config, transport) : { status: 'idle' };
+        return reply({ refresh: result });
+      }
+      if (!/^Bearer \S+$/.test(authorization)) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
+      const authentication = await transport(`${base}/auth/v1/user`, { headers: { apikey: config.anonKey, authorization }, signal: AbortSignal.timeout(20_000), redirect: 'error' });
+      if (!authentication.ok) throw new RequestError('UNAUTHORIZED', 'Your session has expired. Sign in again.', 401);
+      const user = JSON.parse(await readBoundedText(authentication, 32_768)) as { id?: string };
+      if (typeof user.id !== 'string' || !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(user.id)) throw new RequestError('UNAUTHORIZED', 'Invalid session.', 401);
+      const ownerId = user.id;
+      if (input.action === 'activate_invitation') {
+        if (typeof input.token !== 'string' || !/^[\da-f]{64}$/.test(input.token)) throw new RequestError('INVALID_REQUEST', 'Invalid invitation token.');
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input.token));
+        await rpc('redeem_invitation', { p_owner_id: ownerId, p_token_hash: Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('') });
+        return reply(await envelope(ownerId));
+      }
+      const access = await profile(ownerId);
+      if (!access.activated) {
+        if (input.action === 'read') return reply({ state: null, version: 0, profile: { id: ownerId, active: false, operator: false } });
+        throw new RequestError('PROFILE_INACTIVE', 'Activate an invitation to use your portfolio.', 403);
+      }
+      if (input.action === 'read') {
+        const range: Record<string, unknown> = {};
+        for (const [field, parameter] of [['from', 'p_history_from'], ['to', 'p_history_to']]) {
+          if (input[field] === undefined) continue;
+          if (typeof input[field] !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T.*Z)?$/.test(input[field] as string) || !Number.isFinite(Date.parse(input[field] as string))) throw new RequestError('INVALID_REQUEST', 'Use an ISO date for the history range.');
+          range[parameter] = new Date(input[field] as string).toISOString();
+        }
+        if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
+        if (input.historyDetails === true) range.p_history_details = true;
+        return reply(await envelope(ownerId, {}, range));
+      }
+      if (input.action === 'operator_status') {
+        if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can view project quotas.', 403);
+        return reply({ quotas: await rpc('get_operator_status', { p_owner_id: ownerId }) });
+      }
+      if (input.action === 'create_invitation') {
+        if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can issue invitations.', 403);
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const invitation = await rpc('issue_invitation', { p_owner_id: ownerId, p_token_hash: Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('') });
+        return reply({ invitation, token, url: `${config.allowedOrigin}/join#token=${token}` });
+      }
+      if (input.action === 'refresh') {
+        if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
+        if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
+        const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined }, rpc, config, transport);
+        return reply(await envelope(ownerId, { refresh }));
+      }
+      if (input.action === 'export_csv') {
+        const data = await state(ownerId, { p_history_from: 'infinity', p_history_to: '-infinity' });
+        return reply({ csv: positionsToCsv(data) });
+      }
+      if (input.action === 'export_json') {
+        const data = await state(ownerId, { p_history_from: null, p_history_to: null, p_history_details: false });
+        const detailed = data.snapshots.filter((snapshot) => snapshot.detailed);
+        const encoder = new TextEncoder();
+        let bytes = encoder.encode(JSON.stringify(data)).byteLength;
+        // Immutable snapshot IDs keep equal timestamps and concurrent new snapshots unambiguous.
+        for (let offset = 0; offset < detailed.length; offset += 20) {
+          const batch = new Map(detailed.slice(offset, offset + 20).map((snapshot) => [snapshot.id, snapshot]));
+          const rows = await rpc<{ snapshotId: string; item: ValuedItem }[]>('get_snapshot_items', { p_owner_id: ownerId, p_snapshot_ids: [...batch.keys()] });
+          for (const row of rows) {
+            const snapshot = batch.get(row.snapshotId);
+            if (!snapshot) throw new RequestError('DATABASE_ERROR', 'The database returned unexpected snapshot history.', 503);
+            bytes += encoder.encode(JSON.stringify(row.item)).byteLength + (snapshot.items.length ? 1 : 0);
+            if (bytes > maxBytes) throw new RequestError('EXPORT_TOO_LARGE', 'This backup exceeds the 64 MiB export limit.', 413);
+            snapshot.items.push(row.item);
+          }
+        }
+        const backup = exportPortfolioJson(data, ownerId);
+        // Reserve the restore envelope, including a 128-character key and a 16-digit version.
+        if (encoder.encode(backup).byteLength > maxBytes - 256) throw new RequestError('EXPORT_TOO_LARGE', 'This backup exceeds the 64 MiB restore request limit.', 413);
+        return reply({ backup });
+      }
+      if (input.action === 'preview_csv') {
+        if (typeof input.csv !== 'string') throw new RequestError('INVALID_REQUEST', 'CSV text is required.');
+        if (input.timezone !== undefined && typeof input.timezone !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid time zone.');
+        return reply({ preview: parsePositionCsv(input.csv, await state(ownerId), input.timezone as string | undefined) });
+      }
+      if (input.action === 'preview_import' || input.action === 'import_json') {
+        const validation = validateImport(input.backup);
+        if (input.action === 'preview_import') return reply({ preview: { valid: validation.issues.length === 0, issues: validation.issues, accounts: validation.data?.accounts.length ?? 0, positions: validation.data?.positions.length ?? 0, snapshots: validation.data?.snapshots.length ?? 0 } });
+        if (!validation.data || validation.issues.length) throw new RequestError('INVALID_DATA', validation.issues[0]?.message ?? 'Invalid backup.', 422);
+        const restored = remapImport(validation.data, ownerId, () => crypto.randomUUID());
+        await commitAction(input, ownerId, async (current) => {
+          if (!restored.snapshots.length) restored.snapshots.push(createSnapshot({ ...restored, quotes: current.quotes }, { id: crypto.randomUUID(), ownerId, timestamp: new Date().toISOString(), reason: 'import', idempotencyKey: input.idempotencyKey as string, detailed: true }));
+          return rpc('restore_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_data: restored });
+        });
+        return reply(await envelope(ownerId));
+      }
+      if (!['save_account', 'archive_account', 'save_position', 'close_position', 'confirm_position', 'save_observation', 'save_settings', 'import_csv'].includes(input.action)) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
+      await commitAction(input, ownerId, async (current) => {
+        const now = new Date().toISOString();
+        const updated = applyMutation(current, input.action as string, input, ownerId, now, Boolean(config.debankImportVerified && config.cloudflareApiToken && config.cloudflareAccountId));
+        const snapshot = createSnapshot(updated.state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: updated.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
+        await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: updated.state, p_snapshot: snapshot, p_action: input.action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
+      });
+      return reply(await envelope(ownerId));
+    } catch (error) {
+      if (error instanceof RequestError) return reply({ error: { code: error.code, message: error.message } }, error.status);
+      return reply({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The service is temporarily unavailable. Saved data has been retained.' } }, 503);
+    }
+  };
+
+  async function commitAction(input: Record<string, unknown>, ownerId: string, commit: (current: StoredPortfolio) => Promise<unknown>) {
+    if (typeof input.idempotencyKey !== 'string' || !/^[\w-]{6,128}$/.test(input.idempotencyKey) || !Number.isSafeInteger(input.expectedVersion) || (input.expectedVersion as number) < 0) throw new RequestError('INVALID_REQUEST', 'A valid request ID and portfolio version are required.');
+    // A concurrent commit must become visible to the replay lookup before its version can conflict.
+    const current = await state(ownerId);
+    const previous = await rpc<{ action: string } | null>('get_operation_result', { p_owner_id: ownerId, p_idempotency_key: input.idempotencyKey });
+    if (previous) {
+      if (previous.action !== input.action) throw new RequestError('IDEMPOTENCY_CONFLICT', 'This request ID was used for a different operation.', 409);
+      return;
+    }
+    if (current.version !== input.expectedVersion) throw new RequestError('VERSION_CONFLICT', 'Your portfolio changed on another device. Reload and try again.', 409);
+    await commit(current);
+  }
+}
+
+async function constantTimeEqual(left: string, right: string): Promise<boolean> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(right), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(left));
+  return crypto.subtle.verify('HMAC', key, signature, new TextEncoder().encode(right));
+}

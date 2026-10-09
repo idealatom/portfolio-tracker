@@ -1,0 +1,145 @@
+import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
+import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
+import { getAddress } from 'viem';
+import { isCurrencyCode } from '../catalog.ts';
+import { Decimal } from './decimal.ts';
+
+export function isDecimal(value: unknown, allowNegative = false): value is string {
+  return typeof value === 'string' && value.length <= 160 && (allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/).test(value);
+}
+
+export function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false;
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return false;
+  const day = value.slice(0, 10), [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, date)).toISOString().slice(0, 10) === day;
+}
+
+export function normalizeAddress(value: string): string {
+  if (typeof value !== 'string' || !/^0x[\da-fA-F]{40}$/.test(value)) throw new Error('Enter a 20-byte EVM address (0x plus 40 hexadecimal characters)');
+  return value.toLowerCase();
+}
+
+export function checksumAddress(value: string): string { return getAddress(normalizeAddress(value)); }
+
+export function instrumentIdentity(instrument: Instrument): string {
+  if (typeof instrument.id !== 'string' || !instrument.id || typeof instrument.name !== 'string' || !instrument.name || typeof instrument.symbol !== 'string' || typeof instrument.native !== 'boolean') throw new Error('Invalid instrument metadata');
+  for (const field of ['provider', 'providerId', 'exchange', 'isin', 'chainId', 'contractAddress', 'iconUrl'] as const)
+    if (instrument[field] !== null && typeof instrument[field] !== 'string') throw new Error('Invalid instrument metadata');
+  if (instrument.iconUrl !== null && !/^https:\/\//.test(instrument.iconUrl)) throw new Error('Instrument images require HTTPS');
+  if (!isCurrencyCode(instrument.currency)) throw new Error('Unknown currency code');
+  if (!isDecimal(instrument.quoteUnitFactor) || new Decimal(instrument.quoteUnitFactor).lte(0)) throw new Error('Quote unit factor must be positive');
+  if (instrument.assetType === 'cash') return `cash:${instrument.currency}`;
+  if (instrument.assetType === 'crypto') {
+    if (instrument.chainId && !/^[1-9]\d*$/.test(instrument.chainId)) throw new Error('A numeric EVM chain ID is required');
+    if (instrument.native) {
+      if (!instrument.chainId || instrument.contractAddress) throw new Error('Native assets require a chain and no ERC-20 contract');
+      return `native:${instrument.chainId}`;
+    }
+    if (instrument.contractAddress) {
+      if (!instrument.chainId) throw new Error('ERC-20 tokens require a chain ID');
+      return `erc20:${instrument.chainId}:${normalizeAddress(instrument.contractAddress)}`;
+    }
+    if (!instrument.provider || !instrument.providerId) throw new Error('Choose a verified provider asset ID; a symbol is insufficient');
+    return `crypto:${instrument.provider}:${instrument.providerId}`;
+  }
+  if (instrument.assetType === 'equity' || instrument.assetType === 'fund') {
+    if (!instrument.exchange || !(instrument.providerId || instrument.symbol)) throw new Error('Exchange and exact symbol are required');
+    return `${instrument.assetType}:${instrument.exchange.toUpperCase()}:${instrument.providerId || instrument.symbol}:${instrument.currency}:${new Decimal(instrument.quoteUnitFactor).toFixed()}`;
+  }
+  return `other:${instrument.id}`;
+}
+
+export function validateAccount(account: Account, accounts: Account[]): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const add = (path: string, message: string) => issues.push({ path, message });
+  if (!account || typeof account !== 'object') return [{ path: 'account', message: 'Account must be an object' }];
+  for (const field of ['id', 'ownerId'] as const) if (typeof account[field] !== 'string' || !account[field]) add(field, 'A record identifier is required');
+  for (const field of ['detailComplete', 'stale', 'archived'] as const) if (typeof account[field] !== 'boolean') add(field, 'Expected a boolean');
+  if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
+  if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
+  if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
+  if (!['manual', 'debank'].includes(account.source) || (account.source === 'debank' && account.kind !== 'evm')) add('source', 'Invalid account source');
+  if (account.valuationMode === 'account_total' && account.kind !== 'evm') add('valuationMode', 'Account totals are available for EVM accounts only');
+  if (account.kind === 'evm') {
+    try {
+      const address = normalizeAddress(account.address!);
+      if (accounts.some(other => other.ownerId === account.ownerId && other.id !== account.id && other.address?.toLowerCase() === address)) add('address', 'This address already exists; restore the archived account if necessary');
+    } catch (error) { add('address', (error as Error).message); }
+  } else if (account.address !== null) add('address', 'Only EVM accounts have an address');
+  if (account.totalValueUsd !== null && !isDecimal(account.totalValueUsd, true)) add('totalValueUsd', 'Enter a decimal value');
+  if (account.totalObservedAt !== null && !isIsoDate(account.totalObservedAt)) add('totalObservedAt', 'Use an ISO date with a timezone offset');
+  if (account.source === 'manual' && account.totalValueUsd !== null && account.totalObservedAt === null) add('totalObservedAt', 'A confirmed total needs an observation date');
+  if (!Number.isInteger(account.version) || account.version < 0) add('version', 'Invalid record version');
+  return issues;
+}
+
+export function validatePosition(position: Position, instruments: Instrument[]): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const add = (path: string, message: string) => issues.push({ path, message });
+  if (!position || typeof position !== 'object') return [{ path: 'position', message: 'Position must be an object' }];
+  for (const field of ['id', 'ownerId', 'accountId'] as const) if (typeof position[field] !== 'string' || !position[field]) add(field, 'A record identifier is required');
+  for (const field of ['stale', 'closed'] as const) if (typeof position[field] !== 'boolean') add(field, 'Expected a boolean');
+  for (const field of ['note', 'withdrawalRestriction'] as const) if (typeof position[field] !== 'string' || position[field].length > 4000) add(field, 'Enter text of up to 4000 characters');
+  for (const field of ['chainId', 'protocol', 'pool', 'instrumentId', 'observationId'] as const) if (position[field] !== null && typeof position[field] !== 'string') add(field, 'Expected text or null');
+  if (position.chainId !== null && !/^[1-9]\d*$/.test(position.chainId)) add('chainId', 'A numeric EVM chain ID is required');
+  if (typeof position.name !== 'string' || !position.name.trim() || position.name.length > 200) add('name', 'Enter a position name of up to 200 characters');
+  if (!ASSET_TYPES.includes(position.assetType)) add('assetType', 'Invalid asset type');
+  if (!['standard', 'bank_deposit', 'defi'].includes(position.kind)) add('kind', 'Invalid position kind');
+  if (!['asset', 'liability'].includes(position.direction)) add('direction', 'Invalid direction');
+  if (!VALUATION_MODES.includes(position.valuationMode)) add('valuationMode', 'Invalid valuation mode');
+  if (!['manual', 'debank'].includes(position.source)) add('source', 'Invalid observation source');
+  if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
+  if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
+  if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
+  if (position.unlockAt !== null && !isIsoDate(position.unlockAt)) add('unlockAt', 'Use an ISO date with a timezone offset');
+  if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');
+  if (position.manualUnitPrice !== null && !isDecimal(position.manualUnitPrice)) add('manualUnitPrice', 'Unit price must be a nonnegative decimal string');
+  if (position.manualTotalValue !== null && !isDecimal(position.manualTotalValue, position.kind === 'defi' && position.direction === 'asset')) add('manualTotalValue', 'Enter a valid decimal value; debt magnitudes must be nonnegative');
+  if (position.valuationMode !== 'manual_total' && position.quantity === null) add('quantity', 'Quantity is required for this valuation mode');
+  if (position.valuationMode === 'manual_price' && position.manualUnitPrice === null) add('manualUnitPrice', 'Unit price is required');
+  if (position.valuationMode === 'manual_total' && position.manualTotalValue === null) add('manualTotalValue', 'Total value is required');
+  if (position.valuationMode !== 'manual_price' && position.manualUnitPrice !== null) add('manualUnitPrice', 'Unit price is only allowed in manual price mode');
+  if (position.valuationMode !== 'manual_total' && position.manualTotalValue !== null) add('manualTotalValue', 'Total value is only allowed in manual total mode');
+  if (position.assetType === 'cash' || position.kind === 'bank_deposit') {
+    if (position.valuationMode !== 'fx' || position.manualUnitPrice !== null || position.manualTotalValue !== null) add('valuationMode', 'Cash and deposits use the shared exchange rate; personal FX and USD overrides are not allowed');
+    if (position.kind === 'bank_deposit' && position.assetType !== 'cash') add('assetType', 'Bank deposits are cash instruments');
+  } else if (position.valuationMode === 'fx') add('valuationMode', 'FX valuation is for cash and deposits only');
+  if (position.kind === 'defi' && position.assetType !== 'crypto') add('assetType', 'DeFi positions are crypto');
+  const instrument = instruments.find(item => item.id === position.instrumentId) ?? position.privateInstrument;
+  if (position.instrumentId && !instruments.some(item => item.id === position.instrumentId)) add('instrumentId', 'Unknown instrument');
+  if (position.instrumentId && position.privateInstrument) add('privateInstrument', 'Use a shared instrument or private identity, not both');
+  if (instrument) {
+    try { instrumentIdentity(instrument); } catch (error) { add('instrumentId', (error as Error).message); }
+    if (instrument.assetType !== position.assetType) add('assetType', 'Position type must match the instrument');
+    if (position.assetType === 'cash' && instrument.currency !== position.currency) add('currency', 'Cash currency must match the instrument');
+    if (position.chainId && instrument.chainId && position.chainId !== instrument.chainId) add('chainId', 'Position chain must match the instrument');
+  } else if (position.kind === 'standard' && ['crypto', 'equity', 'fund'].includes(position.assetType)) add('instrumentId', 'Enter an exact instrument identity');
+  if (position.valuationMode === 'market' && (!position.instrumentId || !instrument?.provider || !instrument.providerId)) add('instrumentId', 'Market valuation requires a verified provider instrument');
+  if (position.breakdown) for (const [key, value] of Object.entries(position.breakdown)) if (value !== null && !isDecimal(value)) add(`breakdown.${key}`, 'Breakdown values must be nonnegative decimals');
+  if (!Number.isInteger(position.version) || position.version < 0) add('version', 'Invalid record version');
+  return issues;
+}
+
+export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const account of data.accounts) issues.push(...validateAccount(account, data.accounts).map(issue => ({ ...issue, path: `accounts.${account.id}.${issue.path}` })));
+  for (const position of data.positions) {
+    issues.push(...validatePosition(position, data.instruments).map(issue => ({ ...issue, path: `positions.${position.id}.${issue.path}` })));
+    const account = data.accounts.find(item => item.id === position.accountId);
+    if (!account || account.ownerId !== position.ownerId) issues.push({ path: `positions.${position.id}.accountId`, message: 'Position account is missing or belongs to a different owner' });
+  }
+  for (const observation of data.observations) {
+    const account = data.accounts.find(item => item.id === observation.accountId);
+    const position = observation.positionId === null ? null : data.positions.find(item => item.id === observation.positionId);
+    if (!account || account.ownerId !== observation.ownerId || (observation.positionId && (!position || position.ownerId !== observation.ownerId || position.accountId !== observation.accountId))) issues.push({ path: `observations.${observation.id}`, message: 'Invalid observation relationship or owner' });
+  }
+  for (const quote of data.quotes) {
+    if (!isDecimal(quote.price) || (quote.kind === 'fx' && new Decimal(quote.price).lte(0))) issues.push({ path: `quotes.${quote.id}.price`, message: 'Invalid source quote' });
+    if (!isCurrencyCode(quote.currency) || !isIsoDate(quote.observedAt) || !isIsoDate(quote.fetchedAt)) issues.push({ path: `quotes.${quote.id}`, message: 'Invalid source quote currency or dates' });
+    if (quote.kind === 'fx' && quote.instrumentId !== null) issues.push({ path: `quotes.${quote.id}.instrumentId`, message: 'FX quotes must not refer to an instrument' });
+    if (quote.instrumentId !== null && !data.instruments.some(item => item.id === quote.instrumentId)) issues.push({ path: `quotes.${quote.id}.instrumentId`, message: 'Unknown quoted instrument' });
+  }
+  return issues;
+}

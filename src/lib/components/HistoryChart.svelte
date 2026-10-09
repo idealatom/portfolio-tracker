@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import type { ECharts } from 'echarts';
+  import { compareSnapshots, groupValuation } from '#lib/domain/index.ts';
+  import type { Snapshot } from '#lib/domain/types.ts';
+  import { assetLabels, dateTime, estimateMoney } from './display';
+  let { snapshots, timezone = 'UTC', detailed = false, positionId, accountId, historyStartedAt, onrange }: { snapshots: Snapshot[]; timezone?: string; detailed?: boolean; positionId?: string; accountId?: string; historyStartedAt?: string | null; onrange?: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
+  let container: HTMLDivElement;
+  let chart = $state<ECharts | null>(null);
+  let period = $state('30D');
+  let category = $state('all');
+  let from = $state('');
+  let to = $state('');
+  let historyLoading = $state(false);
+  let historyError = $state('');
+  let loadedSnapshots = $state<Snapshot[] | null>(null);
+  type HistoryPoint = Snapshot & { unavailable?: boolean };
+  const periods = ['1D', '7D', '30D', '90D', '1Y', 'ALL', 'CUSTOM'];
+  let points = $derived.by(() => {
+    const days: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
+    const cutoff = period === 'CUSTOM' ? (from ? new Date(from + 'T00:00:00Z').getTime() : 0) : days[period] ? Date.now() - days[period] * 86400000 : 0;
+    const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').getTime() : Infinity;
+    return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= cutoff && Date.parse(point.timestamp) <= end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
+      if (positionId) {
+        const item = point.items.find((item) => item.positionId === positionId);
+        return item ? { ...point, valueUsd: item.valueUsd ?? '0', unavailable: item.valueUsd === null, precision: item.precision, roundingErrorUsd: item.roundingErrorUsd, quality: item.valueUsd === null ? 'partial' : item.stale ? 'mixed' : 'complete' } : null;
+      }
+      if (accountId || category !== 'all') {
+        const group = (point.summaries?.[accountId ? 'accounts' : 'categories'] ?? groupValuation(point, accountId ? 'account' : 'category')).find((group) => group.key === (accountId ?? category));
+        return group ? { ...point, valueUsd: group.valueUsd, precision: group.precision, roundingErrorUsd: group.roundingErrorUsd, quality: group.missingCount ? 'partial' : point.quality } : null;
+      }
+      return point;
+    }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  });
+  let change = $derived(points.length > 1 && !points[0].unavailable && !points[points.length - 1].unavailable ? compareSnapshots(points[0], points[points.length - 1]) : null);
+  let compositionChanges = $derived(points.filter((point, index) => index > 0 && point.compositionKey !== points[index - 1].compositionKey));
+
+  $effect(() => {
+    snapshots;
+    const ranges: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
+    const start = period === 'CUSTOM' ? from ? new Date(from + 'T00:00:00Z').toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z' : ranges[period] ? new Date(Date.now() - ranges[period] * 86400000).toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z';
+    const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').toISOString() : new Date().toISOString();
+    const details = !!positionId;
+    if (!onrange || start > end) return;
+    let cancelled = false;
+    historyLoading = true; historyError = '';
+    untrack(() => onrange!(start, end, details)).then((history) => { if (!cancelled) loadedSnapshots = history; }).catch((error) => { if (!cancelled) historyError = error instanceof Error ? error.message : 'Could not load history.'; }).finally(() => { if (!cancelled) historyLoading = false; });
+    return () => { cancelled = true; };
+  });
+
+  onMount(() => {
+    let disposed = false;
+    let observer: ResizeObserver;
+    import('echarts').then((echarts) => {
+      if (disposed) return;
+      chart = echarts.init(container, undefined, { renderer: 'canvas' });
+      observer = new ResizeObserver(() => chart?.resize()); observer.observe(container);
+    }).catch(() => { if (!disposed) historyError = 'Could not load the chart. Reload the page to try again.'; });
+    return () => { disposed = true; observer?.disconnect(); chart?.dispose(); };
+  });
+
+  $effect(() => {
+    if (!chart) return;
+    const series = [
+      { name: 'Net worth', test: (point: Snapshot) => point.quality === 'complete' && !point.carryOnly, color: '#147a6e', type: 'solid' },
+      { name: 'Stale or carried value', test: (point: Snapshot) => point.quality === 'mixed' || point.carryOnly && point.quality !== 'partial', color: '#a37522', type: 'dashed' },
+      { name: 'Valued portion', test: (point: Snapshot) => point.quality === 'partial', color: '#99623b', type: 'dotted' }
+    ];
+    chart.setOption({
+      animation: false,
+      aria: { enabled: true, description: 'Saved portfolio values over time. Gaps and partial valuations are not connected.' },
+      grid: { left: 12, right: 20, top: 26, bottom: 24, containLabel: true },
+      tooltip: { trigger: 'axis', confine: true, renderMode: 'richText', formatter: (params: unknown) => { const first = (Array.isArray(params) ? params[0] : params) as { value?: [string, number] }; const point = points.find((item) => item.timestamp === first?.value?.[0]); return point ? `${dateTime(point.timestamp, timezone)}\n${estimateMoney(point.unavailable ? null : point.valueUsd, point)}` : ''; } },
+      xAxis: { type: 'time', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#76828b', fontSize: 11, formatter: (value: number) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: timezone }).format(value) }, splitLine: { show: false } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: '#76828b', fontSize: 11, formatter: (value: number) => new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 }).format(value) }, splitLine: { lineStyle: { color: '#edf0f1' } } },
+      series: series.map((line) => ({ name: line.name, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 6, smooth: false, lineStyle: { color: line.color, width: 2, type: line.type }, itemStyle: { color: line.color }, markLine: line.name === 'Net worth' ? { symbol: 'none', silent: true, label: { show: false }, lineStyle: { color: '#a9b6b9', type: 'dotted', width: 1 }, data: compositionChanges.map((point) => ({ xAxis: point.timestamp, name: 'Portfolio composition changed' })) } : undefined, data: points.flatMap((point, index) => { const entries: [string, number | null][] = [[point.timestamp, line.test(point) && !point.unavailable ? Number(point.valueUsd) : null]]; if (index && Date.parse(point.timestamp) - Date.parse(points[index - 1].timestamp) > 36 * 3600000) entries.unshift([new Date(Date.parse(point.timestamp) - 1).toISOString(), null]); return entries; }) }))
+    }, true);
+  });
+</script>
+
+<section class="chart-panel">
+  <div class="section-heading"><div><h2>Portfolio value</h2><p class="muted">Saved observations · USD{historyLoading ? ' · Loading history…' : ''}</p></div><div class="periods" aria-label="History period">{#each periods as value}<button class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div></div>
+  {#if historyError}<p class="form-error" role="alert">{historyError}</p>{/if}
+  {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<label>Historical category<select bind:value={category}><option value="all">All categories</option>{#each Object.entries(assetLabels) as [value, label]}<option {value}>{label}</option>{/each}</select></label>{/if}{#if period === 'CUSTOM'}<label>From (UTC)<input type="date" bind:value={from}></label><label>To (UTC)<input type="date" bind:value={to} min={from}></label>{/if}</div>{/if}
+  <div class="chart-wrap"><div bind:this={container} class="chart-canvas" role="img" aria-label="Portfolio value history"></div>{#if !points.length}<div class="chart-empty"><strong>Your history starts here</strong><span>Save a balance or refresh a source to record your first observation.</span></div>{/if}</div>
+  {#if points.length}<div class="chart-footer"><div><span class="muted">Value change</span><strong>{change ? estimateMoney(change.changeUsd, points[0]?.precision === 'rounded' || points[points.length - 1]?.precision === 'rounded' ? { precision: 'rounded' } : undefined) : 'More observations needed'}{#if !compositionChanges.length && change?.changePercent !== null && change?.changePercent !== undefined}<span class="change-percent">({Number(change.changePercent).toFixed(2)}%)</span>{/if}</strong></div><p>{dateTime(points[0].timestamp, timezone)}{#if points.length > 1} — {dateTime(points[points.length - 1].timestamp, timezone)}{/if}</p></div>{/if}
+  {#if compositionChanges.length}<p class="notice">Portfolio composition changed. Percentage change is not comparable.</p>{/if}
+  <div class="chart-legend"><span><i class="legend-dot"></i>Complete</span><span><i class="legend-dot stale"></i>Stale / carried forward</span><span><i class="legend-dot partial"></i>Valued portion</span></div>
+  {#if detailed && points.length}<details class="history-values"><summary>View saved values</summary><div class="table-scroll"><table><thead><tr><th>Observed at</th><th>Value</th><th>Quality</th><th>Reason</th></tr></thead><tbody>{#each [...points].reverse() as point}<tr><td>{dateTime(point.timestamp, timezone)}</td><td>{estimateMoney(point.unavailable ? null : point.valueUsd, point)}</td><td>{point.quality}{point.carryOnly ? ' · Carried forward' : ''}</td><td>{point.reason.replaceAll('_', ' ')}</td></tr>{/each}</tbody></table></div></details>{/if}
+</section>

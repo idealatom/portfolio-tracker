@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import { evaluatePortfolio, groupValuation, normalizeFx } from '../../src/lib/domain/valuation';
+import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
+import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types';
+
+const now = '2026-10-09T00:10:00.000Z';
+const account: Account = { id: 'a', ownerId: 'u', name: 'Main', kind: 'broker', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 };
+const instrument: Instrument = { id: 'i', assetType: 'equity', name: 'Stock', symbol: 'ABC', currency: 'USD', quoteUnitFactor: '1', provider: 'manual', providerId: 'ABC', exchange: 'XNAS', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
+const position: Position = { id: 'p', ownerId: 'u', accountId: 'a', instrumentId: 'i', name: 'Stock', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '10', valuationMode: 'manual_price', currency: 'USD', manualUnitPrice: '50', manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+const state = (positions: Position[] = [position]): PortfolioData => structuredClone({ accounts: [account], positions, instruments: [instrument], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: now } });
+const fx = (currency: string, price: string): Quote => ({ id: currency, instrumentId: null, currency, price, kind: 'fx', source: 'Frankfurter', observedAt: now, fetchedAt: now, dataDate: '2026-10-08', stale: false });
+
+describe('portfolio valuation', () => {
+  it('rejects zero FX rates in both conversion directions', () => {
+    expect(() => normalizeFx('0', 'usd_per_currency')).toThrow();
+    expect(() => normalizeFx('0', 'currency_per_usd')).toThrow();
+  });
+  it('values cash in its own currency and exact decimal stock holdings (A01/A02)', () => {
+    const data = state([position, { ...position, id: 'usd', instrumentId: null, assetType: 'cash', valuationMode: 'fx', quantity: '1000', manualUnitPrice: null }, { ...position, id: 'eur', instrumentId: null, assetType: 'cash', currency: 'EUR', valuationMode: 'fx', quantity: '1000', manualUnitPrice: null }]);
+    data.quotes.push(fx('EUR', '1.10'));
+    expect(evaluatePortfolio(data, now).valueUsd).toBe('2600');
+    data.positions = [{ ...data.positions[2], currency: 'THB', quantity: '3500' }];
+    data.quotes = [fx('THB', normalizeFx('35', 'currency_per_usd'))];
+    expect(evaluatePortfolio(data, now).valueUsd).toBe('100');
+  });
+
+  it('uses the market price for stablecoins, preserves precision, and shares quotes across accounts', () => {
+    const data = state([{ ...position, assetType: 'crypto', quantity: '1000', valuationMode: 'market' }, { ...position, id: 'p2', accountId: 'b', assetType: 'crypto', quantity: '0.000000000000000001', valuationMode: 'market' }]);
+    data.accounts.push({ ...account, id: 'b' });
+    data.instruments = [{ ...instrument, assetType: 'crypto', provider: 'coingecko', providerId: 'usd-coin' }];
+    data.quotes = [{ ...fx('USD', '0.97'), kind: 'realtime', instrumentId: 'i' }];
+    expect(evaluatePortfolio(data, now).valueUsd).toBe('970.00000000000000000097');
+  });
+
+  it('does not count details or debt twice and allocates only matching observation details (A07/A09/A50)', () => {
+    const data = state([{ ...position, id: 'wallet', name: 'Wallet', assetType: 'crypto', valuationMode: 'manual_total', manualTotalValue: '20', observationId: 'new' }, { ...position, id: 'aave', name: 'Aave', assetType: 'crypto', kind: 'defi', protocol: 'Aave', valuationMode: 'manual_total', manualTotalValue: '80', observationId: 'new', breakdown: { supplyUsd: '100', debtUsd: '20', rewardsUsd: null } }, { ...position, id: 'old', valuationMode: 'manual_total', manualTotalValue: '200', observationId: 'old' }]);
+    data.accounts = [{ ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: now, observationId: 'new' }];
+    let value = evaluatePortfolio(data, now);
+    expect(value.valueUsd).toBe('100');
+    expect(value.items.filter(p => p.includedInTotal)).toHaveLength(1);
+    expect(groupValuation(value, 'protocol').map(x => x.valueUsd).sort()).toEqual(['20', '80']);
+    expect(value.items.find(x => x.positionId === 'old')?.includedInAllocation).toBe(false);
+    data.positions[1].manualTotalValue = '75';
+    value = evaluatePortfolio(data, now);
+    expect(value.items.find(x => x.kind === 'unallocated')?.valueUsd).toBe('5');
+    expect(value.valueUsd).toBe('100');
+    data.accounts[0].valuationMode = 'detailed';
+    data.positions = data.positions.slice(0, 2);
+    expect(evaluatePortfolio(data, now).valueUsd).toBe('95');
+  });
+
+  it('keeps missing debt unknown and distinguishes true zero from no price (A13)', () => {
+    const data = state([position, { ...position, id: 'debt', direction: 'liability', valuationMode: 'market', manualUnitPrice: null }]);
+    let result = evaluatePortfolio(data, now);
+    expect(result.quality).toBe('partial');
+    expect(result.valueUsd).toBe('500');
+    expect(result.valuedCount).toBe(1);
+    expect(result.items[1].valueUsd).toBeNull();
+    data.positions[1].quantity = '0';
+    result = evaluatePortfolio(data, now);
+    expect(result.quality).toBe('complete');
+    expect(result.items[1].valueUsd).toBe('0');
+    data.positions[0].manualUnitPrice = '0';
+    expect(evaluatePortfolio(data, now).valueUsd).toBe('0');
+  });
+
+  it('keeps old quantity independent of fresh price and does not override private manual values', () => {
+    const data = state([{ ...position, observedAt: '2020-01-01T00:00:00Z' }]);
+    data.quotes = [{ ...fx('USD', '99'), kind: 'close', instrumentId: 'i' }];
+    const result = evaluatePortfolio(data, now);
+    expect(result.valueUsd).toBe('500');
+    expect(result.quality).toBe('complete');
+    expect(result.items[0].observedAt).toBe('2020-01-01T00:00:00Z');
+    expect(result.items[0].priceObservedAt).toBe(now);
+    data.positions[0].priceObservedAt = '2020-01-01T00:00:00Z';
+    expect(evaluatePortfolio(data, now).quality).toBe('mixed');
+  });
+
+  it('supports quote units, liability sign once, and no net shares for negative values', () => {
+    const data = state([{ ...position, direction: 'liability', currency: 'GBP', manualUnitPrice: '100' }]);
+    data.instruments[0].quoteUnitFactor = '0.01';
+    data.quotes.push(fx('GBP', '1.25'));
+    const result = evaluatePortfolio(data, now);
+    expect(result.valueUsd).toBe('-12.5');
+    expect(result.liabilitiesUsd).toBe('12.5');
+    expect(groupValuation(result, 'category')[0].sharePercent).toBeNull();
+  });
+
+  it('keeps unsupported FX unknown and latest-close price separate from old quantity', () => {
+    const data = state([{ ...position, assetType: 'cash', instrumentId: null, valuationMode: 'fx', manualUnitPrice: null, currency: 'JPY' }]);
+    expect(evaluatePortfolio(data, now)).toMatchObject({ valueUsd: '0', quality: 'partial', valuedCount: 0, totalCount: 1 });
+    data.positions = [{ ...position, valuationMode: 'market', manualUnitPrice: null, observedAt: '2020-01-01T00:00:00Z' }];
+    data.quotes = [{ ...fx('USD', '70'), kind: 'close', instrumentId: 'i', observedAt: '2026-10-08T20:00:00Z' }];
+    expect(evaluatePortfolio(data, now)).toMatchObject({ valueUsd: '700', quality: 'complete' });
+    expect(evaluatePortfolio(data, now).items[0]).toMatchObject({ priceKind: 'close', priceObservedAt: '2026-10-08T20:00:00Z', observedAt: '2020-01-01T00:00:00Z' });
+  });
+
+  it('never uses unconfirmed details as the allocation of an unrelated account total', () => {
+    const data = state([{ ...position, valuationMode: 'manual_total', manualTotalValue: '80' }]);
+    data.accounts = [{ ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: now }];
+    const value = evaluatePortfolio(data, now);
+    expect(value.items.find(item => item.positionId === position.id)?.includedInAllocation).toBe(false);
+    expect(value.items.find(item => item.kind === 'unallocated')?.valueUsd).toBe('100');
+  });
+
+  it('marks carried automatic values stale while allowing a weekend last close', () => {
+    const data = state([{ ...position, valuationMode: 'market', manualUnitPrice: null }]);
+    data.quotes = [{ ...fx('USD', '70'), kind: 'realtime', instrumentId: 'i', observedAt: '2026-10-01T20:00:00Z' }];
+    expect(evaluatePortfolio(data, now).quality).toBe('mixed');
+    data.quotes[0].kind = 'close';
+    data.quotes[0].observedAt = '2026-10-02T20:00:00Z';
+    expect(evaluatePortfolio(data, '2026-10-04T20:00:00Z').quality).toBe('complete');
+    data.accounts = [{ ...account, kind: 'evm', source: 'debank', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: '2026-10-01T20:00:00Z' }];
+    expect(evaluatePortfolio(data, now).quality).toBe('mixed');
+  });
+
+  it('keeps capture time separate from approximate DeBank source age', () => {
+    const data = state([]);
+    data.accounts = [{ ...account, kind: 'evm', source: 'debank', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: null, observationId: 'o' }];
+    data.observations = [{ id: 'o', ownerId: 'u', accountId: 'a', positionId: null, source: 'debank', observedAt: now, fetchedAt: now, sourceAge: '1 hr ago', parserVersion: '1', totalValueUsd: '100', detailComplete: false }];
+    let result = evaluatePortfolio(data, now);
+    expect(result.quality).toBe('complete');
+    expect(result.items[0]).toMatchObject({ observedAt: now, priceObservedAt: null });
+    result = evaluatePortfolio(data, '2026-10-10T00:10:00Z');
+    expect(result.quality).toBe('mixed');
+    data.observations[0].sourceAge = null;
+    expect(evaluatePortfolio(data, now).quality).toBe('mixed');
+  });
+
+  it('preserves conservative rounding uncertainty in portfolio and compact summaries', () => {
+    const data = state([]);
+    data.accounts = [{ ...account, kind: 'evm', source: 'debank', valuationMode: 'account_total', totalValueUsd: '37120', totalObservedAt: now, observationId: 'o' }];
+    data.observations = [{ id: 'o', ownerId: 'u', accountId: 'a', positionId: null, source: 'debank', observedAt: now, fetchedAt: now, sourceAge: 'just now', parserVersion: '1', totalValueUsd: '37120', detailComplete: false, precision: 'rounded', roundingErrorUsd: '0.5' }];
+    const value = evaluatePortfolio(data, now);
+    expect(value).toMatchObject({ precision: 'rounded', roundingErrorUsd: '0.5' });
+    const compact = createSnapshot(data, { id: 's', ownerId: 'u', timestamp: now, reason: 'refresh', idempotencyKey: 'one', detailed: false });
+    expect(compact).toMatchObject({ precision: 'rounded', roundingErrorUsd: '0.5', items: [] });
+    expect(compact.summaries?.accounts[0]).toMatchObject({ precision: 'rounded', roundingErrorUsd: '0.5' });
+    data.observations[0].roundingErrorUsd = null;
+    expect(evaluatePortfolio(data, now)).toMatchObject({ precision: 'rounded', roundingErrorUsd: null });
+  });
+});
+
+describe('observed history', () => {
+  it('preserves historical names and quality, marks carry only without renewing observations', () => {
+    const data = state();
+    const first = createSnapshot(data, { id: 's1', ownerId: 'u', timestamp: now, reason: 'manual', idempotencyKey: 'one' });
+    data.positions[0] = { ...position, name: 'Renamed' };
+    const next = createSnapshot(data, { id: 's2', ownerId: 'u', timestamp: '2026-10-10T00:10:00Z', reason: 'daily', idempotencyKey: 'two', previous: first });
+    expect(first.items[0].name).toBe('Stock');
+    expect(next.items[0].observedAt).toBe(now);
+    expect(next.carryOnly).toBe(true);
+    expect(compareSnapshots(first, next).changePercent).toBe('0');
+  });
+
+  it('does not publish percent for changed composition, partial coverage or nonpositive start', () => {
+    const data = state();
+    const first = createSnapshot(data, { id: 's1', ownerId: 'u', timestamp: now, reason: 'manual', idempotencyKey: 'one' });
+    data.positions.push({ ...position, id: 'new' });
+    const next = createSnapshot(data, { id: 's2', ownerId: 'u', timestamp: now, reason: 'manual', idempotencyKey: 'two' });
+    expect(compareSnapshots(first, next)).toMatchObject({ changeUsd: '500', changePercent: null, compositionChanged: true });
+    expect(compareSnapshots({ ...first, quality: 'partial' }, first).changePercent).toBeNull();
+    expect(compareSnapshots({ ...first, valueUsd: '0' }, first).changePercent).toBeNull();
+  });
+
+  it('detects identity changes within the same position and excludes archived accounts', () => {
+    const data = state();
+    const before = evaluatePortfolio(data, now);
+    data.instruments[0].exchange = 'XNYS';
+    expect(evaluatePortfolio(data, now).compositionKey).not.toBe(before.compositionKey);
+    data.accounts[0].archived = true;
+    expect(evaluatePortfolio(data, now)).toMatchObject({ valueUsd: '0', totalCount: 0, items: [] });
+  });
+
+  it('recognizes new confirmation of an older component even when the latest component date is unchanged', () => {
+    const data = state([{ ...position }, { ...position, id: 'old', observedAt: '2020-01-01T00:00:00Z', priceObservedAt: '2020-01-01T00:00:00Z' }]);
+    const before = createSnapshot(data, { id: 's1', ownerId: 'u', timestamp: now, reason: 'daily', idempotencyKey: 'one' });
+    data.positions[1].observedAt = '2026-10-08T00:00:00Z';
+    expect(createSnapshot(data, { id: 's2', ownerId: 'u', timestamp: now, reason: 'daily', idempotencyKey: 'two', previous: before }).carryOnly).toBe(false);
+  });
+
+  it('keeps compact account/category summaries and identifies carried values without position details', () => {
+    const data = state();
+    const first = createSnapshot(data, { id: 's1', ownerId: 'u', timestamp: now, reason: 'manual', idempotencyKey: 'one', detailed: false });
+    expect(first.items).toEqual([]);
+    expect(first.summaries?.accounts).toEqual([expect.objectContaining({ key: 'a', valueUsd: '500' })]);
+    expect(first.summaries?.categories).toEqual([expect.objectContaining({ key: 'equity', valueUsd: '500' })]);
+    expect(first.observationFingerprint).toMatch(/^0x[0-9a-f]{64}$/);
+    const next = createSnapshot(data, { id: 's2', ownerId: 'u', timestamp: '2026-10-10T00:10:00Z', reason: 'daily', idempotencyKey: 'two', previous: first });
+    expect(next.carryOnly).toBe(true);
+    expect(next.items).toHaveLength(1);
+  });
+
+  it('does not treat a refreshed USD identity FX row as a new manual cash observation', () => {
+    const data = state([{ ...position, instrumentId: null, assetType: 'cash', valuationMode: 'fx', manualUnitPrice: null }]);
+    data.quotes = [fx('USD', '1')];
+    const first = createSnapshot(data, { id: 's1', ownerId: 'u', timestamp: now, reason: 'daily', idempotencyKey: 'one', detailed: false });
+    data.quotes[0].observedAt = '2026-10-10T00:10:00Z';
+    const next = createSnapshot(data, { id: 's2', ownerId: 'u', timestamp: '2026-10-10T00:10:00Z', reason: 'daily', idempotencyKey: 'two', previous: first });
+    expect(next.carryOnly).toBe(true);
+    expect(next.items[0].observedAt).toBe(now);
+  });
+});

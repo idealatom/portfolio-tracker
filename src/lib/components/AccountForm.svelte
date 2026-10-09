@@ -1,0 +1,50 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
+  import type { Account, PortfolioData } from '#lib/domain/types.ts';
+  import { accountLabels, dateInput, estimateMoney, englishValidation } from './display';
+  let { account, wallet = false, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; wallet?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
+  const initial = untrack(() => ({ account, wallet, ownerId }));
+  let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.wallet ? 'evm' : 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
+  let confirmed = $state(false);
+  let error = $state('');
+  let observed = $state(dateInput(initial.account?.totalObservedAt));
+  let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
+  let current = $derived(evaluatePortfolio(data));
+  let proposed = $derived.by(() => {
+    if (!changingMode || !observed || !Number.isFinite(Date.parse(observed + 'Z'))) return null;
+    const next = { ...draft, totalObservedAt: new Date(observed + 'Z').toISOString() };
+    return validateAccount(next, data.accounts).length ? null : evaluatePortfolio({ ...data, accounts: [...data.accounts.filter((item) => item.id !== draft.id), next] });
+  });
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    error = '';
+    const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? new Date(observed + 'Z').toISOString() : draft.totalObservedAt };
+    const issues = validateAccount(next, data.accounts);
+    if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
+    try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
+  }
+</script>
+
+<form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
+  <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={wallet ? 'Main EVM wallet' : 'Bank — checking account'} autocomplete="off" /></label>
+  <label>Account type<select bind:value={draft.kind} disabled={!!account}>{#each Object.entries(accountLabels) as [value, label]}<option {value}>{label}</option>{/each}</select></label>
+  {#if draft.kind === 'evm'}
+    <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
+    {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
+    <label>Data source<select bind:value={draft.source}><option value="manual">Manual confirmation</option><option value="debank">DeBank browser sync</option></select></label>
+    {#if draft.source === 'debank'}<p class="notice">DeBank sync depends on source availability and the free browser budget. The last confirmed value stays visible if a sync fails.</p>{/if}
+    <label>Valuation method<select bind:value={draft.valuationMode}><option value="detailed">Sum of individual positions</option><option value="account_total">One net value for this address</option></select></label>
+    {#if draft.valuationMode === 'account_total' && draft.source === 'manual'}
+      <label>Net value (USD)<input inputmode="decimal" value={draft.totalValueUsd ?? ''} oninput={(event) => draft.totalValueUsd = event.currentTarget.value || null} required placeholder="0.00" /><small>Includes debt. Individual positions are a breakdown and are not added again.</small></label>
+      <label>Observed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>
+    {:else if draft.valuationMode === 'account_total'}<p class="notice">The account’s net value comes from DeBank. Switch to manual confirmation to enter a value yourself.</p>{:else}<p class="muted">Each independent position contributes once. An optional DeBank total is only a reconciliation reference.</p>{/if}
+  {/if}
+  {#if changingMode}
+    <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
+  {/if}
+  {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
+  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
+  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
+</form>

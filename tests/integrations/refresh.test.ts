@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import type { Account, PortfolioData } from '../../src/lib/domain/types.ts';
+import { runRefresh } from '../../src/lib/server/refresh.ts';
+import type { Rpc, ServerConfig } from '../../src/lib/server/api.ts';
+
+const owner = '11111111-1111-4111-8111-111111111111';
+const state = (): PortfolioData & { version: number } => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 1 });
+const config: ServerConfig = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'secret', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron' };
+
+describe('one persisted refresh coordinator', () => {
+  it('returns an existing lease without making an external request', async () => {
+    let calls = 0;
+    const rpc = (async () => ({ status: 'running', runId: 'existing' })) as Rpc;
+    const result = await runRefresh(owner, 'manual', {}, rpc, config, async () => { calls++; throw new Error(); });
+    expect(result.status).toBe('running');
+    expect(calls).toBe(0);
+  });
+
+  it('records a carry-only daily snapshot without confirming old manual values', async () => {
+    const saved = state();
+    const writes: { name: string; params: Record<string, unknown> }[] = [];
+    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      if (name === 'get_portfolio') return saved as T;
+      if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
+      if (name === 'claim_quote_refresh') return false as T;
+      writes.push({ name, params });
+      return {} as T;
+    };
+    const result = await runRefresh(owner, 'cron', { dailyDue: true }, rpc, config, async () => { throw new Error('unexpected provider call'); });
+    expect(result.status).toBe('complete');
+    const snapshot = writes.find((entry) => entry.name === 'commit_portfolio')?.params.p_snapshot;
+    expect(snapshot).toMatchObject({ reason: 'daily', carryOnly: true });
+    expect(saved.observations).toHaveLength(0);
+  });
+
+  it('keeps the last quotes when the source fails and records a safe error', async () => {
+    const saved = state();
+    saved.positions.push({ id: crypto.randomUUID(), ownerId: owner, accountId: crypto.randomUUID(), instrumentId: null, name: 'EUR', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '100', valuationMode: 'fx', currency: 'EUR', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-01T00:00:00Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 });
+    const writes: { name: string; params: Record<string, unknown> }[] = [];
+    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      if (name === 'get_portfolio') return saved as T;
+      if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
+      if (name === 'claim_quote_refresh') return true as T;
+      writes.push({ name, params });
+      return {} as T;
+    };
+    const result = await runRefresh(owner, 'manual', {}, rpc, config, async () => new Response('private provider response', { status: 403 }));
+    expect(result.status).toBe('partial');
+    expect(writes.some((entry) => entry.name === 'store_quotes')).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('private provider response');
+  });
+
+  it('performs one browser attempt and imports its total only once even with wallet details', async () => {
+    const saved = state();
+    const address = `0x${'1'.repeat(40)}`;
+    const account: Account = { id: crypto.randomUUID(), ownerId: owner, name: 'Wallet', kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '90', totalObservedAt: '2026-10-01T00:00:00Z', observationId: null, detailComplete: false, stale: true, archived: false, version: 1 };
+    saved.accounts.push(account, { ...account, id: crypto.randomUUID(), address: `0x${'2'.repeat(40)}` });
+    const writes: { name: string; params: Record<string, unknown> }[] = [];
+    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      if (name === 'get_portfolio') return structuredClone(saved) as T;
+      if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
+      if (name === 'reserve_browser_attempt') return { status: 'acquired', attemptId: 'attempt' } as T;
+      writes.push({ name, params });
+      return {} as T;
+    };
+    let browserCalls = 0;
+    // Reduced captured layout with synthetic balances verifies the full coordinator path.
+    const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated 1 hr ago</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div></main>`;
+    await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { browserCalls++; return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }); });
+    expect(browserCalls).toBe(1);
+    const commit = writes.find((write) => write.name === 'commit_portfolio')!;
+    expect(commit.params.p_snapshot).toMatchObject({ valueUsd: '190' });
+    const updated = commit.params.p_state as PortfolioData;
+    expect(updated.accounts.find((row) => row.id === account.id)).toMatchObject({ totalValueUsd: '100', detailComplete: false });
+    expect(updated.accounts.find((row) => row.id === account.id)?.totalObservedAt).toBeNull();
+    expect(updated.positions).toHaveLength(1);
+    expect(updated.observations[0].sourceAge).toBe('1 hr ago');
+    expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
+  });
+
+  it('advances past a wallet at its frequency limit so the next wallet is not starved', async () => {
+    const saved = state();
+    saved.accounts = [1, 2].map((index) => ({ id: `${index}1111111-1111-4111-8111-111111111111`, ownerId: owner, name: `Wallet ${index}`, kind: 'evm', address: `0x${String(index).repeat(40)}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: true, archived: false, version: 1 }));
+    let nextCursor = -1;
+    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      if (name === 'get_portfolio') return structuredClone(saved) as T;
+      if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
+      if (name === 'claim_quote_refresh') return false as T;
+      if (name === 'reserve_browser_attempt') return { status: 'deferred', reason: 'frequency' } as T;
+      if (name === 'finish_refresh') nextCursor = params.p_cursor as number;
+      return {} as T;
+    };
+    const result = await runRefresh(owner, 'cron', {}, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { throw new Error('No browser attempt allowed'); });
+    expect(result.status).toBe('deferred');
+    expect(nextCursor).toBe(1);
+  });
+});
