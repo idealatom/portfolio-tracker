@@ -12,7 +12,7 @@ Replace account cards with a compact list (name, type, value, updated, actions),
 - [x] Implement source/API/refresh, simplified stock form and consolidated Stocks presentation.
 - [x] Implement compact account list and remaining asset/chart refinements.
 - [x] Review, repair, simplify and test an isolated release without Wio.
-- [ ] Commit, deploy authorized changes and verify production.
+- [x] Commit, deploy authorized changes and verify production.
 
 ## Surprises & Discoveries
 
@@ -52,6 +52,8 @@ No destructive migration or portfolio replacement is authorized or required. Sou
 ## Artifacts and Notes
 
 Baseline `1b8f42f`; production https://portfolio-tracker-2mw.pages.dev. Existing source-only Wio files must be preserved.
+
+Release verification on 2026-10-10 (Africa/Cairo): code commit `46ecbeb662f0617cd218d5c2de19ed48ee0c09e1`; isolated source `/private/tmp/portfolio-stocks.97zqlgza`. Cloudflare production deployment `75c5ee2d-5ad7-48e4-be6d-5eb55b76d384` reports source `46ecbeb`. Canonical root returns HTTP 200 with HTML SHA-256 `65f19515c3f641f722de2809cf9aa559b8e70cb7b7f5730b1d9b4a4b6fa1ae37`, matching the production build. Supabase `portfolio-api` is ACTIVE at version 14; anonymous stock-search requests return 401. The production asset route renders the sign-in screen correctly. Authenticated holding entry was covered in local browser fixtures; no test holdings were created in production. No migrations ran. All 11 unrelated Wio paths remain local and outside the release.
 
 ## Interfaces and Dependencies
 
