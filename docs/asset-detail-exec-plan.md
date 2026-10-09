@@ -12,7 +12,7 @@ Show the held token, its icon and amount in Assets; keep account, network and pr
 - [x] 2026-10-09: Added regressions and extracted reconciled protocol token rows, amount, identity and separate token/protocol logos.
 - [x] 2026-10-09: Simplified Assets and added aggregate group values, contract details and account favicons.
 - [x] 2026-10-09: Reviewed, repaired, simplified and verified the full change and isolated release.
-- [ ] Commit and deploy only this task; verify production.
+- [x] 2026-10-09: Committed `fc553ca`, deployed only this task, and verified production.
 
 ## Surprises & Discoveries
 
@@ -27,6 +27,8 @@ The parser currently reads wallet rows plus protocol header totals, ignoring pro
 ## Outcomes & Retrospective
 
 Implementation complete. Review fixed group precision (unknown source precision must not imply cents) and a missing account favicon in the attention panel. Final simplification reuses the existing aggregate precision calculation. Follow-up review found no issues. Shared-checkout type checking reports zero errors/warnings and all 214 unit/integration/database tests pass. The isolated Wio-free release passes 198 unit/integration/database tests, 90 browser tests across five desktop/mobile browser configurations, type checking, Deno entry checking and production build. Desktop/mobile screenshots were visually inspected. Only the existing large-chunk build warning remains. No live portfolio mutations have been performed.
+
+Production verification: Supabase `portfolio-api` v11 is ACTIVE and rejects an anonymous POST with 401. Cloudflare canonical deployment `991d2bca-dcd6-4694-9f28-b831b90ac44f` succeeded at 2026-10-09 19:21:35 UTC and points to `fc553ca60da1f19b3a1e4c64b9b6956292020262`. The HTML at https://portfolio-tracker-2mw.pages.dev matches the tested release byte-for-byte. Chromium desktop and WebKit iPhone checks cover six public routes: all HTTP 200, login available, no page errors or horizontal overflow. The effective HTML CSP permits the fixed favicon origin. Wio files and shared-file hunks remain uncommitted and unpublished. Existing positions gain token metadata on their next normal successful DeBank sync.
 
 ## Context and Orientation
 
