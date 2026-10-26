@@ -19,7 +19,7 @@ Separate unlisted pre-IPO and venture holdings from listed stocks with a `privat
 - [x] Apply `20261027010000`, publish API version 17 and Pages deployment `561dee8f-613d-4804-b3a9-590558a36b45`, then reclassify YMTC through the native versioned commit. All protected terms and all other positions compare unchanged.
 - [x] Confirm the post-release scheduled quote refresh succeeded for Enflame, Hongfucheng and Unitree at 20:55 UTC on 2026-10-26.
 - [x] Reproduce and repair a catalog-constraint migration finding with a failing-then-passing database test; 340 tests and type checking pass. Verify the forward correction on a fresh restored production copy.
-- [ ] Apply the catalog-constraint correction and complete final production comparison.
+- [x] Apply the catalog-constraint correction and complete final production comparison. At 2026-10-26T21:00:18.991Z, both migration entries, exact protected fields, all other positions, prior history, unchanged routines/ACLs and active scheduler were verified. API remains active at version 17; public production HTML matches the released build.
 
 ## Surprises & Discoveries
 
@@ -37,7 +37,7 @@ Locks already exist independently of asset type. Asset types feed validation and
 
 ## Outcomes & Retrospective
 
-The feature is deployed to `https://portfolio-tracker-2mw.pages.dev` against Supabase project `jbiscjsislapgbunqlfs`. Runtime source is commit `948f52a1316d5d3ec32279dfc277edf603b2a2ef`; the catalog-constraint correction is a subsequent database-only release. YMTC is a private holding of USD 35,000, locked until an unknown date after listing. Its terms, every other position, accounts and historical snapshots were compared after the conversion. All 255 browser tests passed for the deployed runtime; the subsequent database regression increases the unit/integration/database total to 340 passing tests. Type checking reports zero errors/warnings. The imported-lock timestamp and migration-version collision findings were fixed, and the catalog-constraint correction is being applied separately.
+The feature is deployed to `https://portfolio-tracker-2mw.pages.dev` against Supabase project `jbiscjsislapgbunqlfs`. Runtime source is commit `948f52a1316d5d3ec32279dfc277edf603b2a2ef`; the catalog-constraint correction from `0f85ae9` was applied as a subsequent database-only release at 2026-10-26T20:59:39.882Z. YMTC is a private holding of USD 35,000, locked until an unknown date after listing. Its terms, every other position, accounts and historical snapshots were compared after the conversion. All 255 browser tests passed for the deployed runtime; the subsequent database regression increases the unit/integration/database total to 340 passing tests. Type checking reports zero errors/warnings. The imported-lock timestamp, migration-version collision and catalog-constraint findings are fixed. No actionable findings remain.
 
 ## Context and Orientation
 
@@ -77,7 +77,7 @@ Private durable release directory: `/Users/idealatom/projects/portfolio-tracker/
 
 Baseline: `npm test` — 19 files, 333 tests passed. The original checkout had no uncommitted changes and was two commits ahead of origin/main. The created but unwritable native worktree remains attached; its tracked contents can be synchronized to the finished local commit without copying private files.
 
-Final evidence: `/private/tmp/private-investments-final-e2e.log` (255 passed), `/private/tmp/private-investments-design-detect.json` (empty findings), and `/private/tmp/portfolio-availability-{desktop,mobile}.png` with focused `chart`/`locks` captures. The private release directory contains build/test logs, recovery verification, byte-for-byte HTTP build checks for seven routes and thirty public assets, and production conversion verification. Credentials and backup data are excluded from Git. The independent production browser reaches the real sign-in page; authenticated holdings were verified through native production data reads instead of claiming an authenticated visual check.
+Final evidence: `/private/tmp/private-investments-final-e2e.log` (255 passed), `/private/tmp/private-investments-design-detect.json` (empty findings), and `/private/tmp/portfolio-availability-{desktop,mobile}.png` with focused `chart`/`locks` captures. The private release directory contains build/test logs, recovery verification, byte-for-byte HTTP build checks for seven routes and thirty public assets, production conversion verification and `postflight.json`. Credentials and backup data are excluded from Git. The independent production browser reaches the real sign-in page; authenticated holdings were verified through native production data reads instead of claiming an authenticated visual check.
 
 ## Interfaces and Dependencies
 
