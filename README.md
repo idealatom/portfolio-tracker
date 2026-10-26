@@ -64,7 +64,7 @@ Manual positions of every asset type support **Available**, **Locked until a dat
 
 Overview includes an availability chart and a list of locked holdings, sorted by unlock date with days remaining. Undated locks remain in the list as unknown-date locks. The chart uses independent positive asset balances, excludes liabilities, and labels account totals without lock details as **Unknown availability**. Asset lists show padlock icons and support combined asset-type and availability filters.
 
-JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply `20261025000000_position_terms.sql` and `20261027000000_private_investments.sql` before deploying the updated API and UI. Local tests do not apply migrations to a hosted database.
+JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply `20261025000000_position_terms.sql` and `20261027010000_private_investments.sql` before deploying the updated API and UI. Local tests do not apply migrations to a hosted database.
 
 ## Connect a fresh Supabase project
 

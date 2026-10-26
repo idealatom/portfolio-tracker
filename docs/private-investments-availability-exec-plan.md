@@ -27,6 +27,7 @@ Locks already exist independently of asset type. Asset types feed validation and
 - 2026-10-27: Availability allocation uses independent positive asset values; liabilities are excluded and account totals without lock metadata remain unknown. Unknown-date locks stay locked and sort after dated locks.
 - 2026-10-27: This task changes local source and an unapplied migration. Production deployment, schema application and reclassification of live YMTC require explicit release authorization; no hosted data is modified during development.
 - 2026-10-27: Independent review found a pre-existing imported-lock timestamp loss during ordinary edits. Reproduced with a failing browser test and fixed by preserving the exact timestamp when its UTC date is unchanged. Existing allocation tests now select the named chart instead of its page index; the stock expiry test installs its fake clock before page initialization so the shared timer is controlled.
+- 2026-10-27: The user authorized production deployment, the schema migration and YMTC reclassification, with all financial terms and other stock bindings preserved. Release preflight caught that version `20261027000000` was already assigned to hourly FX refresh. The private-investment migration is now `20261027010000_private_investments.sql`; the database test loader rejects duplicate migration versions, reproducing the hosted runner's uniqueness requirement. No production mutation occurred during the failed preflight.
 
 ## Outcomes & Retrospective
 

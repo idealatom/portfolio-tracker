@@ -12,7 +12,11 @@ export async function openTestDatabase(userIds: string[], beforeMigration?: (db:
     grant execute on function auth.uid(),auth.role() to anon,authenticated,service_role;`);
   for (const id of userIds) await db.query('insert into auth.users values($1)', [id]);
   await beforeMigration?.(db);
+  const versions = new Set<string>();
   for (const file of readdirSync(resolve('supabase/migrations')).filter(file => file.endsWith('.sql')).sort()) {
+    const version = file.split('_')[0];
+    if (versions.has(version)) throw new Error(`Duplicate migration version: ${version}`);
+    versions.add(version);
     await db.exec(readFileSync(resolve('supabase/migrations', file), 'utf8'));
   }
   await db.exec("set request.jwt.claim.role = 'service_role';");
