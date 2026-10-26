@@ -5,12 +5,15 @@
   import { accountLabels, dateInput, estimateMoney, englishValidation } from './display';
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
-  let { account, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
+  import DecimalInput from './DecimalInput.svelte';
+  let { account, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   let confirmed = $state(false);
   let error = $state('');
   let observed = $state(dateInput(initial.account?.totalObservedAt));
+  const initialFields = untrack(() => JSON.stringify([draft, observed]));
+  $effect(() => { dirty = JSON.stringify([draft, observed]) !== initialFields; });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
   let proposed = $derived.by(() => {
@@ -42,7 +45,7 @@
     {#if draft.source === 'debank'}<p class="notice">DeBank sync depends on source availability and the free browser budget. The last confirmed value stays visible if a sync fails.</p>{/if}
     <SearchSelect label="Valuation method" bind:value={draft.valuationMode} options={[{ value: 'detailed', label: 'Sum of individual positions' }, { value: 'account_total', label: 'One net value for this address' }]} />
     {#if draft.valuationMode === 'account_total' && draft.source === 'manual'}
-      <label>Net value (USD)<input inputmode="decimal" value={draft.totalValueUsd ?? ''} oninput={(event) => draft.totalValueUsd = event.currentTarget.value || null} required placeholder="0.00" /><small>Includes debt. Individual positions are a breakdown and are not added again.</small></label>
+      <label>Net value (USD)<DecimalInput bind:value={draft.totalValueUsd} required allowNegative /><small>Includes debt. Individual positions are a breakdown and are not added again.</small></label>
       <label>Observed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>
     {:else if draft.valuationMode === 'account_total'}<p class="notice">The account’s net value comes from DeBank. Switch to manual confirmation to enter a value yourself.</p>{:else}<p class="muted">Each independent position contributes once. An optional DeBank total is only a reconciliation reference.</p>{/if}
   {/if}

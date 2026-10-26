@@ -16,6 +16,7 @@
   let historyError = $state('');
   let loadedSnapshots = $state<Snapshot[] | null>(null);
   let invalidRange = $derived(period === 'CUSTOM' && !!from && !!to && from > to);
+  let title = $derived(positionId ? 'Asset value' : accountId ? 'Account value' : 'Portfolio value');
   type HistoryPoint = Snapshot & { unavailable?: boolean };
   const periods = ['1D', '7D', '30D', '90D', '1Y', 'ALL', 'CUSTOM'];
   let points = $derived.by(() => {
@@ -73,6 +74,12 @@
 
   $effect(() => {
     if (!chart) return;
+    const span = points.length > 1 ? Date.parse(points[points.length - 1].timestamp) - Date.parse(points[0].timestamp) : Infinity;
+    const intraday = period === '1D' || span < 86400000;
+    const axisDate = new Intl.DateTimeFormat('en-US', {
+      timeZone: settings.timezone,
+      ...(intraday ? { hour: '2-digit', minute: '2-digit', ...(span < 300000 ? { second: '2-digit' } : {}), hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23' } : { month: 'short', day: 'numeric', ...(span > 365 * 86400000 ? { year: 'numeric' } : {}) })
+    });
     const series = [
       { name: 'Net worth', test: (point: Snapshot) => point.quality === 'complete' && !point.carryOnly, color: '#147a6e', type: 'solid' },
       { name: 'Stale or carried value', test: (point: Snapshot) => point.quality === 'mixed' || point.carryOnly && point.quality !== 'partial', color: '#a37522', type: 'dashed' },
@@ -81,10 +88,10 @@
     const muted = getComputedStyle(container).getPropertyValue('--muted');
     chart.setOption({
       animation: false,
-      aria: { enabled: true, description: 'Saved portfolio values over time. Gaps and partial valuations are not connected.' },
+      aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
       grid: { left: 12, right: 20, top: 26, bottom: 24, containLabel: true },
       tooltip: { trigger: 'axis', confine: true, renderMode: 'richText', formatter: (params: unknown) => { const first = (Array.isArray(params) ? params[0] : params) as { value?: [string, number] }; const point = points.find((item) => item.timestamp === first?.value?.[0]); return point ? `${dateTime(point.timestamp, settings)}\n${estimateMoney(point.unavailable ? null : point.valueUsd, point)}` : ''; } },
-      xAxis: { type: 'time', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: settings.timezone }).format(value) }, splitLine: { show: false } },
+      xAxis: { type: 'time', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, formatter: (value: number) => axisDate.format(value) }, splitLine: { show: false } },
       yAxis: { type: 'value', scale: true, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 }).format(value) }, splitLine: { lineStyle: { color: '#edf0f1' } } },
       series: series.map((line) => ({ name: line.name, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 6, smooth: false, lineStyle: { color: line.color, width: 2, type: line.type }, itemStyle: { color: line.color }, markLine: line.name === 'Net worth' ? { symbol: 'none', silent: true, label: { show: false }, lineStyle: { color: '#a9b6b9', type: 'dotted', width: 1 }, data: compositionChanges.map((point) => ({ xAxis: point.timestamp, name: 'Portfolio composition changed' })) } : undefined, data: points.flatMap((point, index) => { const entries: [string, number | null][] = [[point.timestamp, line.test(point) && !point.unavailable ? Number(point.valueUsd) : null]]; if (index && Date.parse(point.timestamp) - Date.parse(points[index - 1].timestamp) > 36 * 3600000) entries.unshift([new Date(Date.parse(point.timestamp) - 1).toISOString(), null]); return entries; }) }))
     }, true);
@@ -92,10 +99,10 @@
 </script>
 
 <section class="chart-panel">
-  <div class="section-heading"><div><h2>Portfolio value</h2><p class="muted">Saved observations · USD{historyLoading ? ' · Loading history…' : ''}</p></div><div class="periods" aria-label="History period">{#each periods as value}<button class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div></div>
+  <div class="section-heading"><div><h2>{title}</h2><p class="muted">Saved observations · USD{historyLoading ? ' · Loading history…' : ''}</p></div><div class="periods" aria-label="History period">{#each periods as value}<button class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div></div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<SearchSelect label="Historical category" bind:value={category} options={[{ value: 'all', label: 'All categories' }, ...Object.entries(assetLabels).map(([value, label]) => ({ value, label }))]} />{/if}{#if period === 'CUSTOM'}<label>From (UTC)<input type="date" bind:value={from}></label><label>To (UTC)<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label>{/if}</div>{/if}
-  <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label="Portfolio value history"></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'Your history starts here'}</strong><span>{invalidRange ? 'Choose an end date on or after the start date.' : historyLoading ? 'Fetching saved observations for this period.' : historyError ? 'Choose another period to try again.' : snapshots.length || historyStartedAt ? 'Try a wider date range or another category.' : 'Save a balance or refresh a source to record your first observation.'}</span></div>{/if}</div>
+  <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'Your history starts here'}</strong><span>{invalidRange ? 'Choose an end date on or after the start date.' : historyLoading ? 'Fetching saved observations for this period.' : historyError ? 'Choose another period to try again.' : snapshots.length || historyStartedAt ? 'Try a wider date range or another category.' : 'Save a balance or refresh a source to record your first observation.'}</span></div>{/if}</div>
   {#if points.length}<div class="chart-footer"><div><span class="muted">Value change</span><strong>{change ? estimateMoney(change.changeUsd, points[0]?.precision === 'rounded' || points[points.length - 1]?.precision === 'rounded' ? { precision: 'rounded' } : undefined) : 'More observations needed'}{#if !compositionChanges.length && change?.changePercent !== null && change?.changePercent !== undefined}<span class="change-percent">({Number(change.changePercent).toFixed(2)}%)</span>{/if}</strong></div><p>{dateTime(points[0].timestamp, settings)}{#if points.length > 1} — {dateTime(points[points.length - 1].timestamp, settings)}{/if}</p></div>{/if}
   {#if compositionChanges.length}<p class="notice">Portfolio composition changed. Percentage change is not comparable.</p>{/if}
   <div class="chart-legend"><span><i class="legend-dot"></i>Complete</span><span><i class="legend-dot stale"></i>Stale / carried forward</span><span><i class="legend-dot partial"></i>Valued portion</span></div>

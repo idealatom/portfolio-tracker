@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { aggregatePrecision, Decimal, evaluatePosition, formatQuantity, instrumentIdentity } from '#lib/domain/index.ts';
   import type { PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
@@ -27,9 +29,28 @@
   let showClosed = $state(false);
   let collapsed = $state<string[]>([]);
   let filtersOpen = $state(false);
+  let viewKey = $state('');
+  const captureView = () => ({ search, types, accounts, selectedNetworks, selectedProtocols, qualities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen });
   let filterCount = $derived(types.length + accounts.length + selectedNetworks.length + selectedProtocols.length + qualities.length + Number(hideSmall) + Number(showClosed));
   let hasFilters = $derived(!!search.trim() || types.length > 0 || accounts.length > 0 || selectedNetworks.length > 0 || selectedProtocols.length > 0 || qualities.length > 0 || hideSmall);
-  onMount(() => { try { hideSmall = localStorage.getItem('portfolio-hide-small') !== 'false'; } catch {} });
+  onMount(() => {
+    const key = `portfolio-asset-view:${portfolio.profile?.id}:${page.url.pathname}:${accountId ?? 'all'}`;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key) ?? '{}');
+      const defaults = captureView();
+      const fields = Object.fromEntries(Object.entries(saved).filter(([key, value]) => {
+        const expected = defaults[key as keyof typeof defaults];
+        return Array.isArray(expected) ? Array.isArray(value) && value.every(item => typeof item === 'string') : expected !== undefined && typeof value === typeof expected;
+      }));
+      ({ search, types, accounts, selectedNetworks, selectedProtocols, qualities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = { ...defaults, ...fields });
+    } catch {}
+    try { hideSmall = localStorage.getItem('portfolio-hide-small') !== 'false'; } catch {}
+    viewKey = key;
+  });
+  $effect(() => {
+    const view = captureView();
+    if (viewKey) { try { sessionStorage.setItem(viewKey, JSON.stringify(view)); } catch {} }
+  });
   let allRows = $derived(data.positions.map((position) => {
     const instrument = position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId);
     const value = valuation.items.find((item) => item.positionId === position.id);
