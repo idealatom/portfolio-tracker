@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openAssetFilters } from './filters';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 test.beforeEach(async ({ page }) => {
@@ -25,7 +26,25 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/assets');
   await page.evaluate((state) => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
+  await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
+});
+
+test('clears all asset filters from an empty search and keeps small balances visible after reload', async ({ page }) => {
+  await openAssetFilters(page);
+  await page.getByLabel('Hide values below $1', { exact: true }).check();
+  await openAssetFilters(page);
+  const types = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  await types.fill('Cash');
+  await page.getByRole('option', { name: 'Cash', exact: true }).click();
+  await types.press('Escape');
+  await page.getByRole('searchbox', { name: 'Search assets' }).fill('not-a-holding');
+  await expect(page.getByText('No matching assets', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(6);
+  await expect(page.getByRole('searchbox', { name: 'Search assets' })).toHaveValue('');
+  await page.reload();
+  await expect(page.getByLabel('Hide values below $1', { exact: true })).not.toBeChecked();
 });
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
@@ -77,11 +96,14 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
   await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
   await expect(names).toHaveText(['Debt', 'Alpha dust', 'Beta one dollar', 'Gamma medium', 'Zeta largest', 'Unknown value']);
+  await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await expect(names).toHaveText(['Debt', 'Beta one dollar', 'Gamma medium', 'Zeta largest', 'Unknown value']);
+  await openAssetFilters(page);
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('account');
   await page.getByRole('option', { name: 'Account', exact: true }).click();
   await expect(page.locator('.asset-group:visible, .mobile-asset-group:visible')).toContainText('Wallet');
+  await openAssetFilters(page);
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('no');
   await page.getByRole('option', { name: 'No grouping', exact: true }).click();
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
@@ -120,11 +142,13 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await openAssetFilters(page);
   const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
   await type.click();
   await page.getByRole('option', { name: 'Stocks', exact: true }).click();
   await type.press('Escape');
   await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Company stock', 'Index ETF']);
+  await openAssetFilters(page);
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('Asset type');
   await page.getByRole('option', { name: 'Asset type', exact: true }).click();
   const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
@@ -144,6 +168,7 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
 });
 
 test('combines network choices in a dropdown with icons and resets them', async ({ page }, testInfo) => {
+  await openAssetFilters(page);
   const networks = page.getByRole('combobox', { name: 'Networks', exact: true });
   await networks.click();
   await expect(page.getByRole('option')).toHaveCount(3);
@@ -165,6 +190,7 @@ test('combines network choices in a dropdown with icons and resets them', async 
 });
 
 test('searchable choices are alphabetical, keyboard accessible and restore the selected value on escape', async ({ page }) => {
+  await openAssetFilters(page);
   const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
   await type.click();
   const labels = await page.getByRole('option').allTextContents();
@@ -199,6 +225,7 @@ test('keeps one instrument group when private labels differ and sorts its positi
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await openAssetFilters(page);
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('instrument');
   await page.getByRole('option', { name: 'Instrument', exact: true }).click();
   await expect(page.locator('.asset-group:visible, .mobile-asset-group:visible')).toHaveCount(2);
@@ -215,6 +242,7 @@ test('orders groups by visible net value and recomputes totals after filtering',
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await openAssetFilters(page);
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('account');
   await page.getByRole('option', { name: 'Account', exact: true }).click();
   const groups = page.locator('.asset-group:visible, .mobile-asset-group:visible');
@@ -224,6 +252,7 @@ test('orders groups by visible net value and recomputes totals after filtering',
   await expect(groups.nth(1).locator('.number')).toHaveText('$1');
   await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
   await expect(groups.nth(0)).toContainText('A small wallet');
+  await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await expect(groups).toHaveCount(1);
   await expect(groups.locator('.number')).toHaveText('$119 · 1 unvalued');
@@ -255,6 +284,7 @@ test('shows token amount, separate protocol/network icons and the full ERC-20 co
 test('defaults to hiding dust and remembers both checkbox values across reloads and pages', async ({ page }) => {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await openAssetFilters(page);
   const hide = page.getByLabel('Hide values below $1', { exact: true });
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(hide).toBeChecked();
@@ -263,6 +293,7 @@ test('defaults to hiding dust and remembers both checkbox values across reloads 
   await page.reload();
   await expect(hide).not.toBeChecked();
   await expect(names).toContainText(['Alpha dust']);
+  await openAssetFilters(page);
   await hide.check();
   await page.goto('/');
   await expect(hide).toBeChecked();
@@ -315,6 +346,7 @@ test('combines multiple types, accounts and statuses and expands or collapses gr
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await openAssetFilters(page);
   for (const [label, options] of [['Asset type', ['Cash', 'Crypto']], ['Account', ['Second wallet', 'Wallet']], ['Valuation quality', ['Stale', 'Unvalued']]] as const) {
     const select = page.getByRole('combobox', { name: label, exact: true });
     await select.click();
@@ -383,6 +415,7 @@ test('combines protocol and network multiselects and groups by protocol with res
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await openAssetFilters(page);
   const protocols = page.getByRole('combobox', { name: 'Protocols', exact: true });
   await protocols.fill('comp');
   await expect(page.getByRole('option', { name: 'Compound' }).locator('img')).toBeVisible();
@@ -392,6 +425,7 @@ test('combines protocol and network multiselects and groups by protocol with res
   await protocols.press('Enter');
   await protocols.press('Escape');
   await expect(protocols).toHaveValue('Aave, Compound');
+  await openAssetFilters(page);
   const networks = page.getByRole('combobox', { name: 'Networks', exact: true });
   await networks.fill('Base');
   await page.getByRole('option', { name: 'Base', exact: true }).click();

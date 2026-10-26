@@ -26,6 +26,9 @@
   let hideSmall = $state(true);
   let showClosed = $state(false);
   let collapsed = $state<string[]>([]);
+  let filtersOpen = $state(false);
+  let filterCount = $derived(types.length + accounts.length + selectedNetworks.length + selectedProtocols.length + qualities.length + Number(hideSmall) + Number(showClosed));
+  let hasFilters = $derived(!!search.trim() || types.length > 0 || accounts.length > 0 || selectedNetworks.length > 0 || selectedProtocols.length > 0 || qualities.length > 0 || hideSmall);
   onMount(() => { try { hideSmall = localStorage.getItem('portfolio-hide-small') !== 'false'; } catch {} });
   let allRows = $derived(data.positions.map((position) => {
     const instrument = position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId);
@@ -48,6 +51,7 @@
       chainId: position.chainId ?? instrument?.chainId ?? null
     };
   }));
+  let hasPositions = $derived(allRows.some(row => (!accountId || row.position.accountId === accountId) && (showClosed || !row.position.closed && !row.account?.archived)));
   let filteredRows = $derived(allRows.filter((row) => {
     const { position, instrument, value } = row;
     const matchesQuality = !qualities.length || qualities.some(quality => quality === 'missing' ? !position.closed && value?.valueUsd == null : quality === 'stale' ? value?.stale : value?.valueUsd != null && !value.stale);
@@ -86,6 +90,16 @@
     .map((id) => ({ value: id, label: chainById(id)?.name ?? `Chain ${id}`, chainId: id })));
   let protocols = $derived([...new Set(allRows.filter(row => !accountId || row.position.accountId === accountId).map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
 
+  function setHideSmall(value: boolean) {
+    hideSmall = value;
+    try { localStorage.setItem('portfolio-hide-small', String(value)); } catch {}
+  }
+
+  function clearFilters() {
+    search = ''; types = []; accounts = []; selectedNetworks = []; selectedProtocols = []; qualities = [];
+    setHideSmall(false);
+  }
+
   function toggleGroup(key: string) {
     const id = `${grouping}:${key}`;
     collapsed = collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id];
@@ -116,7 +130,7 @@
 {/snippet}
 
 {#snippet sortHeading(column: SortColumn, label: string)}
-  <button class="table-sort" onclick={() => { descending = sortColumn === column ? !descending : true; sortColumn = column; }}>{label}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
+  <button class="table-sort" aria-pressed={sortColumn === column} title={sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : 'Sort descending.'} onclick={() => { descending = sortColumn === column ? !descending : true; sortColumn = column; }}>{label}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
 {/snippet}
 
 {#snippet priceAmount(price: string | null)}
@@ -134,18 +148,22 @@
   <div class="section-heading"><div><h2>{accountId ? 'Account positions' : 'Your assets'}</h2><p class="muted">{rows.length} visible positions · Filters never change net worth</p></div><button class="button primary" onclick={onadd}>+ Add asset</button></div>
   <div class="asset-filters">
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={search} placeholder="Search name or symbol…" /></label>
+    <button class="button secondary filter-toggle" aria-expanded={filtersOpen} onclick={() => filtersOpen = !filtersOpen}>Filters{filterCount ? ` · ${filterCount}` : ''}</button>
+    <div class="asset-filter-fields" class:expanded={filtersOpen}>
     <SearchSelect label="Asset type" hideLabel bind:value={types} placeholder="All types" options={Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))} />
     {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />{/if}
     <SearchSelect label="Valuation quality" hideLabel bind:value={qualities} placeholder="All statuses" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
+    </div>
   </div>
-  <div class="secondary-filters">
+  <div class="secondary-filters" class:expanded={filtersOpen}>
     <SearchSelect label="Group by" bind:value={grouping} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'instrument', label: 'Instrument' }, { value: 'type', label: 'Asset type' }, { value: 'protocol', label: 'Protocol' }]} />
     {#if networks.length}<SearchSelect label="Networks" bind:value={selectedNetworks} options={networks} placeholder="All networks" />{/if}
     {#if protocols.length}<SearchSelect label="Protocols" bind:value={selectedProtocols} options={protocols} placeholder="All protocols" />{/if}
-    <label class="check-label"><input type="checkbox" checked={hideSmall} onchange={(event) => { hideSmall = event.currentTarget.checked; try { localStorage.setItem('portfolio-hide-small', String(hideSmall)); } catch {} }} />Hide values below $1</label>
+    <label class="check-label"><input type="checkbox" checked={hideSmall} onchange={(event) => setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
     <label class="check-label"><input type="checkbox" bind:checked={showClosed} />Include closed positions</label>
+    {#if hasFilters && rows.length}<button class="button text" onclick={clearFilters}>Clear filters</button>{/if}
   </div>
-  {#if !rows.length}<div class="empty-state compact"><span class="empty-symbol">＋</span><h3>{data.positions.length ? 'No matching assets' : 'A clear view starts with one asset'}</h3><p>{data.positions.length ? 'Try another search or clear your filters.' : 'Add a balance, investment, or wallet to start tracking your portfolio.'}</p>{#if !data.positions.length}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
+  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3><p>{hasPositions ? 'Try another search or clear your filters to show assets again.' : 'Add a balance or investment, or include closed positions to review past holdings.'}</p>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
     <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th><th>Location</th>{#each Object.entries(sortColumns) as [column, label]}<th class="number" aria-sort={sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{@render sortHeading(column as SortColumn, label)}</th>{/each}<th><span class="sr-only">Details</span></th></tr></thead><tbody>
     {#each rows as row, index (row.position.id)}

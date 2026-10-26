@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openAssetFilters } from './filters';
 import type { Instrument, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 const ownerId = '00000000-0000-4000-8000-000000000001';
@@ -69,6 +70,7 @@ test('shows per-position ROI in the asset list and updates it without changing t
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
+  await openAssetFilters(page);
   await page.getByLabel('Include closed positions', { exact: true }).check();
   await expect(row('Growing shares').getByText('ROI +50%', { exact: true })).toBeVisible();
 });

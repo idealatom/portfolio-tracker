@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openAssetFilters } from './filters';
 
 const errors = new WeakMap<Page, string[]>();
 test.beforeEach(({ page }) => {
@@ -47,6 +48,38 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(dialog).toBeHidden();
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
+
+test('empty overview leads directly to the first account', async ({ page }, testInfo) => {
+  await page.goto('/');
+  await expect(page.getByText('Complete valuation', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add your first account', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Add account' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('empty-overview.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Add your first account', exact: true }).click();
+  await page.getByLabel('Account name', { exact: true }).fill('First bank');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Add your first asset', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Add asset' })).toBeVisible();
+});
+
+test('history explains an empty date range and recovers from reversed dates', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'History reserve', '100');
+  await page.goto('/history');
+  await page.getByRole('button', { name: 'Custom', exact: true }).click();
+  await page.getByLabel('From (UTC)', { exact: true }).fill('2000-01-02');
+  await page.getByLabel('To (UTC)', { exact: true }).fill('2000-01-01');
+  await expect(page.getByRole('alert')).toContainText('End date must be on or after the start date.');
+  await page.getByLabel('To (UTC)', { exact: true }).fill('2000-01-03');
+  await expect(page.getByText('No observations in this range', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your history starts here', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'ALL', exact: true }).click();
+  await page.getByText('View saved values', { exact: true }).click();
+  await expect(page.getByRole('table')).toContainText('$100.00');
+});
 
 test('manual balance is saved, survives reload, and appears in immutable history', async ({ page }, testInfo) => {
   await addAccount(page);
@@ -116,7 +149,9 @@ test('editing and closing a balance preserves its recorded history', async ({ pa
   await dialog.getByRole('button', { name: 'Close position', exact: true }).click();
   await dialog.getByRole('button', { name: 'Confirm close', exact: true }).click();
   await expect(dialog).toBeHidden();
+  await openAssetFilters(page);
   await page.getByLabel('Include closed positions').check();
+  await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
   await expect(page.getByText('Emergency fund', { exact: true }).filter({ visible: true }).first()).toBeVisible();
   await page.goto('/history');
