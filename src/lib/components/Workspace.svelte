@@ -14,7 +14,8 @@
   import Settings from './Settings.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import AllocationChart from './AllocationChart.svelte';
-  import { assetLabels, dateTime, qualityLabel, estimateMoney, combineStockGroups } from './display';
+  import LockedAssets from './LockedAssets.svelte';
+  import { assetLabels, availabilityLabels, dateTime, qualityLabel, estimateMoney, combineStockGroups } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [{ id: 'overview', label: 'Overview', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z', href: '/' }, { id: 'assets', label: 'Assets', icon: 'M4 21V11h4v10M10 21V3h4v18M16 21V7h4v14', href: '/assets' }, { id: 'accounts', label: 'Accounts', icon: 'M3 7h18v14H3zM3 7l9-4 9 4M7 11v6M12 11v6M17 11v6', href: '/accounts' }, { id: 'history', label: 'History', icon: 'M3 12a9 9 0 1 0 3-6M3 3v6h6M12 7v5l3 2', href: '/history' }, { id: 'settings', label: 'Settings', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6', href: '/settings' }];
   let modal = $state<'account' | 'asset' | 'detail' | 'account_detail' | null>(null);
@@ -28,6 +29,7 @@
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let allocation = $derived(portfolio.valuation ? combineStockGroups(groupValuation(portfolio.valuation, 'category')) : []);
   let accountAllocation = $derived(portfolio.valuation ? groupValuation(portfolio.valuation, 'account') : []);
+  let availabilityAllocation = $derived(portfolio.valuation ? groupValuation(portfolio.valuation, 'availability') : []);
   let attention = $derived(portfolio.valuation?.items.filter((item) => item.includedInTotal && (item.valueUsd === null || item.stale || item.source === 'manual' && item.observedAt && Date.now() - Date.parse(item.observedAt) > 7 * 86400000)) ?? []);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
@@ -76,6 +78,10 @@
     {:else}
     <section class="net-worth-section"><div class="net-worth-main"><span class="eyebrow">{portfolio.valuation.quality === 'partial' ? 'Valued portion of portfolio' : 'Net worth'}</span><div class="net-worth-value">{estimateMoney(portfolio.valuation.valueUsd, portfolio.valuation)}</div><div class="net-worth-meta"><span class="status-badge" class:warning={portfolio.valuation.quality !== 'complete'}>{qualityLabel(portfolio.valuation.quality)}</span><span>{portfolio.valuation.valuedCount} of {portfolio.valuation.totalCount} top-level items valued</span></div><p class="muted">Latest observation {dateTime(portfolio.valuation.latestObservedAt, portfolio.data.settings)}</p></div><div class="net-worth-side"><div><span>Positive positions</span><strong>{estimateMoney(portfolio.valuation.assetsUsd, portfolio.valuation)}</strong></div><div><span>Known liabilities</span><strong class="negative">{estimateMoney(portfolio.valuation.liabilitiesUsd, portfolio.valuation)}</strong></div><div><span>Active accounts</span><strong>{activeAccounts.length}<small> across your portfolio</small></strong></div></div></section>
     {#if portfolio.valuation.quality === 'partial'}<p class="notice warning">This is a partial valuation, not a lower bound. An unvalued liability could reduce the total.</p>{/if}
+    <div class="overview-columns">
+      <section class="allocation-panel"><div class="section-heading"><div><h2>Asset availability</h2><p class="muted">Independent assets · Excludes liabilities</p></div></div><AllocationChart label="Asset availability" groups={availabilityAllocation.map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label }))} />{#if availabilityAllocation.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability.</p>{/if}</section>
+      <LockedAssets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} />
+    </div>
     <HistoryChart snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} />
     <div class="overview-columns">
       <section class="allocation-panel"><div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">Independent values, counted once</p></div><span class="eyebrow">USD</span></div>{#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation.map(group => ({ ...group, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label }))} />{:else}<p class="muted allocation-empty">Your allocation will appear after you add an asset.</p>{/if}</section>

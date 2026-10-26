@@ -44,6 +44,7 @@ const schemas: Record<string, Record<string, string>> = {
     ...precisionFields
   },
   items: {
+    availability: '~available|locked|unknown',
     key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text',
     name: 'id', assetType: assetTypes, category: `${assetTypes}|deposits|unallocated`, kind: 'position|account_total|unallocated',
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',

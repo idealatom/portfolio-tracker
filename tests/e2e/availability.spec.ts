@@ -1,0 +1,123 @@
+import { expect, test } from '@playwright/test';
+import type { PortfolioData, Position } from '../../src/lib/domain/types';
+import { openAssetFilters } from './filters';
+
+const now = '2026-10-27T12:00:00.000Z';
+const ownerId = '00000000-0000-4000-8000-000000000001';
+const accountId = '00000000-0000-4000-8000-000000000002';
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.install({ time: new Date(now) });
+  const account: PortfolioData['accounts'][number] = { id: accountId, ownerId, name: 'Broker', kind: 'broker', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 };
+  const base: Position = { id: '', ownerId, accountId, instrumentId: null, name: '', assetType: 'other', kind: 'standard', direction: 'asset', quantity: null, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: '100', chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const data: PortfolioData = {
+    accounts: [account, { ...account, id: 'wallet', name: 'Wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: now }, { ...account, id: 'archived', name: 'Archived broker', archived: true }],
+    positions: [
+      { ...base, id: '00000000-0000-4000-8000-000000000010', name: 'Available cash', assetType: 'cash', quantity: '500', valuationMode: 'fx', manualTotalValue: null },
+      { ...base, id: '00000000-0000-4000-8000-000000000011', name: 'Listed locked stock', assetType: 'equity', quantity: '10', valuationMode: 'manual_price', manualUnitPrice: '20', manualTotalValue: null, entryPrice: '10', feePercent: '1', profitFeePercent: '20', locked: true, unlockAt: '2026-10-30T00:00:00.000Z' },
+      { ...base, id: '00000000-0000-4000-8000-000000000012', name: 'Unknown-date venture', assetType: 'private', manualTotalValue: '35000', locked: true },
+      { ...base, id: '00000000-0000-4000-8000-000000000013', name: 'Expired lock', locked: true, unlockAt: '2026-10-26T00:00:00.000Z' },
+      { ...base, id: '00000000-0000-4000-8000-000000000014', name: 'Closed lock', locked: true, closed: true },
+      { ...base, id: '00000000-0000-4000-8000-000000000015', name: 'Archived lock', locked: true, accountId: 'archived' }
+    ], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: now }
+  };
+  await page.goto('/');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+});
+
+test('shows an honest availability split and sorted locks that open the existing asset details', async ({ page }, testInfo) => {
+  const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
+  await expect(chart.getByRole('img')).toBeVisible();
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$600.00');
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Locked' })).toContainText('$35,179.00');
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Unknown availability' })).toContainText('$100.00');
+  const locks = page.getByRole('region', { name: 'Locked assets', exact: true });
+  await expect(locks.getByRole('button')).toHaveCount(2);
+  await expect(locks.getByRole('button').first()).toContainText('Listed locked stock');
+  await expect(locks.getByRole('button').first()).toContainText('3 days left');
+  await expect(locks.getByRole('button').last()).toContainText('Unlock date unknown');
+  await page.screenshot({ path: `/private/tmp/portfolio-availability-${testInfo.project.name}.png`, fullPage: true });
+  await chart.screenshot({ path: `/private/tmp/portfolio-availability-chart-${testInfo.project.name}.png` });
+  await locks.screenshot({ path: `/private/tmp/portfolio-availability-locks-${testInfo.project.name}.png` });
+  await locks.getByRole('button').first().click();
+  await expect(page.getByRole('dialog')).toContainText('Invested amount');
+  await expect(page.getByRole('dialog')).toContainText('$100.00');
+});
+
+test('creates a private allocation without a ticker and persists it after reload', async ({ page }) => {
+  await page.goto('/assets');
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Private investments');
+  await page.getByRole('option', { name: 'Private investments', exact: true }).click();
+  await dialog.getByLabel('Asset name', { exact: true }).fill('New venture allocation');
+  await dialog.getByLabel('Total value (USD)', { exact: false }).fill('3500');
+  await expect(dialog.getByRole('combobox', { name: 'Ticker or company', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'New venture allocation' })).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions.find((p: Position) => p.name === 'New venture allocation'));
+  expect(saved).toMatchObject({ assetType: 'private', quantity: null, manualTotalValue: '3500', instrumentId: null });
+});
+
+test('preserves an imported unlock instant when editing only a private investment name', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions.find((p: Position) => p.name === 'Unknown-date venture').unlockAt = '2026-10-30T18:45:00+08:00';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.goto('/assets');
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'Unknown-date venture' }).click();
+  await page.getByRole('button', { name: 'Edit position', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Renamed private investment');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions.find((p: Position) => p.name === 'Renamed private investment'));
+  expect(saved).toMatchObject({ assetType: 'private', quantity: null, manualTotalValue: '35000', locked: true, unlockAt: '2026-10-30T18:45:00+08:00' });
+});
+
+test('combines lock and private-type filters and clears both', async ({ page }) => {
+  await page.goto('/assets');
+  await openAssetFilters(page);
+  const availability = page.getByRole('combobox', { name: 'Availability', exact: true });
+  await availability.fill('Locked');
+  await page.getByRole('option', { name: 'Locked', exact: true }).click();
+  await availability.press('Escape');
+  const types = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  await types.fill('Private investments');
+  await page.getByRole('option', { name: 'Private investments', exact: true }).click();
+  await types.press('Escape');
+  const names = page.locator('.asset-name-button:visible, .mobile-asset-title:visible');
+  await expect(names).toHaveCount(1);
+  await expect(names).toContainText('Unknown-date venture');
+  await expect(page.locator('.position-availability:visible svg')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await expect(names).toHaveCount(4);
+});
+
+test('updates the availability chart, lock list and active filter when a lock expires without reloading', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions.find((p: Position) => p.name === 'Unknown-date venture').unlockAt = '2026-10-27T12:00:30.000Z';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const locks = page.getByRole('region', { name: 'Locked assets', exact: true });
+  await expect(locks.getByRole('button').first()).toContainText('Unknown-date venture');
+  await expect(locks.getByRole('button').first()).toContainText('1 day left');
+  await openAssetFilters(page);
+  const availability = page.getByRole('combobox', { name: 'Availability', exact: true });
+  await availability.fill('Locked');
+  await page.getByRole('option', { name: 'Locked', exact: true }).click();
+  await availability.press('Escape');
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(2);
+  await page.clock.fastForward(61_000);
+  await expect(locks.getByRole('button')).toHaveCount(1);
+  await expect(locks).not.toContainText('Unknown-date venture');
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(1);
+  const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$35,600.00');
+});

@@ -91,6 +91,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!['standard', 'bank_deposit', 'defi'].includes(position.kind)) add('kind', 'Invalid position kind');
   if (!['asset', 'liability'].includes(position.direction)) add('direction', 'Invalid direction');
   if (!VALUATION_MODES.includes(position.valuationMode)) add('valuationMode', 'Invalid valuation mode');
+  if (position.assetType === 'private' && position.valuationMode === 'market') add('valuationMode', 'Private investments use manual valuation. Choose Stocks after listing.');
   if (!['manual', 'debank'].includes(position.source)) add('source', 'Invalid observation source');
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');

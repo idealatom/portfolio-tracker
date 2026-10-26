@@ -1,16 +1,25 @@
 <script lang="ts">
   import { isPositionLocked } from '#lib/domain/index.ts';
   import type { Position, PortfolioSettings } from '#lib/domain/types.ts';
+  import { clock } from '#lib/client/clock.ts';
   import { dateTime } from './display';
-  let { position, settings, compact = false }: { position: Position; settings: PortfolioSettings; compact?: boolean } = $props();
-  let now = $state(new Date().toISOString());
-  $effect(() => {
-    if (!position.unlockAt || position.closed) return;
-    const timer = setInterval(() => now = new Date().toISOString(), 60_000);
-    return () => clearInterval(timer);
-  });
+  let { position, settings, compact = false, countdown = false }: { position: Position; settings: PortfolioSettings; compact?: boolean; countdown?: boolean } = $props();
+  let now = $derived(clock.now);
   let locked = $derived(isPositionLocked(position, now));
   let label = $derived(locked ? position.unlockAt ? `Locked until ${dateTime(position.unlockAt, settings)}` : 'Locked — date unknown' : 'Available');
+  let days = $derived(position.unlockAt ? Math.max(0, Math.ceil((Date.parse(position.unlockAt) - Date.parse(now)) / 86_400_000)) : null);
 </script>
 
-{#if compact}{#if locked}<small title={label}>Locked</small>{/if}{:else}<span>{label}</span>{/if}
+{#if !compact || locked}
+  <span class="position-availability" class:compact class:locked title={compact || countdown ? label : undefined}>
+    {#if locked}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></svg>{/if}
+    {compact ? 'Locked' : countdown && locked ? days === null ? 'Unlock date unknown' : `${days} ${days === 1 ? 'day' : 'days'} left` : label}
+  </span>
+{/if}
+
+<style>
+  .position-availability { display: inline-flex; align-items: center; gap: 4px; }
+  .position-availability svg { width: 14px; height: 14px; flex: 0 0 14px; }
+  .compact { display: flex; width: fit-content; margin-top: 3px; font-size: 11px; }
+  .locked { color: #866127; }
+</style>

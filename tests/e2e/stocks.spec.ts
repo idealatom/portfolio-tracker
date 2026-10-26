@@ -107,6 +107,8 @@ test('shows per-position ROI in the asset list and updates it without changing t
 });
 
 test('tracks an IPO before listing, links a ticker and preserves per-deal fees and availability', async ({ page }, testInfo) => {
+  await page.clock.install({ time: new Date('2098-12-31T23:59:30Z') });
+  await page.reload();
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Stocks');
@@ -138,14 +140,13 @@ test('tracks an IPO before listing, links a ticker and preserves per-deal fees a
   await expect(dialog.getByText('$920.00', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('ipo-details.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
-  await page.clock.install({ time: new Date('2098-12-31T23:59:30Z') });
   await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked until');
   await page.getByRole('option', { name: 'Locked until a date', exact: true }).click();
   await dialog.getByLabel('Unlock date (UTC)').fill('2099-01-01');
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByText('Example IPO', { exact: true }).filter({ visible: true }).first().click();
-  await expect(dialog.getByText(/^Locked until Jan 1, 2099/)).toBeVisible();
+  await expect(dialog.getByText('Locked until Jan 1, 2099', { exact: false })).toBeVisible();
   await page.clock.fastForward(60_000);
   await expect(dialog.getByText('Available', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();

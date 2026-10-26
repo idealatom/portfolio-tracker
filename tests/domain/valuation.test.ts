@@ -12,6 +12,48 @@ const state = (positions: Position[] = [position]): PortfolioData => structuredC
 const fx = (currency: string, price: string): Quote => ({ id: currency, instrumentId: null, currency, price, kind: 'fx', source: 'Frankfurter', observedAt: now, fetchedAt: now, dataDate: '2026-10-08', stale: false });
 
 describe('portfolio valuation', () => {
+  it('groups independent assets by availability without treating debt as spendable capital', () => {
+    const base: Position = { ...position, instrumentId: null, assetType: 'other', quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '200' };
+    const data = state([
+      base,
+      { ...base, id: 'dated', manualTotalValue: '300', unlockAt: '2026-10-10T00:00:00Z' },
+      { ...base, id: 'undated', manualTotalValue: '100', locked: true },
+      { ...base, id: 'expired', manualTotalValue: '50', locked: true, unlockAt: now },
+      { ...base, id: 'debt', manualTotalValue: '40', direction: 'liability' },
+      { ...base, id: 'missing', currency: 'EUR' },
+      { ...base, id: 'closed', closed: true, locked: true }
+    ]);
+    const value = evaluatePortfolio(data, now);
+    expect(value.valueUsd).toBe('610');
+    const groups = groupValuation(value, 'availability');
+    expect(groups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'available', valueUsd: '250', missingCount: 1 }),
+      expect.objectContaining({ key: 'locked', valueUsd: '400', missingCount: 0 })
+    ]));
+    expect(groups).toHaveLength(2);
+    const unlocked = evaluatePortfolio(data, '2026-10-10T00:00:00Z');
+    expect(groupValuation(unlocked, 'availability')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'available', valueUsd: '550' }),
+      expect.objectContaining({ key: 'locked', valueUsd: '100' })
+    ]));
+  });
+
+  it('keeps an unclassified wallet total unknown and never counts its detail positions twice', () => {
+    const data = state([{ ...position, quantity: '1', manualUnitPrice: '80', locked: true, observationId: 'current' }]);
+    data.accounts = [{ ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: now, observationId: 'current' }];
+    const groups = groupValuation(evaluatePortfolio(data, now), 'availability');
+    expect(groups).toEqual([expect.objectContaining({ key: 'unknown', valueUsd: '100', missingCount: 0 })]);
+    data.accounts[0].archived = true;
+    expect(groupValuation(evaluatePortfolio(data, now), 'availability')).toEqual([]);
+  });
+
+  it('calculates availability percentages from assets rather than assets minus debt', () => {
+    const data = state([{ ...position, quantity: '2' }, { ...position, id: 'debt', quantity: '1', direction: 'liability' }]);
+    expect(groupValuation(evaluatePortfolio(data, now), 'availability')).toEqual([
+      expect.objectContaining({ key: 'available', valueUsd: '100', sharePercent: '100' })
+    ]);
+  });
+
   it('converts market unit prices to the chosen holding currency without changing USD value', () => {
     const data = state([{ ...position, valuationMode: 'market', currency: 'EUR', quantity: '2' }]);
     data.instruments = [{ ...instrument, currency: 'GBP', quoteUnitFactor: '0.01' }];

@@ -327,4 +327,14 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(own.instruments.some(row => row.id === 'private-asset')).toBe(true);
     await service();
   });
+
+  it('persists an unlisted private investment without changing the existing portfolio', async () => {
+    const before = (await db.query<{ state: { version: number; accounts: unknown[]; positions: Record<string, unknown>[] } }>('select get_portfolio($1,null,null) state', [A])).rows[0].state;
+    const privatePosition = { ...position(), id: '00000000-0000-4000-8000-000000000088', name: 'Unlisted investment', assetType: 'private', quantity: null, valuationMode: 'manual_total', manualTotalValue: '35000', locked: true };
+    await commit(A, before.version, 'private-investment', { ...before, positions: [...before.positions, privatePosition] }, snapshot(A, '00000000-0000-4000-8000-000000000089'));
+    const after = (await db.query<{ state: { accounts: unknown[]; positions: Record<string, unknown>[] } }>('select get_portfolio($1,null,null) state', [A])).rows[0].state;
+    expect(after.accounts).toEqual(before.accounts);
+    expect(after.positions.filter(row => row.id !== privatePosition.id)).toEqual(before.positions);
+    expect(after.positions.find(row => row.id === privatePosition.id)).toEqual(privatePosition);
+  });
 });

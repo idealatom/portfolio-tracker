@@ -113,6 +113,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: position.kind === 'defi' ? null : identity, name: position.name, assetType: position.assetType,
         category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType, kind: 'position', direction: position.direction,
+        availability: isPositionLocked(position, now) ? 'locked' : 'available',
         chainId: position.chainId ?? position.privateInstrument?.chainId ?? data.instruments.find(item => item.id === position.instrumentId)?.chainId ?? null,
         protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
         ...(position.source === 'debank' ? { precision: 'rounded' as const } : {}),
@@ -125,7 +126,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       const total: ValuedItem = {
         key: `account:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: null, instrumentId: null, instrumentKey: null, name: account.name, assetType: account.kind === 'evm' ? 'crypto' : 'other',
-        category: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', chainId: null, protocol: null,
+        category: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', availability: 'unknown', chainId: null, protocol: null,
         valueUsd: account.totalValueUsd, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD',
         includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
         priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source,
@@ -155,11 +156,15 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     latestObservedAt: observations.at(-1) ?? null, items };
 }
 
-export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'account' | 'instrument' | 'protocol') {
+export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'account' | 'instrument' | 'protocol' | 'availability') {
   const groups = new Map<string, ValuationGroup & { items: ValuedItem[] }>();
-  for (const item of valuation.items.filter(item => item.includedInAllocation)) {
+  const total = by === 'availability' ? valuation.assetsUsd : valuation.valueUsd;
+  for (const item of valuation.items.filter(item => by === 'availability'
+    ? item.includedInTotal && item.direction === 'asset' && (item.valueUsd === null || new Decimal(item.valueUsd).gte(0))
+    : item.includedInAllocation)) {
     let key: string, label: string;
-    if (by === 'category') key = label = item.category;
+    if (by === 'availability') key = label = item.availability ?? 'unknown';
+    else if (by === 'category') key = label = item.category;
     else if (by === 'account') { key = item.accountId; label = item.accountName; }
     else if (by === 'protocol') { key = `${item.accountId}:${item.chainId ?? ''}:${item.protocol ?? item.kind}`; label = item.protocol ?? (item.kind === 'unallocated' ? 'Unallocated' : 'Wallet'); }
     else { key = item.protocol || item.kind === 'unallocated' ? item.key : item.instrumentKey ?? item.key; label = item.name; }
@@ -170,8 +175,8 @@ export function groupValuation(valuation: PortfolioValuation, by: 'category' | '
     groups.set(key, group);
   }
   for (const group of groups.values()) {
-    if (valuation.quality !== 'partial' && new Decimal(valuation.valueUsd).gt(0) && new Decimal(group.valueUsd).gte(0) && !group.missingCount)
-      group.sharePercent = new Decimal(group.valueUsd).dividedBy(valuation.valueUsd).times(100).toFixed();
+    if (valuation.quality !== 'partial' && new Decimal(total).gt(0) && new Decimal(group.valueUsd).gte(0) && !group.missingCount)
+      group.sharePercent = new Decimal(group.valueUsd).dividedBy(total).times(100).toFixed();
   }
   return [...groups.values()].map(({ items, ...group }) => ({ ...group, ...aggregatePrecision(items) }));
 }

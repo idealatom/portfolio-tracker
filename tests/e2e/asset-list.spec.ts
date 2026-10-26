@@ -1,6 +1,10 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { openAssetFilters } from './filters';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
+
+function allocationPanel(page: Page, name: string) {
+  return page.locator('.allocation-panel').filter({ has: page.getByRole('heading', { name, exact: true }) });
+}
 
 test.beforeEach(async ({ page }) => {
   const ownerId = '00000000-0000-4000-8000-000000000001';
@@ -156,7 +160,7 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   await expect(headings).toContainText('Stocks');
   await expect(headings).toContainText('$200.00');
   await page.goto('/');
-  const allocation = page.locator('.allocation-panel').first();
+  const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
   await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200.00');
   await page.goto('/history');
@@ -194,7 +198,7 @@ test('searchable choices are alphabetical, keyboard accessible and restore the s
   const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
   await type.click();
   const labels = await page.getByRole('option').allTextContents();
-  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash', 'Crypto', 'Deposits', 'Other', 'Stocks']);
+  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash', 'Crypto', 'Deposits', 'Other', 'Private investments', 'Stocks']);
   await type.fill('stock');
   await type.press('ArrowDown');
   await type.press('Enter');
@@ -380,7 +384,7 @@ test('tiny allocation slices retain their actual area and have interactive legen
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.goto('/');
-  const panel = page.locator('.allocation-panel').first();
+  const panel = allocationPanel(page, 'Asset allocation');
   const purplePixels = await panel.locator('svg').evaluate(async svg => {
     const img = new Image();
     img.src = `data:image/svg+xml;base64,${btoa(new XMLSerializer().serializeToString(svg))}`;
@@ -498,7 +502,7 @@ test('allocation charts retain debts and missing values without drawing negative
   await page.goto('/');
   await expect(page.getByRole('img', { name: 'Asset allocation: share of positive balances', exact: true })).toBeVisible();
   await expect(page.getByRole('img', { name: 'By account: share of positive balances', exact: true })).toBeVisible();
-  const allocation = page.locator('.allocation-panel').first();
+  const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-segment')).toHaveCount(1);
   await expect(allocation).toContainText('-$2');
   await expect(allocation).toContainText('1 unvalued');
@@ -534,7 +538,7 @@ test('persists an account website and displays its favicon using only the hostna
   expect(requests.length).toBeGreaterThan(0);
   expect(requests.every(url => url === 'https://icons.duckduckgo.com/ip3/wio.io.ico')).toBe(true);
   await page.goto('/');
-  const accountAllocation = page.locator('.allocation-panel').nth(1);
+  const accountAllocation = allocationPanel(page, 'By account');
   await accountAllocation.getByRole('button', { name: /Wallet/ }).focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');

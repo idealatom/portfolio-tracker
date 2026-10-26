@@ -40,7 +40,7 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 ## Application
 
 - Accounts for banks, brokers, exchanges and public EVM wallets; archive and restore without deleting history.
-- Cash in ISO currencies, deposits, equities (including IPO/pre-IPO), ETFs, private assets, crypto and DeFi; separate balance and price timestamps.
+- Cash in ISO currencies, deposits, listed stocks/ETFs, private pre-IPO and venture investments, crypto and DeFi; separate balance and price timestamps.
 - Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
 - Private manual instrument metadata including exchange, quote currency, chain and full checksum contract address.
@@ -54,15 +54,17 @@ The verified-instrument selector exposes the small, service-managed public catal
 
 ## Entry price, exit commissions and availability
 
-IPO/pre-IPO holdings use the ordinary **Stocks** type. Record the share count and entry price/currency; a ticker is optional before listing. Selecting a listed security enables the existing stock-price refresh on the same position. Entry price, general commission and profit commission are optional position fields shared across manually recorded assets with a quantity. Blank commissions mean zero. Entry price and currency remain separate from the quote; each position keeps its own terms.
+Use **Private investments** for unlisted pre-IPO, venture and other private holdings. A name and manual total value are enough when the share count and entry price are unknown. After listing, choose **Stocks** and a verified ticker to use the existing automatic quote refresh. Entry price, general commission and profit commission are optional position fields shared across manually recorded assets with a quantity. Blank commissions mean zero. Entry price and currency remain separate from the quote; each position keeps its own terms.
 
 Held Yahoo stock/ETF quotes and shared FX rates refresh hourly through the existing five-minute dispatcher. Manual stock refresh retains its one-minute minimum interval. DeBank wallets remain on a separate 24-hour automatic interval. Fetch time records a successful request; the actual market/source timestamp may be older when the market is closed or the source publishes daily rates.
 
 Net value = current share value − invested amount × general commission − positive gross gain × profit commission. Both commissions are payable at exit; the profit commission is calculated before the general commission. Market positions without quotes use the recorded entry price; a failed refresh retains an existing quote. Missing required FX leaves the value unknown. Details show the invested amount, gross value, commissions, net proceeds and net profit/loss. The asset list shows ROI for positions with an entry price: net profit divided by invested capital, in the entry currency, after exit commissions. It excludes payouts and realized gains; missing inputs show an unavailable ROI.
 
-Manual positions of every asset type support **Available**, **Locked until a date**, and **Locked — date unknown**. Unlock dates start at midnight UTC and the displayed status updates automatically. Locked assets remain in net worth. Source-managed DeBank positions retain their existing read-only editing rules.
+Manual positions of every asset type support **Available**, **Locked until a date**, and **Locked — date unknown**. Newly selected unlock dates start at midnight UTC; ordinary edits preserve the exact timestamp of an imported lock. The displayed status updates automatically. Locked assets remain in net worth. Source-managed DeBank positions retain their existing read-only editing rules.
 
-JSON and CSV transfers retain entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply `20261025000000_position_terms.sql` before deploying the updated API and UI. Local tests do not apply this migration to a hosted database.
+Overview includes an availability chart and a list of locked holdings, sorted by unlock date with days remaining. Undated locks remain in the list as unknown-date locks. The chart uses independent positive asset balances, excludes liabilities, and labels account totals without lock details as **Unknown availability**. Asset lists show padlock icons and support combined asset-type and availability filters.
+
+JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply `20261025000000_position_terms.sql` and `20261027000000_private_investments.sql` before deploying the updated API and UI. Local tests do not apply migrations to a hosted database.
 
 ## Connect a fresh Supabase project
 

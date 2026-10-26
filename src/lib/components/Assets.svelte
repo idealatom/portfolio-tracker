@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { aggregatePrecision, Decimal, evaluatePosition, formatQuantity, instrumentIdentity } from '#lib/domain/index.ts';
+  import { aggregatePrecision, Decimal, evaluatePosition, formatQuantity, instrumentIdentity, isPositionLocked } from '#lib/domain/index.ts';
+  import { clock } from '#lib/client/clock.ts';
   import type { PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
   import AssetIcon from './AssetIcon.svelte';
@@ -9,7 +10,7 @@
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
-  import { assetCategory, assetLabels, estimateMoney } from './display';
+  import { assetCategory, assetLabels, availabilityLabels, estimateMoney } from './display';
 
   let { data, valuation, onselect, onadd, accountId }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string } = $props();
   let search = $state('');
@@ -18,6 +19,7 @@
   let selectedNetworks = $state<string[]>([]);
   let selectedProtocols = $state<string[]>([]);
   let qualities = $state<string[]>([]);
+  let availabilities = $state<string[]>([]);
   let grouping = $state('none');
   const sortColumns = { quantity: 'Amount', price: 'Price (USD)', valueUsd: 'Value (USD)' };
   type SortColumn = keyof typeof sortColumns;
@@ -27,8 +29,8 @@
   let showClosed = $state(false);
   let collapsed = $state<string[]>([]);
   let filtersOpen = $state(false);
-  let filterCount = $derived(types.length + accounts.length + selectedNetworks.length + selectedProtocols.length + qualities.length + Number(hideSmall) + Number(showClosed));
-  let hasFilters = $derived(!!search.trim() || types.length > 0 || accounts.length > 0 || selectedNetworks.length > 0 || selectedProtocols.length > 0 || qualities.length > 0 || hideSmall);
+  let filterCount = $derived(types.length + accounts.length + selectedNetworks.length + selectedProtocols.length + qualities.length + availabilities.length + Number(hideSmall) + Number(showClosed));
+  let hasFilters = $derived(!!search.trim() || types.length > 0 || accounts.length > 0 || selectedNetworks.length > 0 || selectedProtocols.length > 0 || qualities.length > 0 || availabilities.length > 0 || hideSmall);
   onMount(() => { try { hideSmall = localStorage.getItem('portfolio-hide-small') !== 'false'; } catch {} });
   let allRows = $derived(data.positions.map((position) => {
     const instrument = position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId);
@@ -60,6 +62,7 @@
       && (!accountId || position.accountId === accountId)
       && (!accounts.length || accounts.includes(position.accountId))
       && (!types.length || types.includes(row.category))
+      && (!availabilities.length || !position.closed && !row.account?.archived && availabilities.includes(isPositionLocked(position, clock.now) ? 'locked' : 'available'))
       && (!selectedNetworks.length || row.chainId !== null && selectedNetworks.includes(row.chainId))
       && (!selectedProtocols.length || position.protocol !== null && selectedProtocols.includes(position.protocol))
       && (!hideSmall || amount == null || new Decimal(amount).abs().gte(1))
@@ -96,7 +99,7 @@
   }
 
   function clearFilters() {
-    search = ''; types = []; accounts = []; selectedNetworks = []; selectedProtocols = []; qualities = [];
+    search = ''; types = []; accounts = []; selectedNetworks = []; selectedProtocols = []; qualities = []; availabilities = [];
     setHideSmall(false);
   }
 
@@ -153,6 +156,7 @@
     <SearchSelect label="Asset type" hideLabel bind:value={types} placeholder="All types" options={Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))} />
     {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />{/if}
     <SearchSelect label="Valuation quality" hideLabel bind:value={qualities} placeholder="All statuses" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
+    <SearchSelect label="Availability" hideLabel bind:value={availabilities} placeholder="All availability" options={Object.entries(availabilityLabels).filter(([key]) => key !== 'unknown').map(([value, label]) => ({ value, label }))} />
     </div>
   </div>
   <div class="secondary-filters" class:expanded={filtersOpen}>

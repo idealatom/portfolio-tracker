@@ -13,7 +13,8 @@
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
   let observed = $state(dateInput(null));
-  let unlock = $state(initial.position?.unlockAt?.slice(0, 10) ?? '');
+  const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
+  let unlock = $state(initialUnlockDate);
   let availability = $state(initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
   let error = $state('');
   let privateIdentity = $state(initial.position?.privateInstrument ? initial.position.privateInstrument.contractAddress ? 'erc20' : initial.position.privateInstrument.native ? 'native' : initial.position.privateInstrument.exchange ? 'equity' : 'provider' : 'generic');
@@ -75,6 +76,7 @@
   }
 
   function setType(value: string) {
+    const recordedTotal = draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null;
     quoteRequest++; searchRequest++; clearTimeout(searchTimer);
     stockResults = []; stockError = ''; searching = false; loadingQuote = false;
     draft.kind = value === 'deposits' ? 'bank_deposit' : value === 'defi' ? 'defi' : 'standard';
@@ -83,15 +85,16 @@
     draft.privateInstrument = undefined;
     privateIdentity = ['equity', 'fund'].includes(value) ? 'equity' : value === 'crypto' ? 'provider' : 'generic';
     draft.chainId = null; draft.protocol = null; draft.pool = null; draft.breakdown = undefined;
-    draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' ? 'manual_total' : 'manual_price';
+    draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' || value === 'private' ? 'manual_total' : 'manual_price';
     if (value === 'equity' && !position) draft.direction = 'asset';
-    draft.manualUnitPrice = null; draft.manualTotalValue = null;
+    draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
   }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault(); error = '';
     if (automaticStock && loadingQuote) { error = 'Wait for the ticker price to load.'; return; }
-    const next: Position = { ...draft, currency: draft.currency.toUpperCase().trim(), observedAt: new Date(observed + 'Z').toISOString(), priceObservedAt: new Date(observed + 'Z').toISOString(), locked: availability !== 'available', unlockAt: availability === 'dated' && unlock ? new Date(unlock + 'T00:00:00Z').toISOString() : null, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && privateIdentity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name: draft.name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: privateIdentity === 'provider' ? 'coingecko' : null, providerId: privateIdentity === 'provider' ? providerId.trim() : null, exchange: privateIdentity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(privateIdentity) ? draft.chainId : null, contractAddress: privateIdentity === 'erc20' ? contract.trim() : null, native: privateIdentity === 'native', iconUrl: null } : undefined };
+    const unlockAt = availability === 'dated' && unlock ? unlock === initialUnlockDate && initial.position?.unlockAt ? initial.position.unlockAt : new Date(unlock + 'T00:00:00Z').toISOString() : null;
+    const next: Position = { ...draft, currency: draft.currency.toUpperCase().trim(), observedAt: new Date(observed + 'Z').toISOString(), priceObservedAt: new Date(observed + 'Z').toISOString(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && privateIdentity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name: draft.name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: privateIdentity === 'provider' ? 'coingecko' : null, providerId: privateIdentity === 'provider' ? providerId.trim() : null, exchange: privateIdentity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(privateIdentity) ? draft.chainId : null, contractAddress: privateIdentity === 'erc20' ? contract.trim() : null, native: privateIdentity === 'native', iconUrl: null } : undefined };
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The position could not be saved.'; }
@@ -111,6 +114,7 @@
     <SearchSelect label="Asset type" value={draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : assetCategory(draft.assetType)} onchange={setType} options={[...Object.entries(assetLabels).filter(([value]) => value !== 'unallocated').map(([value, label]) => ({ value, label })), { value: 'defi', label: 'DeFi position' }]} />
   </div>
   <label>Asset name<input bind:value={draft.name} required maxlength="160" placeholder={cash ? 'Checking balance' : stock ? 'Company or holding name' : 'Asset or strategy name'} /></label>
+  {#if draft.assetType === 'private'}<p class="muted">Unlisted pre-IPO, venture and other private investments. Record a manual value and add entry terms when known. Choose Stocks after listing.</p>{/if}
   {#if automaticStock}
     {#if draft.direction === 'liability' || position?.direction === 'liability'}{@render directionSelect()}{/if}
     <SearchSelect label="Ticker or company" value={selectedInstrument?.providerId ?? selectedInstrument?.symbol ?? ''} options={stockOptions} onquery={searchStocks} onchange={selectStock} disabled={offline} placeholder="Optional — search ticker or company name" />
@@ -124,7 +128,7 @@
     {#if selectedInstrument}<div class="notice"><strong>Price: {stockPrice?.unitPrice != null ? formatMoney(new Decimal(stockPrice.unitPrice).times(stockPrice.quoteUnitFactor).toFixed(), draft.currency) : 'Unavailable'}</strong><p>Latest available market quote. Prices may be delayed.{#if stockPrice?.stale} The quote is older than one day.{/if}</p></div>{/if}
   {:else}
   {#if stock}<p class="notice">This holding uses a manual valuation. <button type="button" class="text-link" onclick={() => { draft.valuationMode = 'market'; draft.instrumentId = null; }}>Choose a ticker for automatic prices</button></p>{/if}
-  {#if !cash && draft.kind !== 'defi'}
+  {#if !cash && draft.kind !== 'defi' && draft.assetType !== 'private'}
     <SearchSelect label="Instrument" value={draft.instrumentId ?? ''} onchange={(value) => { draft.instrumentId = value || null; if (!draft.instrumentId) { if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price'; privateIdentity = draft.assetType === 'crypto' ? 'provider' : ['equity', 'fund'].includes(draft.assetType) ? 'equity' : 'generic'; } const item = data.instruments.find((i) => i.id === draft.instrumentId); if (item) { if (!draft.entryPrice) draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name) draft.name = item.name; } }} options={[{ value: '', label: 'Private manually valued asset' }, ...instruments.map((item) => ({ value: item.id, label: `${item.name} · ${item.symbol} · ${item.exchange ?? item.chainId ?? item.provider ?? 'Recorded metadata'} · ${item.currency}` }))]} />
     <small class="muted">Choose the exact exchange, currency and network. A symbol alone does not identify an asset. Metadata does not guarantee a live price feed.</small>
     {#if selectedInstrument && !data.quotes.some((quote) => quote.instrumentId === selectedInstrument?.id && quote.kind !== 'fx')}<p class="notice">No current market quote is available for this instrument. Manual valuation remains available.</p>{/if}
@@ -172,7 +176,7 @@
   {#if !automaticStock}<label>Balance confirmed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>{/if}
   {#if draft.kind === 'bank_deposit'}<p class="notice">Enter the confirmed deposit balance. Future or unpaid interest is not added automatically.</p>{/if}
   <SearchSelect label="Availability" bind:value={availability} options={[{ value: 'available', label: 'Available' }, { value: 'dated', label: 'Locked until a date' }, { value: 'unknown', label: 'Locked — date unknown' }]} />
-  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date (UTC)' : 'Unlock date (UTC)'}<input type="date" bind:value={unlock} required /><small>Available from the start of this date (UTC). Included in portfolio value while locked.</small></label>{/if}
+  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date (UTC)' : 'Unlock date (UTC)'}<input type="date" bind:value={unlock} required /><small>New dates unlock at 00:00 UTC. An unchanged date keeps its original unlock time. Included in portfolio value while locked.</small></label>{/if}
   <details class="form-details"><summary>Notes & withdrawal information</summary><div class="form-stack"><label>Note<textarea bind:value={draft.note} rows="3" maxlength="4000" placeholder="Optional context for this observation"></textarea></label><label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label></div></details>
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}

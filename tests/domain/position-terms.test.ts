@@ -154,3 +154,27 @@ describe('position availability', () => {
     expect(validatePosition({ ...position, locked: false, unlockAt: now }, [])).toContainEqual(expect.objectContaining({ path: 'unlockAt' }));
   });
 });
+
+describe('private investments', () => {
+  it('records an unlisted allocation without a ticker or fabricated share count', () => {
+    const privatePosition: Position = { ...position, assetType: 'private', quantity: null, valuationMode: 'manual_total', manualTotalValue: '35000', entryPrice: undefined, feePercent: undefined, profitFeePercent: undefined, locked: true };
+    expect(validatePosition(privatePosition, [])).toEqual([]);
+    expect(evaluatePortfolio(state([privatePosition]), now)).toMatchObject({ valueUsd: '35000', items: [expect.objectContaining({ category: 'private', valueUsd: '35000' })] });
+    const data = state([privatePosition]);
+    expect(validateImport(JSON.parse(exportPortfolioJson(data, 'u', now))).data?.positions[0]).toMatchObject({ assetType: 'private', quantity: null, manualTotalValue: '35000', locked: true });
+    const csv = parsePositionCsv(positionsToCsv(data), data);
+    expect(csv.issues).toEqual([]);
+    expect(csv.positions[0]).toMatchObject({ assetType: 'private', quantity: null, manualTotalValue: '35000', locked: true });
+  });
+
+  it('retains investment terms on a manually valued private deal through transfers', () => {
+    const privatePosition: Position = { ...position, assetType: 'private', valuationMode: 'manual_price', manualUnitPrice: '15', locked: true, unlockAt: '2027-09-11T00:00:00Z' };
+    const data = state([privatePosition]);
+    expect(validatePosition(privatePosition, [])).toEqual([]);
+    expect(evaluatePosition(privatePosition, [], [], now)).toMatchObject({ valueUsd: '1350', investment: { invested: '1000', fee: '50', profitFee: '100' } });
+    for (const restored of [validateImport(JSON.parse(exportPortfolioJson(data, 'u', now))).data?.positions[0], parsePositionCsv(positionsToCsv(data), data).positions[0]]) {
+      expect(restored).toMatchObject({ assetType: 'private', entryPrice: '10', feePercent: '5', profitFeePercent: '20', quantity: '100', locked: true, unlockAt: '2027-09-11T00:00:00Z' });
+    }
+    expect(validatePosition({ ...privatePosition, valuationMode: 'market', manualUnitPrice: null }, [])).toContainEqual(expect.objectContaining({ path: 'valuationMode' }));
+  });
+});

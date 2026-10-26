@@ -4,6 +4,7 @@ import { createClient, type Session } from '@supabase/supabase-js';
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
+import { clock } from './clock';
 
 const environment = publicEnv as Record<string, string | undefined>;
 const url = environment.PUBLIC_SUPABASE_URL;
@@ -39,7 +40,7 @@ export const portfolio = new class {
   private importingVersion = 0;
   private importCsv: string | null = null;
   private importTimezone: string | undefined;
-  get valuation() { return this.data ? evaluatePortfolio(this.data) : null; }
+  get valuation() { return this.data ? evaluatePortfolio(this.data, clock.now) : null; }
 
   private async request(action: string, payload: Record<string, unknown> = {}) {
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');

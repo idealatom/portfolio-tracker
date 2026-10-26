@@ -1,5 +1,5 @@
 export type DecimalString = string;
-export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'other'] as const;
+export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
 export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'other'] as const;
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
 export type AssetType = typeof ASSET_TYPES[number];
@@ -110,6 +110,7 @@ export interface Observation {
 }
 
 export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErrorUsd'> {
+  availability?: 'available' | 'locked' | 'unknown';
   key: string;
   accountId: string;
   accountName: string;
