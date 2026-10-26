@@ -96,6 +96,16 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
   if (position.unlockAt !== null && !isIsoDate(position.unlockAt)) add('unlockAt', 'Use an ISO date with a timezone offset');
+  if (position.locked !== undefined && typeof position.locked !== 'boolean') add('locked', 'Expected a boolean');
+  if (position.locked === false && position.unlockAt !== null) add('unlockAt', 'An available position cannot have an unlock date');
+  if (position.entryPrice !== undefined) {
+    if (!isDecimal(position.entryPrice) || new Decimal(position.entryPrice).lte(0)) add('entryPrice', 'Entry price must be positive');
+    if (position.quantity === null || position.direction !== 'asset' || position.source !== 'manual') add('entryPrice', 'Entry price requires a quantity and a manually recorded asset');
+  }
+  for (const field of ['feePercent', 'profitFeePercent'] as const) if (position[field] !== undefined) {
+    if (!isDecimal(position[field]) || new Decimal(position[field]).gt(100)) add(field, 'Commission must be between 0 and 100 percent');
+    if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
+  }
   if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');
   if (position.manualUnitPrice !== null && !isDecimal(position.manualUnitPrice)) add('manualUnitPrice', 'Unit price must be a nonnegative decimal string');
   if (position.manualTotalValue !== null && !isDecimal(position.manualTotalValue, position.kind === 'defi' && position.direction === 'asset')) add('manualTotalValue', 'Enter a valid decimal value; debt magnitudes must be nonnegative');
@@ -117,8 +127,8 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (instrument.assetType !== position.assetType) add('assetType', 'Position type must match the instrument');
     if (position.assetType === 'cash' && instrument.currency !== position.currency) add('currency', 'Cash currency must match the instrument');
     if (position.chainId && instrument.chainId && position.chainId !== instrument.chainId) add('chainId', 'Position chain must match the instrument');
-  } else if (position.kind === 'standard' && ['crypto', 'equity', 'fund'].includes(position.assetType)) add('instrumentId', 'Enter an exact instrument identity');
-  if (position.valuationMode === 'market' && (!position.instrumentId || !instrument?.provider || !instrument.providerId)) add('instrumentId', 'Market valuation requires a verified provider instrument');
+  } else if (position.kind === 'standard' && (position.assetType === 'crypto' || ['equity', 'fund'].includes(position.assetType) && position.entryPrice === undefined)) add('instrumentId', 'Enter an exact instrument identity');
+  if (position.valuationMode === 'market' && !(position.entryPrice !== undefined && !position.instrumentId) && (!position.instrumentId || !instrument?.provider || !instrument.providerId)) add('instrumentId', 'Market valuation requires a verified provider instrument');
   if (position.breakdown) for (const [key, value] of Object.entries(position.breakdown)) if (value !== null && !isDecimal(value)) add(`breakdown.${key}`, 'Breakdown values must be nonnegative decimals');
   if (!Number.isInteger(position.version) || position.version < 0) add('version', 'Invalid record version');
   return issues;

@@ -26,8 +26,11 @@ it('preserves unrelated managed objects while closing managed default grants on 
       has_function_privilege('authenticated','public.bootstrap_operator(uuid)','execute') app_user_bootstrap,
       has_function_privilege('service_role','public.bootstrap_operator(uuid)','execute') app_service_bootstrap,
       has_function_privilege('authenticated','public.get_snapshot_items(uuid,uuid[])','execute') app_user_details,
-      has_function_privilege('service_role','public.get_snapshot_items(uuid,uuid[])','execute') app_service_details`)).rows[0];
-    expect(result).toEqual({ managed_function: true, managed_function_service: false, managed_table: true, managed_table_service: false, app_anon_read: false, app_user_write: false, app_user_read: true, app_service_write: true, app_user_bootstrap: false, app_service_bootstrap: true, app_user_details: false, app_service_details: true });
+      has_function_privilege('service_role','public.get_snapshot_items(uuid,uuid[])','execute') app_service_details,
+      has_function_privilege('anon','public.get_instrument_quotes(text[])','execute') app_anon_quotes,
+      has_function_privilege('authenticated','public.get_instrument_quotes(text[])','execute') app_user_quotes,
+      has_function_privilege('service_role','public.get_instrument_quotes(text[])','execute') app_service_quotes`)).rows[0];
+    expect(result).toEqual({ managed_function: true, managed_function_service: false, managed_table: true, managed_table_service: false, app_anon_read: false, app_user_write: false, app_user_read: true, app_service_write: true, app_user_bootstrap: false, app_service_bootstrap: true, app_user_details: false, app_service_details: true, app_anon_quotes: false, app_user_quotes: false, app_service_quotes: true });
   } finally { await db.close(); }
 }, 20_000);
 

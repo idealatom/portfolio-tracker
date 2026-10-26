@@ -159,7 +159,7 @@ test('CSV duplicate preview requires selecting rows and appends only selected po
   await page.getByLabel('JSON backup or CSV positions').setInputFiles(csvPath);
   await page.getByRole('button', { name: 'Preview import', exact: true }).click();
   await expect(page.getByText('Potential duplicate', { exact: true })).toBeVisible();
-  const choice = page.getByRole('checkbox', { name: 'Import USD', exact: true });
+  const choice = page.getByRole('checkbox', { name: 'Import Cash for CSV', exact: true });
   await expect(choice).not.toBeChecked();
   await choice.check();
   await page.getByLabel('I reviewed this preview and confirm importing this data into my portfolio.').check();

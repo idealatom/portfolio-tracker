@@ -25,7 +25,7 @@ const schemas: Record<string, Record<string, string>> = {
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: 'manual|debank', stale: 'boolean', note: 'text',
-    unlockAt: '?date', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url'
+    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url'
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
@@ -256,7 +256,8 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
   return { ...portfolio, quotes: [] };
 }
 
-const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note'];
+const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction'];
+const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
 
 export function positionsToCsv(data: PortfolioData): string {
   const rows = data.positions.filter((position) => !position.closed && position.source === 'manual' && data.accounts.some((account) => account.id === position.accountId && !account.archived)).map((position) => {
@@ -264,7 +265,8 @@ export function positionsToCsv(data: PortfolioData): string {
     const instrument = position.privateInstrument ?? data.instruments.find((row) => row.id === position.instrumentId);
     return [account?.name, account?.kind, position.assetType, position.instrumentId, instrument?.symbol, instrument?.exchange,
       position.currency, position.quantity, position.valuationMode, position.manualUnitPrice, position.manualTotalValue,
-      position.direction, instrument?.chainId ?? position.chainId, instrument?.contractAddress, position.protocol, position.observedAt, position.note];
+      position.direction, instrument?.chainId ?? position.chainId, instrument?.contractAddress, position.protocol, position.observedAt, position.note,
+      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction];
   });
   return [csvColumns, ...rows].map((row) => row.map((value, index) => {
     let text = value ?? '';
@@ -302,7 +304,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     }
   }
   const columns = rows.shift()?.map((value) => value.trim()) ?? [];
-  for (const field of csvColumns) if (!columns.includes(field)) issues.push({ path: 'header', message: `Missing column: ${field}.` });
+  for (const field of csvColumns) if (!optionalCsvColumns.includes(field) && !columns.includes(field)) issues.push({ path: 'header', message: `Missing column: ${field}.` });
   for (const field of columns) if (!csvColumns.includes(field)) issues.push({ path: 'header', message: `Unknown column: ${field}.` });
   if (new Set(columns).size !== columns.length) issues.push({ path: 'header', message: 'Duplicate CSV columns.' });
   if (issues.length) return { positions, issues, duplicates };
@@ -348,14 +350,19 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     if (selected?.assetType === 'crypto' && selected.contractAddress && (!item.chain_id || !item.contract_address || item.chain_id !== selected.chainId || item.contract_address.toLowerCase() !== selected.contractAddress.toLowerCase())) issues.push({ path: `${path}.contract_address`, message: 'Chain and contract must match the selected token.' });
     if (selected && ((item.symbol && item.symbol !== selected.symbol) || (item.exchange && item.exchange !== selected.exchange))) issues.push({ path: `${path}.asset_id`, message: 'Instrument metadata does not match the selected identifier.' });
     if (!isCurrencyCode(item.currency)) issues.push({ path: `${path}.currency`, message: 'Unknown ISO currency.' });
+    if (item.locked && !['true', 'false'].includes(item.locked)) issues.push({ path: `${path}.locked`, message: 'Locked must be true or false.' });
     const position: Position = {
       id: `csv-row-${index + 2}`, ownerId: account[0].ownerId, accountId: account[0].id, instrumentId: selected?.id ?? null,
-      name: selected?.name || item.symbol || (item.asset_type === 'cash' ? item.currency : 'Imported holding'), assetType: item.asset_type as Position['assetType'],
+      name: item.asset_name || selected?.name || item.symbol || (item.asset_type === 'cash' ? item.currency : 'Imported holding'), assetType: item.asset_type as Position['assetType'],
       kind: item.protocol ? 'defi' : 'standard', direction: item.direction as Position['direction'], quantity: item.quantity || null,
       valuationMode: item.valuation_mode as Position['valuationMode'], currency: item.currency, manualUnitPrice: item.unit_price || null,
       manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null, pool: null,
       observedAt, priceObservedAt: item.unit_price ? observedAt : null, observationId: null, source: 'manual', stale: false,
-      note: item.note, unlockAt: null, withdrawalRestriction: '', closed: false, version: 1,
+      note: item.note, unlockAt: item.unlock_at || null, withdrawalRestriction: item.withdrawal_restriction || '', closed: false, version: 1,
+      ...(item.locked ? { locked: item.locked === 'true' } : {}),
+      ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
+      ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),
+      ...(item.profit_fee_percent ? { profitFeePercent: item.profit_fee_percent } : {}),
       ...(privateInstrument ? { privateInstrument } : {})
     };
     issues.push(...validatePosition(position, data.instruments).map((issue) => ({ ...issue, path: `${path}.${issue.path}` })));

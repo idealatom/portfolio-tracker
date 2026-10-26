@@ -29,6 +29,185 @@ async function openStockForm(page: Page) {
   return dialog;
 }
 
+test('shows per-position ROI in the asset list and updates it without changing the entry price', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const now = new Date().toISOString();
+    const base: Position = { id: '', ownerId: saved.state.accounts[0].ownerId, accountId: saved.state.accounts[0].id, instrumentId: 'yahoo:AAPL', name: '', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '10', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+    const gbp = { ...saved.state.instruments[0], id: 'yahoo:GBP', currency: 'GBP', symbol: 'GBP', providerId: 'GBP' };
+    saved.state.instruments.push(gbp);
+    saved.state.quotes.push({ ...saved.state.quotes[0], id: 'quote:gbp', instrumentId: gbp.id, currency: 'GBP' });
+    saved.state.positions = [
+      { name: 'Growing shares', entryPrice: '80' },
+      { name: 'Declining shares', entryPrice: '125' },
+      { name: 'Shares with fees', entryPrice: '80', feePercent: '5', profitFeePercent: '20', locked: true },
+      { name: 'Unchanged shares', entryPrice: '100' },
+      { name: 'Shares without entry' },
+      { name: 'Missing cost FX', entryPrice: '80', currency: 'JPY' },
+      { name: 'Native currency return', entryPrice: '80', currency: 'GBP', instrumentId: gbp.id }
+    ].map(terms => ({ ...base, ...terms, id: crypto.randomUUID() }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const row = (name: string) => page.locator('.asset-table tbody tr, .mobile-asset').filter({ visible: true }).filter({ has: page.getByText(name, { exact: true }) });
+  for (const [name, roi] of [['Growing shares', 'ROI +25%'], ['Declining shares', 'ROI -20%'], ['Shares with fees', 'ROI +15%'], ['Unchanged shares', 'ROI 0%'], ['Missing cost FX', 'ROI —'], ['Native currency return', 'ROI +25%']]) await expect(row(name).getByText(roi, { exact: true })).toBeVisible();
+  await expect(row('Shares without entry').getByText(/^ROI /)).toHaveCount(0);
+  await expect(row('Shares with fees').getByText('Locked', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('asset-roi.png'), fullPage: true });
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.quotes.find((quote: { instrumentId: string }) => quote.instrumentId === 'yahoo:AAPL').price = '120';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(row('Growing shares').getByText('ROI +50%', { exact: true })).toBeVisible();
+  await expect(row('Shares with fees').getByText('ROI +35%', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions.find((position: Position) => position.name === 'Growing shares').entryPrice)).toBe('80');
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts[0].archived = true;
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByLabel('Include closed positions', { exact: true }).check();
+  await expect(row('Growing shares').getByText('ROI +50%', { exact: true })).toBeVisible();
+});
+
+test('tracks an IPO before listing, links a ticker and preserves per-deal fees and availability', async ({ page }, testInfo) => {
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Stocks');
+  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Example IPO');
+  await dialog.getByLabel('Amount', { exact: true }).fill('10');
+  await dialog.getByLabel('Entry price per unit').fill('80');
+  await dialog.getByLabel('General commission (%)').fill('5');
+  await dialog.getByLabel('Profit commission (%)').fill('20');
+  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked');
+  await page.getByRole('option', { name: 'Locked — date unknown', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('ipo-form.png'), fullPage: true });
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots.at(-1).valueUsd)).toBe('760');
+  await page.reload();
+  await page.getByText('Example IPO', { exact: true }).filter({ visible: true }).first().click();
+  await expect(dialog.getByText('Locked — date unknown', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Entry price · not yet quoted', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('AAPL');
+  await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  expect(saved.positions[0]).toMatchObject({ assetType: 'equity', instrumentId: 'yahoo:AAPL', locked: true, entryPrice: '80', feePercent: '5', profitFeePercent: '20' });
+  expect(saved.snapshots.at(-1).valueUsd).toBe('920');
+  await page.getByText('Example IPO', { exact: true }).filter({ visible: true }).first().click();
+  await expect(dialog.getByText('$920.00', { exact: true }).first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('ipo-details.png'), fullPage: true });
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await page.clock.install({ time: new Date('2098-12-31T23:59:30Z') });
+  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked until');
+  await page.getByRole('option', { name: 'Locked until a date', exact: true }).click();
+  await dialog.getByLabel('Unlock date (UTC)').fill('2099-01-01');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByText('Example IPO', { exact: true }).filter({ visible: true }).first().click();
+  await expect(dialog.getByText(/^Locked until Jan 1, 2099/)).toBeVisible();
+  await page.clock.fastForward(60_000);
+  await expect(dialog.getByText('Available', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0].unlockAt)).toBe('2099-01-01T00:00:00.000Z');
+});
+
+test('preserves the ticker after a failed replacement and clears optional exit commissions', async ({ page }) => {
+  const dialog = await openStockForm(page);
+  await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('AAPL');
+  await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
+  await dialog.getByLabel('Amount', { exact: true }).fill('10');
+  await dialog.locator('summary').filter({ hasText: 'Entry price & exit commissions' }).click();
+  await dialog.getByLabel('Entry price per unit').fill('80');
+  await dialog.getByLabel('General commission (%)').fill('5');
+  await dialog.getByLabel('Profit commission (%)').fill('20');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots.at(-1).valueUsd)).toBe('920');
+  await page.getByText('Apple Inc.', { exact: true }).filter({ visible: true }).first().click();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('MISS');
+  await page.getByRole('option', { name: 'MISS · Missing quote · NMS', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('no quote');
+  await dialog.getByLabel('General commission (%)').fill('');
+  await dialog.getByLabel('Profit commission (%)').fill('');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  expect(saved.positions[0]).toMatchObject({ assetType: 'equity', instrumentId: 'yahoo:AAPL', entryPrice: '80' });
+  expect(saved.positions[0].feePercent).toBeUndefined();
+  expect(saved.positions[0].profitFeePercent).toBeUndefined();
+  expect(saved.snapshots.at(-1).valueUsd).toBe('1000');
+});
+
+test('preserves entry currency when assigning a non-stock instrument', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const now = new Date().toISOString();
+    const instrument = { id: 'crypto:bitcoin', assetType: 'crypto', name: 'Bitcoin', symbol: 'BTC', currency: 'USD', quoteUnitFactor: '1', provider: 'coingecko', providerId: 'bitcoin', exchange: null, isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
+    saved.state.instruments.push(instrument);
+    saved.state.positions = [{ id: crypto.randomUUID(), ownerId: saved.state.accounts[0].ownerId, accountId: saved.state.accounts[0].id, instrumentId: null, privateInstrument: { ...instrument, id: 'private', currency: 'EUR' }, name: 'Private crypto', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity: '2', valuationMode: 'manual_price', currency: 'EUR', manualUnitPrice: '150', manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1, entryPrice: '100', feePercent: '5', profitFeePercent: '20' }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByText('Private crypto', { exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Instrument', exact: true }).fill('Bitcoin');
+  await page.getByRole('option', { name: 'Bitcoin · BTC · coingecko · USD', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  expect(saved.positions[0]).toMatchObject({ instrumentId: 'crypto:bitcoin', currency: 'EUR', entryPrice: '100', feePercent: '5', profitFeePercent: '20' });
+  expect(saved.snapshots.at(-1).valueUsd).toBe('337.5');
+});
+
+test('supports unknown-date locks and clearing availability on an ordinary cash asset', async ({ page }) => {
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Restricted cash');
+  await dialog.getByLabel('Confirmed balance').fill('500');
+  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked');
+  await page.getByRole('option', { name: 'Locked — date unknown', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByText('Restricted cash', { exact: true }).filter({ visible: true }).first().click();
+  await expect(dialog.getByText('Locked — date unknown', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Available');
+  await page.getByRole('option', { name: 'Available', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  expect(saved.positions[0]).toMatchObject({ locked: false, unlockAt: null });
+  expect(saved.snapshots.at(-1).valueUsd).toBe('500');
+});
+
+test('shows IPO share prices in currency units when the provider quotes in pence', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const now = new Date().toISOString();
+    saved.state.instruments[0].quoteUnitFactor = '0.01';
+    saved.state.quotes[0].price = '10000';
+    saved.state.positions = [{ id: 'p', ownerId: saved.state.accounts[0].ownerId, accountId: saved.state.accounts[0].id, instrumentId: 'yahoo:AAPL', name: 'Pence IPO', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '10', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1, entryPrice: '80', feePercent: '5', profitFeePercent: '20' }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByText('Pence IPO', { exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('100 USD', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('$920.00', { exact: true }).first()).toBeVisible();
+});
+
 test('switching a new liability form to Stocks creates a positive holding', async ({ page }) => {
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
@@ -46,7 +225,7 @@ test('switching a new liability form to Stocks creates a positive holding', asyn
 
 test('searches by company, loads a quote, converts display currency and saves a holding', async ({ page }, testInfo) => {
   const dialog = await openStockForm(page);
-  for (const name of ['Asset name', 'Instrument identity', 'Direction', 'Exchange / MIC', 'Quote unit factor', 'Valuation method']) await expect(dialog.getByLabel(name, { exact: true })).toHaveCount(0);
+  for (const name of ['Instrument identity', 'Direction', 'Exchange / MIC', 'Quote unit factor', 'Valuation method']) await expect(dialog.getByLabel(name, { exact: true })).toHaveCount(0);
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('Apple');
   await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
   await expect(dialog.getByText('Price: $100.00', { exact: true })).toBeVisible();

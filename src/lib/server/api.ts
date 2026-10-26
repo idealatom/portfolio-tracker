@@ -1,5 +1,5 @@
 import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, validateImport, parsePositionCsv } from '../domain/index.ts';
-import type { PortfolioData, ValuedItem } from '../domain/types.ts';
+import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
@@ -184,6 +184,10 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       await commitAction(input, ownerId, async (current) => {
         const now = new Date().toISOString();
         const updated = applyMutation(current, input.action as string, input, ownerId, now, Boolean(config.debankImportVerified && config.cloudflareApiToken && config.cloudflareAccountId));
+        if (input.action === 'save_position' || input.action === 'import_csv') {
+          const instrumentIds = [...new Set(updated.state.positions.filter(position => position.valuationMode === 'market' && position.instrumentId && !position.closed && !updated.state.quotes.some(quote => quote.instrumentId === position.instrumentId)).map(position => position.instrumentId!))];
+          if (instrumentIds.length) updated.state.quotes.push(...await rpc<Quote[]>('get_instrument_quotes', { p_instrument_ids: instrumentIds }));
+        }
         const snapshot = createSnapshot(updated.state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: updated.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
         await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: updated.state, p_snapshot: snapshot, p_action: input.action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
       });

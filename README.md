@@ -40,7 +40,7 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 ## Application
 
 - Accounts for banks, brokers, exchanges and public EVM wallets; archive and restore without deleting history.
-- Cash in ISO currencies, deposits, equities, ETFs, private assets, crypto and DeFi; separate balance and price timestamps.
+- Cash in ISO currencies, deposits, equities (including IPO/pre-IPO), ETFs, private assets, crypto and DeFi; separate balance and price timestamps.
 - Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
 - Private manual instrument metadata including exchange, quote currency, chain and full checksum contract address.
@@ -51,6 +51,16 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 Automatic security and crypto price feeds remain disabled until a provider's free redistribution/storage rights and instrument coverage are verified. Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
 
 The verified-instrument selector exposes the small, service-managed public catalog even before a user owns an instrument. There is no fabricated catalog or price-feed seed: an approved source populates public metadata through the service-only `store_quotes` RPC after its identity and usage rights are checked. Until then the selector is empty and users can enter private manual instrument metadata. Metadata availability alone does not imply an automatic quote. Restored private metadata remains visible only to its owner.
+
+## Entry price, exit commissions and availability
+
+IPO/pre-IPO holdings use the ordinary **Stocks** type. Record the share count and entry price/currency; a ticker is optional before listing. Selecting a listed security enables the existing stock-price refresh on the same position. Entry price, general commission and profit commission are optional position fields shared across manually recorded assets with a quantity. Blank commissions mean zero. Entry price and currency remain separate from the quote; each position keeps its own terms.
+
+Net value = current share value − invested amount × general commission − positive gross gain × profit commission. Both commissions are payable at exit; the profit commission is calculated before the general commission. Market positions without quotes use the recorded entry price; a failed refresh retains an existing quote. Missing required FX leaves the value unknown. Details show the invested amount, gross value, commissions, net proceeds and net profit/loss. The asset list shows ROI for positions with an entry price: net profit divided by invested capital, in the entry currency, after exit commissions. It excludes payouts and realized gains; missing inputs show an unavailable ROI.
+
+Manual positions of every asset type support **Available**, **Locked until a date**, and **Locked — date unknown**. Unlock dates start at midnight UTC and the displayed status updates automatically. Locked assets remain in net worth. Source-managed DeBank positions retain their existing read-only editing rules.
+
+JSON and CSV transfers retain entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply `20261025000000_position_terms.sql` before deploying the updated API and UI. Local tests do not apply this migration to a hosted database.
 
 ## Connect a fresh Supabase project
 

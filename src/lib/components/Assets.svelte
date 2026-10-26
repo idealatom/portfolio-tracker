@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { aggregatePrecision, Decimal, formatQuantity, instrumentIdentity } from '#lib/domain/index.ts';
+  import { aggregatePrecision, Decimal, evaluatePosition, formatQuantity, instrumentIdentity } from '#lib/domain/index.ts';
   import type { PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
   import AssetIcon from './AssetIcon.svelte';
   import EntityIcon from './EntityIcon.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
+  import PositionAvailability from './PositionAvailability.svelte';
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   import { assetCategory, assetLabels, estimateMoney } from './display';
 
@@ -39,6 +40,7 @@
     return {
       position, instrument, value, valueUsd: position.closed ? '0' : value?.valueUsd,
       quantity: position.closed ? '0' : position.quantity, price, name, category,
+      roiPercent: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, data.quotes).investment?.roiPercent : null,
       subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, category === 'deposits' ? 'Deposit' : assetLabels[category]].filter(Boolean).join(' · '),
       status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : value.stale ? 'Stale value' : '',
       group: grouping === 'none' ? null : groupFor(position),
@@ -121,6 +123,13 @@
   <span class="asset-price">{price === null ? '—' : new Decimal(price).abs().gte(0.01) || new Decimal(price).isZero() ? estimateMoney(price) : `$${formatQuantity(new Decimal(price).toSignificantDigits(4).toFixed())}`}</span>
 {/snippet}
 
+{#snippet positionReturn(position: Position, roiPercent: string | null | undefined)}
+  {#if position.entryPrice !== undefined && !position.closed}
+    {@const roi = roiPercent == null ? null : new Decimal(roiPercent).toDecimalPlaces(2)}
+    <span class="position-roi" class:positive={roi !== null && roi.gt(0)} class:negative={roi !== null && roi.lt(0)} title={roi === null ? `ROI unavailable: a positive invested amount and a current value in ${position.currency} are required.` : `Current return on invested capital in ${position.currency}, after exit commissions. Excludes payouts and realized gains.`}>ROI {roi === null ? '—' : `${roi.gt(0) ? '+' : ''}${formatQuantity(roi.toFixed())}%`}</span>
+  {/if}
+{/snippet}
+
 <section class="asset-section">
   <div class="section-heading"><div><h2>{accountId ? 'Account positions' : 'Your assets'}</h2><p class="muted">{rows.length} visible positions · Filters never change net worth</p></div><button class="button primary" onclick={onadd}>+ Add asset</button></div>
   <div class="asset-filters">
@@ -143,11 +152,11 @@
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan="4"><button class="group-toggle" aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</button></th><td class="number"><button class="group-toggle group-total" aria-label={`Toggle ${groups.get(row.group.key)!.label} group`} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}>{@render groupValue(row.group.key)}</button></td><td></td></tr>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
       <tr class:closed-row={row.position.closed}>
-        <td><button class="asset-name-button" onclick={() => onselect(row.position)}><AssetIcon position={row.position} instrument={row.instrument} /><span><strong>{row.name}</strong><small>{row.subtitle}</small></span></button></td>
+        <td><button class="asset-name-button" onclick={() => onselect(row.position)}><AssetIcon position={row.position} instrument={row.instrument} /><span><strong>{row.name}</strong><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /></span></button></td>
         <td><strong class="table-label"><AccountName account={row.account} /></strong><div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
         <td class="number">{formatQuantity(row.quantity)}{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
         <td class="number">{@render priceAmount(row.price)}</td>
-        <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</td>
+        <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</td>
         <td><button class="icon-button" aria-label={`View ${row.name}`} onclick={() => onselect(row.position)}>↗</button></td>
       </tr>
       {/if}
@@ -155,8 +164,14 @@
     <div class="mobile-assets"><div class="mobile-asset-heading" aria-label="Sort assets">{#each Object.entries(sortColumns) as [column, label]}{@render sortHeading(column as SortColumn, label)}{/each}</div>{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><small><AccountName account={row.account} /></small><span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong><small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small>{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</span></div>
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /><small><AccountName account={row.account} /></small><span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}<small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small>{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</span></div>
       {/if}
     {/each}</div>
   {/if}
 </section>
+
+<style>
+  .position-roi { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
+  .position-roi.positive { color: var(--accent-dark); }
+  .position-roi.negative { color: var(--red); }
+</style>

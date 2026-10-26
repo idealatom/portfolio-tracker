@@ -69,6 +69,10 @@ export interface Position {
   stale: boolean;
   note: string;
   unlockAt: string | null;
+  locked?: boolean;
+  entryPrice?: DecimalString;
+  feePercent?: DecimalString;
+  profitFeePercent?: DecimalString;
   withdrawalRestriction: string;
   closed: boolean;
   version: number;

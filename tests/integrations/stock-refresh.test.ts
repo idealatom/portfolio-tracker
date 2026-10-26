@@ -52,6 +52,16 @@ function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = o
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('held stock refresh', () => {
+  it('refreshes an IPO through its shared equity ticker and snapshots net exit value', async () => {
+    const h = harness();
+    Object.assign(h.saved.positions[0], { assetType: 'equity', locked: true, entryPrice: '100', feePercent: '5', profitFeePercent: '20' });
+    const before = structuredClone(h.saved.positions);
+    expect((await h.run()).status).toBe('complete');
+    expect(h.requested).toEqual(['AAPL']);
+    const commit = h.writes.find(write => write.name === 'commit_portfolio')!;
+    expect(commit.params.p_snapshot).toMatchObject({ valueUsd: '270' });
+    expect((commit.params.p_state as StoredPortfolio).positions).toEqual(before);
+  });
   it('refreshes one quote per held symbol, then snapshots updated values without confirming holdings', async () => {
     const h = harness();
     h.saved.positions.push({ ...h.saved.positions[0], id: 'duplicate-position' });

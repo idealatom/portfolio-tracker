@@ -44,35 +44,56 @@ export function compositionKey(items: ValuedItem[]): string {
   return keccak256(stringToHex(JSON.stringify(composition)));
 }
 
+export function isPositionLocked(position: Position, now = new Date().toISOString()): boolean {
+  return !position.closed && (position.unlockAt !== null ? Date.parse(position.unlockAt) > Date.parse(now) : position.locked === true);
+}
+
 export function evaluatePosition(position: Position, instruments: Instrument[], quotes: Quote[], now = new Date().toISOString()) {
   const instrument = instruments.find(item => item.id === position.instrumentId) ?? position.privateInstrument;
   const market = quotes.filter(quote => quote.kind !== 'fx' && quote.instrumentId === position.instrumentId)
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
-  const currency = position.valuationMode === 'market' ? instrument?.currency ?? position.currency : position.currency;
+  const entryFallback = position.valuationMode === 'market' && !market && position.entryPrice !== undefined;
+  const currency = position.valuationMode === 'market' && !entryFallback ? instrument?.currency ?? position.currency : position.currency;
   const fx = quotes.filter(quote => quote.kind === 'fx' && quote.currency === currency)
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const fxRate = currency === 'USD' ? '1' : fx?.price ?? null;
-  const unitPrice = position.valuationMode === 'fx' ? '1' : position.valuationMode === 'market' ? market?.price ?? null : position.valuationMode === 'manual_price' ? position.manualUnitPrice : null;
-  const quoteUnitFactor = position.valuationMode === 'fx' || position.valuationMode === 'manual_total' ? '1' : instrument?.quoteUnitFactor ?? '1';
-  const priceObservedAt = position.source === 'debank' ? position.priceObservedAt : position.valuationMode === 'market' ? market?.observedAt ?? null : position.valuationMode === 'fx' ? (currency === 'USD' ? position.observedAt : fx?.observedAt ?? null) : position.priceObservedAt ?? position.observedAt;
+  const unitPrice = entryFallback ? position.entryPrice ?? null : position.valuationMode === 'fx' ? '1' : position.valuationMode === 'market' ? market?.price ?? null : position.valuationMode === 'manual_price' ? position.manualUnitPrice : null;
+  const quoteUnitFactor = entryFallback || position.valuationMode === 'fx' || position.valuationMode === 'manual_total' ? '1' : instrument?.quoteUnitFactor ?? '1';
+  const priceObservedAt = position.source === 'debank' ? position.priceObservedAt : entryFallback ? position.priceObservedAt ?? position.observedAt : position.valuationMode === 'market' ? market?.observedAt ?? null : position.valuationMode === 'fx' ? (currency === 'USD' ? position.observedAt : fx?.observedAt ?? null) : position.priceObservedAt ?? position.observedAt;
   let value: InstanceType<typeof Decimal> | null = null;
   if (position.closed || (position.valuationMode !== 'manual_total' && position.quantity !== null && new Decimal(position.quantity).isZero())) value = new Decimal(0);
   else if (position.valuationMode === 'manual_total' && position.manualTotalValue !== null) value = new Decimal(position.manualTotalValue);
   else if (position.quantity !== null && unitPrice !== null) value = new Decimal(position.quantity).times(unitPrice).times(quoteUnitFactor);
+  const localValue = value;
   if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
   if (value !== null && position.direction === 'liability') value = value.negated();
-  const manualPrice = position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total';
-  const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
-    || (position.valuationMode === 'market' && (!!market?.stale || olderThan(market?.observedAt, now, market?.kind === 'close' ? 7 : 1)))
-    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? 7 : 1));
+  const manualPrice = entryFallback || position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total';
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
   const displayFx = displayCurrency === currency ? fx : quotes.filter(quote => quote.kind === 'fx' && quote.currency === displayCurrency)
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
+  const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
+    || (position.valuationMode === 'market' && (!!market?.stale || olderThan(market?.observedAt, now, market?.kind === 'close' ? 7 : 1)))
+    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? 7 : 1))
+    || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
+  let investment;
+  if (position.entryPrice !== undefined) {
+    const invested = new Decimal(position.closed ? '0' : position.quantity ?? '0').times(position.entryPrice);
+    const grossValue = displayCurrency === currency ? localValue : value?.isZero() ? value : value !== null && displayRate !== null ? value.div(displayRate) : null;
+    const fee = invested.times(position.feePercent ?? '0').div(100);
+    const profitFee = !Number(position.profitFeePercent) ? new Decimal(0) : grossValue === null ? null : Decimal.max(grossValue.minus(invested), 0).times(position.profitFeePercent!).div(100);
+    const netValue = grossValue !== null && profitFee !== null ? grossValue.minus(fee).minus(profitFee) : null;
+    const totalFee = profitFee === null ? null : fee.plus(profitFee);
+    if (totalFee === null) value = null;
+    else if (!totalFee.isZero()) value = value !== null && displayRate !== null ? value.minus(totalFee.times(displayRate)) : null;
+    const profit = netValue?.minus(invested) ?? null;
+    investment = { invested: invested.toFixed(), grossValue: grossValue?.toFixed() ?? null, fee: fee.toFixed(), profitFee: profitFee?.toFixed() ?? null, netValue: netValue?.toFixed() ?? null, profit: profit?.toFixed() ?? null, roiPercent: profit !== null && invested.gt(0) ? profit.div(invested).times(100).toFixed() : null };
+  }
   // Convert the displayed unit price, keeping USD valuation in the source currency to avoid round-trip rounding.
   const displayPrice = displayCurrency === currency ? unitPrice : unitPrice !== null && fxRate !== null && displayRate !== null
     ? new Decimal(unitPrice).times(fxRate).div(displayRate).toFixed() : null;
   return {
+    investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale,
     priceKind: (position.source === 'debank' ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
     source: (position.source === 'debank' ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
@@ -87,7 +108,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     for (const position of data.positions.filter(position => position.accountId === account.id && !position.closed)) {
       const evaluated = evaluatePosition(position, data.instruments, data.quotes, now);
       if (position.source === 'debank' && position.priceObservedAt === null) evaluated.stale = position.stale || debankObservationStale(data.observations.find(observation => observation.id === position.observationId), now);
-      const { instrumentIdentity: identity, ...values } = evaluated;
+      const { instrumentIdentity: identity, investment, ...values } = evaluated;
       accountItems.push({
         ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: position.kind === 'defi' ? null : identity, name: position.name, assetType: position.assetType,

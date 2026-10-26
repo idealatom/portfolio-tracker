@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { openTestDatabase } from '../database/harness.ts';
 import { createHandler } from '../../src/lib/server/api.ts';
+import { positionsToCsv } from '../../src/lib/domain/transfer.ts';
 import { createSnapshot } from '../../src/lib/domain/history.ts';
 import type { Account, Position } from '../../src/lib/domain/types.ts';
 
@@ -24,7 +25,7 @@ beforeAll(async () => {
     const params = JSON.parse(String(init?.body ?? '{}'));
     const keys = Object.keys(params);
     try {
-      const result = await database.query<{ result: unknown }>(`select public.${name}(${keys.map((key, index) => `${key} => $${index + 1}`).join(',')}) as result`, keys.map((key) => key !== 'p_snapshot_ids' && params[key] && typeof params[key] === 'object' ? JSON.stringify(params[key]) : params[key]));
+      const result = await database.query<{ result: unknown }>(`select public.${name}(${keys.map((key, index) => `${key} => $${index + 1}`).join(',')}) as result`, keys.map((key) => !['p_snapshot_ids', 'p_instrument_ids'].includes(key) && params[key] && typeof params[key] === 'object' ? JSON.stringify(params[key]) : params[key]));
       return Response.json(result.rows[0].result);
     } catch (error) { return Response.json({ message: (error as Error).message }, { status: 400 }); }
   });
@@ -86,6 +87,41 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect(detailedExport.status).toBe(200);
     const history = JSON.parse((await detailedExport.json()).backup).snapshots;
     expect(history.find((snapshot: { id: string }) => snapshot.id === daily.id).items).toEqual(daily.items);
+  });
+
+  it('persists an unlisted IPO, links a shared quote and exports its own fees', async () => {
+    const ipoAccount = '88888888-8888-4888-8888-888888888888';
+    const save = (input: Record<string, unknown>) => call(input, preferencesOwner);
+    const initial = await (await save({ action: 'read' })).json();
+    const account: Account = { id: ipoAccount, ownerId: preferencesOwner, name: 'IPO broker', kind: 'broker', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 };
+    const accountResult = await (await save({ action: 'save_account', account, expectedVersion: initial.version, idempotencyKey: 'ipo-account' })).json();
+    const now = new Date().toISOString();
+    const position: Position = { id: '99999999-9999-4999-8999-999999999999', ownerId: preferencesOwner, accountId: ipoAccount, instrumentId: null, name: 'Example IPO', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '100', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, locked: true, withdrawalRestriction: '', closed: false, version: 0, entryPrice: '10', feePercent: '5', profitFeePercent: '20' };
+    const response = await save({ action: 'save_position', position, expectedVersion: accountResult.version, idempotencyKey: 'ipo-unlisted' });
+    expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+    const unlisted = await response.json();
+    expect(unlisted.state.snapshots.at(-1).valueUsd).toBe('950');
+    const instrument = { id: 'yahoo:IPO', assetType: 'equity', name: 'IPO', symbol: 'IPO', currency: 'USD', quoteUnitFactor: '1', provider: 'yahoo', providerId: 'IPO', exchange: 'NMS', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
+    const quote = { id: 'ipo-quote', instrumentId: instrument.id, currency: 'USD', price: '15', kind: 'delayed', source: 'Yahoo Finance', observedAt: now, fetchedAt: now, dataDate: null, stale: false };
+    await database.query('select store_quotes($1,$2)', [JSON.stringify([quote]), JSON.stringify([instrument])]);
+    const linkedResponse = await save({ action: 'save_position', position: { ...unlisted.state.positions[0], instrumentId: instrument.id }, expectedVersion: unlisted.version, idempotencyKey: 'ipo-listed' });
+    expect(linkedResponse.status, JSON.stringify(await linkedResponse.clone().json())).toBe(200);
+    expect((await linkedResponse.json()).state.snapshots.at(-1).valueUsd).toBe('1350');
+    const exported = JSON.parse((await (await save({ action: 'export_json' })).json()).backup);
+    expect(exported.positions[0]).toMatchObject({ entryPrice: position.entryPrice, feePercent: position.feePercent, profitFeePercent: position.profitFeePercent, locked: true, instrumentId: instrument.id });
+    for (const patch of [{ entryPrice: '0' }, { entryPrice: null }, { feePercent: '101' }, { profitFeePercent: '-1' }, { locked: 'true' }, { valuationMode: 'manual_total', manualTotalValue: '1500', quantity: null }]) {
+      await expect(database.query('update positions set data = data || $2::jsonb where id = $1', [position.id, JSON.stringify(patch)])).rejects.toThrow(/check constraint/);
+    }
+    expect((await (await save({ action: 'read' })).json()).state.positions[0]).toMatchObject({ quantity: '100', entryPrice: '10', feePercent: '5', profitFeePercent: '20', locked: true });
+    const preview = await (await save({ action: 'preview_import', backup: exported })).json();
+    expect(preview.preview.valid, JSON.stringify(preview.preview.issues)).toBe(true);
+    const csvInstrument = { ...instrument, id: 'yahoo:CSV', symbol: 'CSV', providerId: 'CSV' };
+    await database.query('select store_quotes($1,$2)', [JSON.stringify([{ ...quote, id: 'csv-quote', instrumentId: csvInstrument.id }]), JSON.stringify([csvInstrument])]);
+    const current = await (await save({ action: 'read' })).json();
+    const csv = positionsToCsv({ ...current.state, positions: [1, 2].map(index => ({ ...position, id: `csv-${index}`, instrumentId: csvInstrument.id })) });
+    const csvResponse = await save({ action: 'import_csv', csv, selectedRows: ['csv-row-2', 'csv-row-3'], expectedVersion: current.version, idempotencyKey: 'listed-csv' });
+    expect(csvResponse.status, JSON.stringify(await csvResponse.clone().json())).toBe(200);
+    expect((await csvResponse.json()).state.snapshots.at(-1).valueUsd).toBe('4050');
   });
 
   it('lets an inactive OAuth user read access state and activate once without copying another portfolio', async () => {

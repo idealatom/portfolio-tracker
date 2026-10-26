@@ -1,14 +1,16 @@
 <script lang="ts">
   import type { PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { formatQuantity } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
   import AssetIcon from './AssetIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import AccountName from './AccountName.svelte';
   import { chainById } from '#lib/catalog.ts';
+  import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import { dateTime, modeLabels, estimateMoney } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange }: { position: Position; data: PortfolioData; valuation: PortfolioValuation; busy: boolean; onedit: () => void; onconfirm: () => Promise<void>; onclose: () => Promise<void>; onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
   let item = $derived(valuation.items.find((item) => item.positionId === position.id));
+  let investment = $derived(position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes).investment : undefined);
   let instrument = $derived(position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId));
   let chain = $derived(chainById(instrument?.chainId ?? position.chainId ?? ''));
   let error = $state('');
@@ -16,14 +18,25 @@
   async function run(action: () => Promise<void>) { error = ''; try { await action(); } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; } }
 </script>
 
-<div class="detail-summary"><AssetIcon {position} {instrument} large /><div><span class="eyebrow">{position.direction === 'liability' ? 'Liability' : 'Current value'}</span><strong>{estimateMoney(position.closed ? '0' : item?.valueUsd ?? null, item)}</strong><span class="muted"><AccountName account={data.accounts.find((account) => account.id === position.accountId)} /> · {modeLabels[position.valuationMode]}</span></div></div>
+<div class="detail-summary"><AssetIcon {position} {instrument} large /><div><span class="eyebrow">{position.direction === 'liability' ? 'Liability' : position.feePercent || position.profitFeePercent ? 'Value after exit commissions' : 'Current value'}</span><strong>{estimateMoney(position.closed ? '0' : item?.valueUsd ?? null, item)}</strong><span class="muted"><AccountName account={data.accounts.find((account) => account.id === position.accountId)} /> · {position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted' : modeLabels[position.valuationMode]}</span></div></div>
 {#if position.closed}<p class="notice">Closed position. Its current quantity and value are zero; saved history remains below.</p>{/if}
 {#if data.accounts.find((account) => account.id === position.accountId)?.archived}<p class="notice">This account is archived. Its positions are excluded from the current portfolio total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Already included in the account total. This position explains part of that balance and is not added again.</p>{/if}
-<dl class="detail-grid"><div><dt>Confirmed amount</dt><dd>{formatQuantity(position.closed ? '0' : position.quantity)}</dd></div><div><dt>Unit price</dt><dd>{item?.unitPrice ? `${formatQuantity(item.unitPrice)} ${position.currency}` : 'Not available'}</dd></div><div><dt>Applied FX · USD per {position.currency}</dt><dd>{item?.fxRate ?? 'Not available'}</dd></div><div><dt>Source</dt><dd>{item?.source ?? position.source} · {item?.priceKind ?? 'missing'}</dd></div><div><dt>Price observed</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div><div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>{#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}{#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}{#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}</dl>
+<dl class="detail-grid"><div><dt>Confirmed amount</dt><dd>{formatQuantity(position.closed ? '0' : position.quantity)}</dd></div><div><dt>Unit price</dt><dd>{item?.unitPrice ? `${formatQuantity(new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed())} ${position.currency}` : 'Not available'}</dd></div><div><dt>Applied FX · USD per {position.currency}</dt><dd>{item?.fxRate ?? 'Not available'}</dd></div><div><dt>Source</dt><dd>{item?.source ?? position.source} · {item?.priceKind ?? 'missing'}</dd></div><div><dt>Price observed</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div><div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>{#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}{#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}{#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}</dl>
 {#if instrument?.contractAddress}<div class="identity-block"><h3>Token identity</h3><dl><dt>Network</dt><dd>{chain?.name ?? instrument.chainId}</dd><dt>Contract address</dt><dd><ContractAddress address={instrument.contractAddress} chainId={instrument.chainId ?? position.chainId} /></dd></dl><p class="muted">The icon is a visual aid and does not verify a token.</p></div>{:else if instrument?.native}<p class="notice">Native asset · {chain?.name ?? instrument.chainId}. This asset has no ERC-20 contract.</p>{/if}
 {#if position.kind === 'defi'}<div class="identity-block"><h3>{position.protocol ?? 'DeFi position'}</h3><p>{chain?.name ?? position.chainId ?? 'Network not specified'}{position.pool ? ` · ${position.pool}` : ''}</p>{#if position.breakdown}<dl class="detail-grid"><div><dt>Supply</dt><dd>{estimateMoney(position.breakdown.supplyUsd, item)}</dd></div><div><dt>Debt</dt><dd>{estimateMoney(position.breakdown.debtUsd, item)}</dd></div><div><dt>Rewards</dt><dd>{estimateMoney(position.breakdown.rewardsUsd, item)}</dd></div></dl><small>Components explain the net position and are not counted again.</small>{:else}<p class="muted">Supply and debt breakdown is unavailable.</p>{/if}</div>{/if}
+{#if investment && position.entryPrice !== undefined}
+  <div class="identity-block"><h3>Investment</h3><dl class="detail-grid">
+    <div><dt>Entry price per unit</dt><dd>{formatQuantity(position.entryPrice)} {position.currency}</dd></div>
+    <div><dt>Invested amount</dt><dd>{formatMoney(investment.invested, position.currency)}</dd></div>
+    <div><dt>Value before commissions</dt><dd>{formatMoney(investment.grossValue, position.currency)}</dd></div>
+    <div><dt>General commission · {position.feePercent ?? '0'}%</dt><dd>{formatMoney(investment.fee, position.currency)}</dd></div>
+    <div><dt>Profit commission · {position.profitFeePercent ?? '0'}%</dt><dd>{formatMoney(investment.profitFee, position.currency)}</dd></div>
+    <div><dt>Net proceeds</dt><dd>{formatMoney(investment.netValue, position.currency)}</dd></div>
+    <div><dt>Net profit / loss</dt><dd>{formatMoney(investment.profit, position.currency)}</dd></div>
+  </dl><p class="muted">Both commissions are deducted at exit. Profit commission applies to positive gains before the general commission.</p></div>
+{/if}
+<div class="identity-block"><h3>Availability</h3><p><PositionAvailability {position} settings={data.settings} /></p>{#if position.withdrawalRestriction}<p>{position.withdrawalRestriction}</p>{/if}</div>
 {#if position.note}<div class="identity-block"><h3>Note</h3><p class="user-note">{position.note}</p></div>{/if}
-{#if position.unlockAt || position.withdrawalRestriction}<div class="identity-block"><h3>Withdrawal information</h3>{#if position.unlockAt}<p>{position.kind === 'bank_deposit' ? 'Maturity' : 'Unlock'}: {dateTime(position.unlockAt, data.settings)}</p>{/if}<p>{position.withdrawalRestriction}</p></div>{/if}
 <HistoryChart snapshots={data.snapshots} settings={data.settings} positionId={position.id} historyStartedAt={data.settings.observationStartedAt} {onrange} />
 {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 {#if closing}<div class="notice warning"><strong>Close this position?</strong><p>Its current quantity and value will become zero. Saved history stays available.</p><div class="inline-actions"><button class="button secondary" onclick={() => closing = false}>Keep position</button><button class="button danger" disabled={busy} onclick={() => run(onclose)}>Confirm close</button></div></div>{/if}
