@@ -15,6 +15,11 @@ Separate unlisted pre-IPO and venture holdings from listed stocks with a `privat
 - [x] Reuse valuation grouping and the allocation chart for availability; implement lock list, countdown and filters. Four new browser scenarios passed in all five projects during the first full run.
 - [x] Run checks, tests, build and browser coverage; inspected desktop/mobile renders. Final: 339/339 unit/integration/database tests, 255/255 browser tests across five projects, type check with zero errors/warnings; build succeeds. Impeccable detector returned no findings.
 - [x] Review the complete diff, fix findings, simplify and rerun checks. Independent review's one timestamp-preservation finding is fixed and covered by a failing-then-passing browser test. Final simplification removed obsolete test casts and reused semantic chart selectors.
+- [x] Back up affected production data and release artifacts outside the cloud hosts; verify native application-data recovery in a disposable database before migration.
+- [x] Apply `20261027010000`, publish API version 17 and Pages deployment `561dee8f-613d-4804-b3a9-590558a36b45`, then reclassify YMTC through the native versioned commit. All protected terms and all other positions compare unchanged.
+- [x] Confirm the post-release scheduled quote refresh succeeded for Enflame, Hongfucheng and Unitree at 20:55 UTC on 2026-10-26.
+- [x] Reproduce and repair a catalog-constraint migration finding with a failing-then-passing database test; 340 tests and type checking pass. Verify the forward correction on a fresh restored production copy.
+- [ ] Apply the catalog-constraint correction and complete final production comparison.
 
 ## Surprises & Discoveries
 
@@ -28,10 +33,11 @@ Locks already exist independently of asset type. Asset types feed validation and
 - 2026-10-27: This task changes local source and an unapplied migration. Production deployment, schema application and reclassification of live YMTC require explicit release authorization; no hosted data is modified during development.
 - 2026-10-27: Independent review found a pre-existing imported-lock timestamp loss during ordinary edits. Reproduced with a failing browser test and fixed by preserving the exact timestamp when its UTC date is unchanged. Existing allocation tests now select the named chart instead of its page index; the stock expiry test installs its fake clock before page initialization so the shared timer is controlled.
 - 2026-10-27: The user authorized production deployment, the schema migration and YMTC reclassification, with all financial terms and other stock bindings preserved. Release preflight caught that version `20261027000000` was already assigned to hourly FX refresh. The private-investment migration is now `20261027010000_private_investments.sql`; the database test loader rejects duplicate migration versions, reproducing the hosted runner's uniqueness requirement. No production mutation occurred during the failed preflight.
+- 2026-10-27: Postflight constraint-definition comparison found that `20261027010000` removed the shared instrument privacy check instead of the old instrument type check. Private positions worked, but shared private instruments were still rejected. Forward migration `20261027011000_private_instrument_constraints.sql` removes the remaining obsolete type check and restores the privacy check under an explicit name. Do not rewrite an applied migration. A regression test covers both private instrument storage and rejection of owner IDs/notes in the shared catalog.
 
 ## Outcomes & Retrospective
 
-The feature is implemented and independently reviewed. The one preservation finding is fixed with a RED→GREEN browser test. The first complete browser run passed 220/250; the 30 failures were six old test assumptions repeated across five projects (chart indices, the expanded type list and an anchored date selector/fake-clock setup). After those repairs and final simplification, all 255 browser tests and all 339 unit/integration/database tests pass. There are no remaining actionable review findings. No production changes have been made; the new database migration remains unapplied to hosted environments.
+The feature is deployed to `https://portfolio-tracker-2mw.pages.dev` against Supabase project `jbiscjsislapgbunqlfs`. Runtime source is commit `948f52a1316d5d3ec32279dfc277edf603b2a2ef`; the catalog-constraint correction is a subsequent database-only release. YMTC is a private holding of USD 35,000, locked until an unknown date after listing. Its terms, every other position, accounts and historical snapshots were compared after the conversion. All 255 browser tests passed for the deployed runtime; the subsequent database regression increases the unit/integration/database total to 340 passing tests. Type checking reports zero errors/warnings. The imported-lock timestamp and migration-version collision findings were fixed, and the catalog-constraint correction is being applied separately.
 
 ## Context and Orientation
 
@@ -63,13 +69,15 @@ The availability chart counts each independent positive balance once, retains mi
 
 ## Idempotence and Recovery
 
-No production actions are part of this development run. The migration changes constraints only, without rewriting/deleting portfolio rows. Its reverse would require proving no private rows remain, so do not run a destructive downgrade. Browser tests use disposable sessionStorage fixtures and database tests use in-memory databases. Keep changes isolated from existing ignored production records and credentials.
+Production release is explicitly authorized. The migrations change constraints only, without rewriting/deleting portfolio rows. Their reverse would require proving no private rows remain, so do not run a destructive downgrade. Keep the prior Pages deployment, API bundle, schema/routine/ACL captures and application data in the private release directory. Database DDL runs in an atomic transaction with row-equality assertions, lock timeout and statement timeout. YMTC conversion uses optimistic concurrency and native portfolio commit, preserving concurrent writes.
+
+Private durable release directory: `/Users/idealatom/projects/portfolio-tracker/.env.private-investments-release-2026-10-27`, mode 0700, ignored by Git. Initial capture: 2026-10-26T20:35:55.867Z; additional pre-conversion and pre-correction captures preserve subsequent writes. The pre-correction capture at 20:56:26.293Z restores 4 accounts, 38 positions, 141 snapshots and 695 history items into an isolated in-memory database through native routines. All financial fields, identities and history items compare equal. Recovery creates fresh account/position concurrency versions and snapshot operation keys; the original versions/keys remain in the backup. This verifies affected application-data recovery, not a complete Supabase Auth/infrastructure disaster recovery or scheduled backup service. The correction was rehearsed against that restored copy without changing existing rows.
 
 ## Artifacts and Notes
 
 Baseline: `npm test` — 19 files, 333 tests passed. The original checkout had no uncommitted changes and was two commits ahead of origin/main. The created but unwritable native worktree remains attached; its tracked contents can be synchronized to the finished local commit without copying private files.
 
-Final evidence: `/private/tmp/private-investments-final-e2e.log` (255 passed), `/private/tmp/private-investments-design-detect.json` (empty findings), and `/private/tmp/portfolio-availability-{desktop,mobile}.png` with focused `chart`/`locks` captures. Private production records and credentials are untouched and excluded from Git.
+Final evidence: `/private/tmp/private-investments-final-e2e.log` (255 passed), `/private/tmp/private-investments-design-detect.json` (empty findings), and `/private/tmp/portfolio-availability-{desktop,mobile}.png` with focused `chart`/`locks` captures. The private release directory contains build/test logs, recovery verification, byte-for-byte HTTP build checks for seven routes and thirty public assets, and production conversion verification. Credentials and backup data are excluded from Git. The independent production browser reaches the real sign-in page; authenticated holdings were verified through native production data reads instead of claiming an authenticated visual check.
 
 ## Interfaces and Dependencies
 

@@ -337,4 +337,13 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(after.positions.filter(row => row.id !== privatePosition.id)).toEqual(before.positions);
     expect(after.positions.find(row => row.id === privatePosition.id)).toEqual(privatePosition);
   });
+
+  it('accepts private instruments while rejecting private user metadata in the shared catalog', async () => {
+    const instrument = { id: 'unlisted:venture', assetType: 'private', name: 'Venture', quoteUnitFactor: '1' };
+    for (const metadata of [{ ownerId: A }, { note: 'Private investor note' }]) {
+      await expect(db.query('select store_quotes($1,$2)', ['[]', JSON.stringify([{ ...instrument, assetType: 'equity', ...metadata }])])).rejects.toThrow(/check constraint/);
+    }
+    await db.query('select store_quotes($1,$2)', ['[]', JSON.stringify([instrument])]);
+    expect((await db.query<{ data: unknown }>('select data from instruments where id=$1', [instrument.id])).rows[0].data).toEqual(instrument);
+  });
 });
