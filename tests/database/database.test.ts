@@ -226,6 +226,10 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
   it('throttles shared quote calls globally and keeps newer source data', async () => {
     expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(true);
     expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(false);
+    await db.exec("update source_refresh_slots set next_allowed_at=next_allowed_at-interval '59 minutes' where source='fx'");
+    expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(false);
+    await db.exec("update source_refresh_slots set next_allowed_at=next_allowed_at-interval '1 minute 1 second' where source='fx'");
+    expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(true);
     const quote = { id: 'fx:EUR', instrumentId: null, currency: 'EUR', price: '1.1234567890123456789', kind: 'fx', source: 'test', observedAt: '2026-10-09T00:00:00Z', fetchedAt: '2026-10-09T00:00:00Z', dataDate: '2026-10-09', stale: false };
     await db.query('select store_quotes($1)', [JSON.stringify([quote])]);
     await db.query('select store_quotes($1)', [JSON.stringify([{ ...quote, price: '99', observedAt: '2026-10-08T00:00:00Z' }])]);

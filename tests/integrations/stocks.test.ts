@@ -11,6 +11,12 @@ const reply = (body: unknown): typeof fetch => async () => Response.json(body);
 const chart = (overrides: Record<string, unknown> = {}) => reply({ chart: { result: [{ meta: { ...meta, ...overrides } }], error: null } });
 
 describe('stock quotes', () => {
+  it('identifies the app when the provider rejects the runtime default User-Agent', async () => {
+    const provider: typeof fetch = async (_input, init) => new Headers(init?.headers).get('user-agent')
+      ? chart()(_input, init) : new Response('', { status: 429 });
+    expect((await fetchStock('AAPL', provider, now)).quote.price).toBe('336.64');
+  });
+
   it('uses the listing identity and actual market timestamp for a delayed quote', async () => {
     const { instrument, quote } = await fetchStock(' aapl ', chart(), now);
     expect(instrument).toMatchObject({ id: 'yahoo:AAPL', symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NMS',

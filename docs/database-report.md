@@ -34,7 +34,7 @@ All functions below except `get_profile` and `get_portfolio` require the server 
 | `commit_portfolio` | `p_owner_id uuid`, `p_expected_version bigint`, `p_idempotency_key text`, `p_state jsonb`, `p_snapshot jsonb`, `p_action text`, `p_observations jsonb = []` | `{version,snapshotId,replayed}` |
 | `restore_portfolio` | `p_owner_id uuid`, `p_expected_version bigint`, `p_idempotency_key text`, `p_data jsonb` | Empty-portfolio-only atomic restore and replay protection |
 | `store_quotes` | `p_quotes jsonb`, `p_instruments jsonb = []` | Store trusted normalized sources; older source timestamps cannot replace newer quotes; existing instrument identity is immutable |
-| `claim_quote_refresh` | `p_source text` (`fx`, `crypto`, `equity`) | Boolean atomic global claim; 6 hours / 1 hour / 24 hours respectively |
+| `claim_quote_refresh` | `p_source text` (`fx`, `crypto`, `equity`) | Boolean atomic global claim; 1 hour / 1 hour / 24 hours respectively; Yahoo holdings use the separate hourly gate in `runRefresh` |
 | `acquire_refresh` | `p_owner_id uuid`, `p_trigger text` (`manual`, `open`, `cron`, `daily`) | `{status,runId,leaseToken,version,cursor,nextAvailableAt}` when acquired; running/deferred responses omit the lease token |
 | `reserve_browser_attempt` | `p_run_id uuid`, `p_lease_token uuid`, `p_account_id uuid`, `p_retry_of uuid = null` | `{status,attemptId,accountVersion,remainingSeconds}` or `{status,reason,nextAvailableAt}` |
 | `finish_browser_attempt` | `p_attempt_id uuid`, `p_run_id uuid`, `p_lease_token uuid`, `p_measured_seconds numeric = null`, `p_outcome text = success`, `p_error text = null`, `p_retry_after timestamptz = null` | Complete and reconcile the reservation once; outcomes: `success`, `temporary_error`, `error`, `unknown` |

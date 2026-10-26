@@ -22,7 +22,7 @@ async function requestYahoo(path: string, fetchImpl: typeof fetch, now: Date): P
   let response: Response;
   try {
     response = await fetchImpl(`https://query1.finance.yahoo.com${path}`, {
-      redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json' }
+      redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json', 'user-agent': 'PortfolioTracker/1.0' }
     });
   } catch { throw new SourceError('stock_unavailable'); }
   if (!response.ok) {

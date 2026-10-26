@@ -27,7 +27,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const fetchedAt = new Map(initial.quotes.map(quote => [quote.instrumentId, Date.parse(quote.fetchedAt) || 0]));
     const stocks = options.accountId || browserTurn ? [] : [...new Map(initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'yahoo'
       && instrument.providerId && instrument.id === `yahoo:${instrument.providerId}` && (instrument.assetType === 'equity' || instrument.assetType === 'fund')
-      && Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= (trigger === 'manual' ? 60_000 : 6 * 3_600_000))
+      && Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= (trigger === 'manual' ? 60_000 : 3_600_000))
       .map(instrument => [instrument.providerId!, instrument])).values()]
       .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0)).slice(0, 12);
     // Separate quote and browser invocations keep the complete scheduled request within its 70-second budget.

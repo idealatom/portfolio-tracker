@@ -102,12 +102,23 @@ describe('held stock refresh', () => {
     expect(h.requested).toEqual([]);
   });
 
-  it('allows manual retry after a minute while open refresh waits six hours', async () => {
+  it('allows manual retry after a minute while open refresh waits an hour', async () => {
     const h = harness();
     h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 120_000).toISOString();
     await h.run('open');
     expect(h.requested).toEqual([]);
     await h.run('manual');
+    expect(h.requested).toEqual(['AAPL']);
+  });
+
+  it.each(['open', 'cron'] as const)('refreshes hourly quotes at the boundary during %s', async (trigger) => {
+    const h = harness();
+    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 3_600_000).toISOString();
+    vi.setSystemTime(Date.parse(now) - 1);
+    await h.run(trigger);
+    expect(h.requested).toEqual([]);
+    vi.setSystemTime(now);
+    await h.run(trigger);
     expect(h.requested).toEqual(['AAPL']);
   });
 
