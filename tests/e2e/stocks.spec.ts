@@ -30,6 +30,37 @@ async function openStockForm(page: Page) {
   return dialog;
 }
 
+test('shows stock and fund logos for saved tickers and falls back when a logo is missing', async ({ page }, testInfo) => {
+  await page.route('https://images.financialmodelingprep.com/symbol/**', route => /\/(AAPL|VOO)\.png$/.test(route.request().url())
+    ? route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="teal"/></svg>' })
+    : route.fulfill({ status: 404, body: '' }));
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const now = new Date().toISOString();
+    const base: Position = { id: '', ownerId: saved.state.accounts[0].ownerId, accountId: saved.state.accounts[0].id, instrumentId: null, name: '', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'manual_price', currency: 'USD', manualUnitPrice: '100', manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+    saved.state.positions = [
+      ...saved.state.instruments.map((instrument: Instrument) => ({ ...base, id: instrument.id, instrumentId: instrument.id, name: instrument.name, assetType: instrument.assetType })),
+      { ...base, id: 'private', name: 'Private Apple', privateInstrument: { ...saved.state.instruments[0], id: 'private-apple', provider: null, providerId: null, symbol: ' aapl ' } },
+      { ...base, id: 'unlisted', name: 'Unlisted IPO' }
+    ];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const row = (name: string) => page.locator('.asset-table tbody tr, .mobile-asset').filter({ visible: true }).filter({ has: page.getByText(name, { exact: true }) });
+  for (const name of ['Apple Inc.', 'Vanguard S&P 500 ETF', 'Private Apple']) {
+    const image = row(name).locator('.asset-icon img');
+    await expect(image).toBeVisible();
+    await expect(image).toHaveJSProperty('naturalWidth', 24);
+  }
+  for (const [name, initials] of [['Missing quote', 'MI'], ['Unlisted IPO', 'UN']]) {
+    await expect(row(name).locator('.asset-icon img')).toHaveCount(0);
+    await expect(row(name).locator('.asset-icon .entity-icon')).toHaveText(initials);
+  }
+  await page.screenshot({ path: testInfo.outputPath('stock-logos.png'), fullPage: true });
+  await row('Apple Inc.').getByText('Apple Inc.', { exact: true }).click();
+  await expect(page.getByRole('dialog').locator('.asset-icon img')).toHaveJSProperty('naturalWidth', 24);
+});
+
 test('shows per-position ROI in the asset list and updates it without changing the entry price', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);

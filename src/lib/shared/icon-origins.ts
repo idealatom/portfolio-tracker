@@ -1,4 +1,4 @@
-export const iconOrigins = ['https://static.debank.com', 'https://assets.coingecko.com', 'https://coin-images.coingecko.com', 'https://tokens.1inch.io', 'https://icons.duckduckgo.com'] as const;
+export const iconOrigins = ['https://static.debank.com', 'https://assets.coingecko.com', 'https://coin-images.coingecko.com', 'https://tokens.1inch.io', 'https://icons.duckduckgo.com', 'https://images.financialmodelingprep.com'] as const;
 
 export function accountIconUrl(websiteUrl: unknown): string | null {
   if (typeof websiteUrl !== 'string' || websiteUrl.length > 2048) return null;

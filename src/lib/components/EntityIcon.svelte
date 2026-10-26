@@ -9,7 +9,8 @@
     const providerId = instrument?.native ? nativeTokens[instrument.chainId ?? ''] : instrument?.provider?.toLowerCase() === 'coingecko' ? instrument.providerId : null;
     const svg = instrument ? tokenIcons[providerId ?? ''] : networkIcons[chainId ?? ''];
     const contractIcon = instrument?.chainId === '1' && /^0x[\da-f]{40}$/i.test(instrument.contractAddress ?? '') ? `https://tokens.1inch.io/${instrument.contractAddress!.toLowerCase()}.png` : null;
-    return [safeIconUrl(url), safeIconUrl(instrument?.iconUrl), contractIcon, svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null].filter((source): source is string => !!source);
+    const stockIcon = instrument && ['equity', 'fund'].includes(instrument.assetType) && instrument.symbol.trim() ? `https://images.financialmodelingprep.com/symbol/${encodeURIComponent(instrument.symbol.trim().toUpperCase())}.png` : null;
+    return [safeIconUrl(url), safeIconUrl(instrument?.iconUrl), stockIcon, contractIcon, svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null].filter((source): source is string => !!source);
   });
   let source = $derived(sources.find((url) => !failed.includes(url)));
 </script>
