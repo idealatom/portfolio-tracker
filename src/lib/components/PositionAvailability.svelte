@@ -2,11 +2,11 @@
   import { isPositionLocked } from '#lib/domain/index.ts';
   import type { Position, PortfolioSettings } from '#lib/domain/types.ts';
   import { clock } from '#lib/client/clock.ts';
-  import { dateTime } from './display';
+  import { calendarDate } from './display';
   let { position, settings, compact = false, countdown = false }: { position: Position; settings: PortfolioSettings; compact?: boolean; countdown?: boolean } = $props();
   let now = $derived(clock.now);
   let locked = $derived(isPositionLocked(position, now));
-  let label = $derived(locked ? position.unlockAt ? `Locked until ${dateTime(position.unlockAt, settings)}` : 'Locked — date unknown' : 'Available');
+  let label = $derived(locked ? position.unlockAt ? `Locked until ${calendarDate(position.unlockAt)}` : 'Locked — date unknown' : 'Available');
   let days = $derived(position.unlockAt ? Math.max(0, Math.ceil((Date.parse(position.unlockAt) - Date.parse(now)) / 86_400_000)) : null);
 </script>
 

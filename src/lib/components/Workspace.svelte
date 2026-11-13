@@ -102,7 +102,7 @@
   {:else if active.id === 'history'}<HistoryChart snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} detailed /><p class="history-note">History starts with your first saved observation. Value change includes deposits and withdrawals; it is not investment return.</p>
   {:else}<Settings />{/if}
   {:else if portfolio.session}<div class="empty-state"><h2>Your invitation is needed</h2><p>This Google account has no active portfolio. Open your invitation link or ask the operator for a new one.</p><button class="button secondary" onclick={() => run(() => portfolio.signOut())}>Sign out</button></div>{/if}
-  <footer class="workspace-footer"><span>Portfolio · A clearer picture.</span><span>All values in USD · {portfolio.data?.settings.timezone ?? 'UTC'}</span></footer></main></div></div>
+  <footer class="workspace-footer"><span>All values in USD</span><span>Times in {portfolio.data?.settings.timezone?.replaceAll('_', ' ') ?? 'UTC'}</span></footer></main></div></div>
 {/if}
 
 {#if portfolio.data && portfolio.valuation}

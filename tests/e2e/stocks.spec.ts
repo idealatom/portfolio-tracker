@@ -139,7 +139,7 @@ test('tracks an IPO before listing, links a ticker and preserves per-deal fees a
   await page.screenshot({ path: testInfo.outputPath('ipo-details.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
   await dialog.getByRole('radio', { name: 'Locked until a date', exact: true }).check();
-  await dialog.getByLabel('Unlock date (UTC)').fill('2099-01-01');
+  await dialog.getByLabel('Unlock date').fill('2099-01-01');
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByText('Example IPO', { exact: true }).filter({ visible: true }).first().click();

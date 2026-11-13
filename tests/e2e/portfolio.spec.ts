@@ -70,10 +70,10 @@ test('history explains an empty date range and recovers from reversed dates', as
   await addCash(page, 'History reserve', '100');
   await page.goto('/history');
   await page.getByRole('button', { name: 'Custom', exact: true }).click();
-  await page.getByLabel('From (UTC)', { exact: true }).fill('2000-01-02');
-  await page.getByLabel('To (UTC)', { exact: true }).fill('2000-01-01');
+  await page.getByLabel('From', { exact: true }).fill('2000-01-02');
+  await page.getByLabel('To', { exact: true }).fill('2000-01-01');
   await expect(page.getByRole('alert')).toContainText('End date must be on or after the start date.');
-  await page.getByLabel('To (UTC)', { exact: true }).fill('2000-01-03');
+  await page.getByLabel('To', { exact: true }).fill('2000-01-03');
   await expect(page.getByText('No observations in this range', { exact: true })).toBeVisible();
   await expect(page.getByText('Your history starts here', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'ALL', exact: true }).click();

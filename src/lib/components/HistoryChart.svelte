@@ -34,10 +34,10 @@
   let invalidRange = $derived(period === 'CUSTOM' && !!from && !!to && from > to);
   type HistoryPoint = Snapshot & { unavailable?: boolean };
   const periods = ['1D', '7D', '30D', '90D', '1Y', 'ALL', 'CUSTOM'];
+  const periodDays: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
   const periodLabels: Record<string, string> = { '1D': 'past 24 hours', '7D': 'past 7 days', '30D': 'past 30 days', '90D': 'past 90 days', '1Y': 'past year', ALL: 'all time', CUSTOM: 'selected range' };
   let points = $derived.by(() => {
-    const days: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
-    const cutoff = period === 'CUSTOM' ? (from ? new Date(from + 'T00:00:00Z').getTime() : 0) : days[period] ? Date.now() - days[period] * 86400000 : 0;
+    const cutoff = period === 'CUSTOM' ? (from ? new Date(from + 'T00:00:00Z').getTime() : 0) : periodDays[period] ? Date.now() - periodDays[period] * 86400000 : 0;
     const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').getTime() : Infinity;
     return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= cutoff && Date.parse(point.timestamp) <= end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
       if (positionId) {
@@ -66,8 +66,7 @@
     historyLoading = false;
     historyError = '';
     if (invalidRange) return;
-    const ranges: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
-    const start = period === 'CUSTOM' ? from ? new Date(from + 'T00:00:00Z').toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z' : ranges[period] ? new Date(Date.now() - ranges[period] * 86400000).toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z';
+    const start = period === 'CUSTOM' ? from ? new Date(from + 'T00:00:00Z').toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z' : periodDays[period] ? new Date(Date.now() - periodDays[period] * 86400000).toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z';
     const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').toISOString() : new Date().toISOString();
     const details = !!positionId;
     if (!onrange || start > end) return;
@@ -168,7 +167,7 @@
     <div class="periods" role="group" aria-label="History period">{#each periods as value}<button type="button" class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
-  {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<SearchSelect label="Historical category" bind:value={category} options={[{ value: 'all', label: 'All categories' }, ...Object.entries(assetLabels).map(([value, label]) => ({ value, label }))]} />{/if}{#if period === 'CUSTOM'}<label>From (UTC)<input type="date" bind:value={from}></label><label>To (UTC)<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label>{/if}</div>{/if}
+  {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<SearchSelect label="Historical category" bind:value={category} options={[{ value: 'all', label: 'All categories' }, ...Object.entries(assetLabels).map(([value, label]) => ({ value, label }))]} />{/if}{#if period === 'CUSTOM'}<label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label>{/if}</div>{/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label="Portfolio value history"></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'Your history starts here'}</strong><span>{invalidRange ? 'Choose an end date on or after the start date.' : historyLoading ? 'Fetching saved observations for this period.' : historyError ? 'Choose another period to try again.' : snapshots.length || historyStartedAt ? 'Try a wider date range or another category.' : 'Save a balance or refresh a source to record your first observation.'}</span></div>{/if}</div>
   {#if points.length && (compositionChanges.size || hasPartial)}<div class="chart-notes">
     {#if compositionChanges.size}<span>Portfolio composition changed. Percentage change is not comparable.</span>{/if}

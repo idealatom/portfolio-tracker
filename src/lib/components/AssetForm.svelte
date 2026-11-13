@@ -3,7 +3,7 @@
   import { Decimal, evaluatePosition, formatMoney, validatePosition } from '#lib/domain/index.ts';
   import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
-  import { assetCategory, dateInput, englishValidation } from './display';
+  import { assetCategory, checkedAt, englishValidation, localDay } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
@@ -12,7 +12,7 @@
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
-  let observed = $state(dateInput(null));
+  let checkedOn = $state(localDay());
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
   let unlock = $state(initialUnlockDate);
   let availability = $state(initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
@@ -37,6 +37,7 @@
   let coin = $state(initial.position?.instrumentId ? `instrument:${initial.position.instrumentId}` : popularCoins.some(item => item.id === initial.position?.privateInstrument?.providerId) && initial.position?.privateInstrument?.provider === 'coingecko' ? initial.position!.privateInstrument!.providerId! : initial.position ? 'custom' : '');
   const startedLocked = !!initial.position && (!!initial.position.unlockAt || !!initial.position.locked);
   const started = initial.position;
+  const accountOptions = untrack(() => data.accounts).filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }));
   let typeValue = $derived(draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : assetCategory(draft.assetType));
   let cash = $derived(draft.assetType === 'cash' || draft.kind === 'bank_deposit');
   let isCrypto = $derived(draft.assetType === 'crypto' && draft.kind === 'standard');
@@ -162,9 +163,10 @@
     if (automaticStock && loadingQuote) { error = 'Wait for the ticker price to load.'; return; }
     const unlockAt = availability === 'dated' && unlock ? unlock === initialUnlockDate && initial.position?.unlockAt ? initial.position.unlockAt : new Date(unlock + 'T00:00:00Z').toISOString() : null;
     const name = draft.name.trim() || fallbackName();
+    const observedAt = checkedAt(checkedOn);
     // A manually valued stock records an exchange identity only when one is entered.
     const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
-    const next: Position = { ...draft, name, currency: draft.currency.toUpperCase().trim(), observedAt: new Date(observed + 'Z').toISOString(), priceObservedAt: new Date(observed + 'Z').toISOString(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
+    const next: Position = { ...draft, name, currency: draft.currency.toUpperCase().trim(), observedAt, priceObservedAt: observedAt, locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The position could not be saved.'; }
@@ -184,7 +186,7 @@
       {#each [['available', 'Available'], ['dated', 'Locked until a date'], ['unknown', 'Locked — date unknown']] as [value, label]}<label><input type="radio" name="availability" {value} bind:group={availability} /><span>{label}</span></label>{/each}
     </div>
   </fieldset>
-  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date (UTC)' : 'Unlock date (UTC)'}<input type="date" bind:value={unlock} required /><small>Unlocks at 00:00 UTC. Still counted in your net worth while locked.</small></label>{/if}
+  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date' : 'Unlock date'}<input type="date" bind:value={unlock} required /><small>Still counted in your net worth while locked.</small></label>{/if}
 {/snippet}
 {#snippet valuationControl()}
   <fieldset class="segmented-field">
@@ -208,13 +210,13 @@
 
   {#if cash}
     <div class="form-grid">
-      <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
+      <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={accountOptions} />
       {@render currencySelect()}
     </div>
     <label>Balance<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0.00" class="amount-input" /><small>{draft.kind === 'bank_deposit' ? 'The confirmed deposit balance. Future interest is not added automatically.' : 'Converted to USD with the shared exchange rate.'}</small></label>
     {@render nameField(true)}
   {:else}
-    <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
+    <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={accountOptions} />
   {/if}
 
   {#if automaticStock}
@@ -303,7 +305,7 @@
       {#if draft.kind === 'defi'}<label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>{/if}
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
-      {#if !automaticStock}<label>Confirmed at (UTC)<input type="datetime-local" bind:value={observed} required /><small>When this value was last checked. Defaults to now.</small></label>{/if}
+      {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /><small>The day this value was last confirmed. Defaults to today.</small></label>{/if}
       <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional context for this observation"></textarea></label>
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
     </div>
@@ -323,15 +325,6 @@
   .type-tile svg { width: 22px; height: 22px; }
   .type-tile input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; min-height: 0; cursor: pointer; }
   .type-tile:has(input:focus-visible) { outline: 3px solid #42a99b; outline-offset: 2px; }
-  .segmented-field { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-  .segmented-field legend { font-size: 13px; font-weight: 550; color: #435560; padding: 0; margin-bottom: 7px; }
-  .segmented { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 10px; background: #eef2f3; width: fit-content; max-width: 100%; }
-  .segmented label { position: relative; flex-direction: row; gap: 0; font-weight: 550; color: var(--muted); }
-  .segmented input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; cursor: pointer; }
-  .segmented span { display: inline-flex; align-items: center; min-height: 34px; padding: 6px 12px; border-radius: 7px; font-size: 12px; white-space: nowrap; }
-  .segmented label:has(input:checked) span { background: #fff; color: var(--ink); box-shadow: 0 1px 3px #14303a24; }
-  .segmented label:has(input:focus-visible) span { outline: 2px solid #42a99b; }
-  .segmented.small span { min-height: 30px; padding: 4px 11px; }
   .amount-input { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
   .field-hint { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: -6px; }
   .field-hint .text-link { min-height: 0; display: inline; }
@@ -348,8 +341,5 @@
   @media (max-width: 680px) {
     .type-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .type-tile { min-height: 60px; font-size: 11px; }
-    .segmented { width: 100%; }
-    .segmented label { flex: 1 1 auto; }
-    .segmented span { justify-content: center; width: 100%; padding-inline: 8px; }
   }
 </style>

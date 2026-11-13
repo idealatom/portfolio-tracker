@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { combineStockGroups, dateTime } from '../../src/lib/components/display';
+import { calendarDate, checkedAt, combineStockGroups, dateTime, localDay } from '../../src/lib/components/display';
 import type { ValuationGroup } from '../../src/lib/domain/types';
 
 it('defaults to 24-hour time and respects the chosen clock and timezone including DST', () => {
@@ -28,4 +28,20 @@ it('retains missing values and unknown rounding uncertainty when combining stock
     { key: 'fund', label: 'fund', valueUsd: '100', sharePercent: null, missingCount: 2, precision: 'rounded' },
     { key: 'equity', label: 'equity', valueUsd: '-20', sharePercent: null, missingCount: 1 }
   ])).toEqual([{ key: 'equity', label: 'Stocks', valueUsd: '80', sharePercent: null, missingCount: 3, precision: 'rounded', roundingErrorUsd: null }]);
+});
+
+it('shows unlock dates as calendar days without a time, independent of the viewer timezone', () => {
+  expect(calendarDate('2027-04-22T00:00:00.000Z')).toBe('Apr 22, 2027');
+  expect(calendarDate('2026-10-30T18:45:00+08:00')).toBe('Oct 30, 2026');
+  expect(calendarDate(null)).toBe('Not available');
+});
+
+it('turns a checked-on day into an instant without losing an unchanged original', () => {
+  const original = '2026-01-05T09:30:00.000Z';
+  expect(checkedAt(localDay(original), original)).toBe(original);
+  const now = Date.now();
+  expect(Math.abs(Date.parse(checkedAt(localDay())) - now)).toBeLessThan(5000);
+  const past = checkedAt('2025-03-10');
+  expect(localDay(past)).toBe('2025-03-10');
+  expect(new Date(past).getHours()).toBe(12);
 });

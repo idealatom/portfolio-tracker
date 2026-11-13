@@ -26,8 +26,22 @@ export function dateTime(value: string | null | undefined, settings: Partial<Por
   return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: settings.timezone ?? 'UTC', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23' }).format(new Date(value)) : 'Not available';
 }
 
-export function dateInput(value: string | null | undefined) {
-  return new Date(value ?? Date.now()).toISOString().slice(0, 16);
+/** Calendar date without a time, e.g. "Apr 22, 2027". Unlock dates are entered as days and stored at 00:00 UTC. */
+export function calendarDate(value: string | null | undefined) {
+  return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value)) : 'Not available';
+}
+
+/** The viewer's local calendar day (YYYY-MM-DD) of an instant; today when omitted. */
+export function localDay(value?: string | null) {
+  const date = value ? new Date(value) : new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** Instant for a "checked on" day: the original instant if the day is unchanged, now for today, otherwise local noon. */
+export function checkedAt(day: string, original?: string | null) {
+  if (original && localDay(original) === day) return original;
+  if (day === localDay()) return new Date().toISOString();
+  return new Date(`${day}T12:00:00`).toISOString();
 }
 
 export function qualityLabel(quality: string) {
