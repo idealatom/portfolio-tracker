@@ -179,10 +179,12 @@
         {@render meta?.()}
       </div>
     </div>
-    <div class="periods" role="group" aria-label="History period">{#each periods as value}<button type="button" class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div>
+    <div class="chart-controls">
+      <div class="periods" role="group" aria-label="History period">{#each periods as value}<button type="button" class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div>
+      {#if period === 'CUSTOM'}<div class="chart-filters"><label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label></div>{/if}
+    </div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
-  {#if period === 'CUSTOM'}<div class="chart-filters"><label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label></div>{/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
   {@render footer?.()}
@@ -206,12 +208,17 @@
   .down .change-percent { background: var(--red-soft); }
   .chart-change .muted { font-size: 13px; }
   .chart-loading { opacity: .8; }
+  /* Custom dates open under the period buttons and span their width. */
+  .chart-controls { display: flex; flex-direction: column; align-items: stretch; gap: 10px; flex-shrink: 0; }
+  .chart-controls .chart-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 0; }
+  .chart-controls .chart-filters label { min-width: 0; }
   .chart-notes { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 12px; color: var(--muted); }
   .chart-notes > span { display: inline-flex; align-items: center; gap: 6px; }
   .legend-line { width: 16px; border-top: 2px dotted var(--partial); display: inline-block; }
   .hero :global(.chart-wrap) { height: 300px; }
   @media (max-width: 680px) {
     .chart-head { flex-direction: column; gap: 14px; }
+    .chart-controls { width: 100%; }
     .hero .chart-value { font-size: 32px; }
     .chart-value { font-size: 22px; }
     .hero :global(.chart-wrap) { height: 220px; }

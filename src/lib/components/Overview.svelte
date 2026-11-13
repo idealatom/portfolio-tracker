@@ -32,9 +32,9 @@
   let netWorthTitle = $derived(valuation.quality === 'partial' ? 'Valued portion of portfolio' : 'Net worth');
   let scopeOptions = $derived([
     { value: 'all', label: netWorthTitle },
-    ...categoryGroups.map(group => ({ value: `category:${group.key}`, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label, type: group.key })),
+    ...categoryGroups.map(group => ({ value: `category:${group.key}`, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label, type: group.key, group: 'Asset types' })),
     ...[...activeAccounts].sort((a, b) => Number(accountAllocation.find(group => group.key === b.id)?.valueUsd ?? 0) - Number(accountAllocation.find(group => group.key === a.id)?.valueUsd ?? 0))
-      .map(account => ({ value: `account:${account.id}`, label: account.name, website: account.websiteUrl ?? null }))
+      .map(account => ({ value: `account:${account.id}`, label: account.name, website: account.websiteUrl ?? null, group: 'Accounts' }))
   ]);
   let selectedScope = $derived(scopeOptions.find(option => option.value === chartScope) ?? scopeOptions[0]);
   let scopeCategory = $derived(selectedScope.value.startsWith('category:') ? selectedScope.value.slice(9) : 'all');

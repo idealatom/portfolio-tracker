@@ -447,6 +447,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .select-option[data-highlighted]{background:var(--accent-soft);color:var(--accent-dark);outline:none}
 .select-option[data-selected]{font-weight:600}
 .select-empty{padding:15px 10px;font-size:12px;color:var(--muted)}
+.select-group{margin-top:4px;padding-top:4px;border-top:1px solid var(--line-soft)}
+.select-group-heading{padding:8px 10px 4px;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .entity-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 18px;width:18px;height:18px;overflow:hidden;border-radius:50%;background:var(--chip);color:var(--chip-ink);font-size:11px;vertical-align:middle}
 .entity-icon img{width:100%;height:100%;object-fit:contain}
 .entity-icon:has(img){background:var(--logo-bg)}
