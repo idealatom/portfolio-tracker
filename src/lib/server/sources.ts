@@ -1,5 +1,5 @@
 import { Decimal } from '../domain/decimal.ts';
-import { debankSourceAgeMs } from '../domain/valuation.ts';
+import { debankSourceAgeMs, reconciliationTolerance } from '../domain/valuation.ts';
 import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
 import type { Quote } from '../domain/types.ts';
@@ -290,7 +290,7 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
   const sum = result.positions.reduce((total, position) => total.plus(position.value_usd), new Decimal(0));
   const delta = new Decimal(result.total_usd).minus(sum);
   const rounding = result.positions.reduce((sum, position) => sum.plus(position.rounding_error_usd), new Decimal(total.error));
-  const tolerance = Decimal.max(1, new Decimal(result.total_usd).abs().times('0.005'), rounding);
+  const tolerance = reconciliationTolerance(result.total_usd, rounding.toFixed());
   result.reconciliation_delta = delta.toFixed();
   result.reconciliation_warning = delta.abs().gt(tolerance);
   // Equal visible rows cannot prove that hidden tokens, protocols, or proxy exposure were included.

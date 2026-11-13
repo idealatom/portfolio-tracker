@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePortfolio, groupValuation, normalizeFx } from '../../src/lib/domain/valuation';
+import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
 import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
 import { Decimal } from '../../src/lib/domain/decimal';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types';
@@ -103,6 +103,7 @@ describe('portfolio valuation', () => {
     data.positions[1].manualTotalValue = '75';
     value = evaluatePortfolio(data, now);
     expect(value.items.find(x => x.kind === 'unallocated')?.valueUsd).toBe('5');
+    expect(value.items.find(x => x.kind === 'unallocated')).toMatchObject({ name: 'Not itemized', category: 'crypto' });
     expect(value.valueUsd).toBe('100');
     data.accounts[0].valuationMode = 'detailed';
     data.positions = data.positions.slice(0, 2);
@@ -161,6 +162,39 @@ describe('portfolio valuation', () => {
     const value = evaluatePortfolio(data, now);
     expect(value.items.find(item => item.positionId === position.id)?.includedInAllocation).toBe(false);
     expect(value.items.find(item => item.kind === 'unallocated')?.valueUsd).toBe('100');
+    expect(unitemizedRemainder(value, account.id)?.valueUsd).toBe('100');
+  });
+
+  it('keeps the dust of a reconciled wallet total in crypto and flags only a breakdown that misses it', () => {
+    const debank: Position = { ...position, instrumentId: null, name: 'USDC', assetType: 'crypto', quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, observationId: 'o', source: 'debank', priceObservedAt: null };
+    const data = state([{ ...debank, manualTotalValue: '100000' }, { ...debank, id: 'pool', kind: 'defi', protocol: 'Pool', manualTotalValue: '7202.51' }]);
+    data.accounts = [{ ...account, kind: 'evm', source: 'debank', valuationMode: 'account_total', totalValueUsd: '107203', observationId: 'o' }];
+    data.observations = [{ id: 'o', ownerId: 'u', accountId: 'a', positionId: null, source: 'debank', observedAt: now, fetchedAt: now, sourceAge: 'just now', parserVersion: 'test', totalValueUsd: '107203', detailComplete: false, precision: 'rounded', roundingErrorUsd: '0.5' }];
+    let value = evaluatePortfolio(data, now);
+    expect(value.valueUsd).toBe('107203');
+    expect(value.items.find(item => item.kind === 'unallocated')).toMatchObject({ name: 'Other tokens', category: 'crypto', assetType: 'crypto', valueUsd: '0.49', includedInTotal: false });
+    expect(groupValuation(value, 'category')).toEqual([expect.objectContaining({ key: 'crypto', valueUsd: '107203', sharePercent: '100' })]);
+    expect(unitemizedRemainder(value, 'a')).toBeNull();
+    // Rows a little above a whole-dollar total are rounding too and net out inside crypto.
+    data.positions[1].manualTotalValue = '7203.3';
+    value = evaluatePortfolio(data, now);
+    expect(value.items.find(item => item.kind === 'unallocated')).toMatchObject({ name: 'Other tokens', valueUsd: '-0.3' });
+    expect(unitemizedRemainder(value, 'a')).toBeNull();
+    // A protocol the parser missed is larger than rounding: it stays visible as a gap.
+    data.positions = data.positions.slice(0, 1);
+    value = evaluatePortfolio(data, now);
+    expect(value.valueUsd).toBe('107203');
+    expect(unitemizedRemainder(value, 'a')).toMatchObject({ name: 'Not itemized', category: 'crypto', valueUsd: '7203' });
+    data.accounts[0].totalValueUsd = null;
+    value = evaluatePortfolio(data, now);
+    expect(value.items.find(item => item.kind === 'unallocated')).toMatchObject({ name: 'Not itemized', category: 'crypto', valueUsd: null });
+    expect(unitemizedRemainder(value, 'a')).toBeNull();
+  });
+
+  it('tolerates display rounding, dust and half a percent of a source total', () => {
+    expect(reconciliationTolerance('100')).toBe('1');
+    expect(reconciliationTolerance('-40000', '0.5')).toBe('200');
+    expect(reconciliationTolerance('100', '3.5')).toBe('3.5');
   });
 
   it('asks for a weekly check of hand-entered values but a quarterly one for private investments', () => {

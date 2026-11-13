@@ -1,7 +1,7 @@
 <script lang="ts">
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { checksumAddress, groupValuation } from '#lib/domain/index.ts';
+  import { checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import type { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
@@ -18,7 +18,7 @@
     executor_busy: 'Another wallet sync is using the browser. Try again after the indicated time.',
     source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',
     source_age_unknown: 'DeBank did not confirm how fresh its data is. Previous values and the last successful sync have been kept.',
-    details_incomplete: 'The total was updated, but DeBank returned an incomplete breakdown.',
+    details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
     source_unverified: 'Automatic DeBank sync is not configured.'
   };
   let accountValues = $derived(groupValuation(valuation, 'account'));
@@ -47,7 +47,8 @@
           {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
           {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
           {@const retryAfter = deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
-          {@const syncStatus = syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? account.detailComplete ? 'Last sync successful' : 'Partial breakdown' : 'Awaiting first sync'}
+          {@const unitemized = unitemizedRemainder(valuation, account.id)}
+          {@const syncStatus = syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? unitemized ? 'Partial breakdown' : 'Last sync successful' : 'Awaiting first sync'}
           {@const detailsOpen = expanded.includes(account.id)}
           <tbody class:archived={account.archived}>
             <tr class="account-row">
@@ -57,8 +58,8 @@
                 <strong>{account.archived ? 'Archived' : estimateMoney(value?.valueUsd ?? null, value)}</strong>
                 {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
                 {#if account.stale}<small class="account-warning">Stale value</small>{/if}
-                {#if !account.archived && account.source === 'debank' && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || !account.detailComplete)}<small class="account-warning" role="status">{syncStatus}</small>
-                {:else if !account.archived && account.valuationMode === 'account_total' && !account.detailComplete}<small class="account-warning">Partial breakdown</small>{/if}
+                {#if !account.archived && account.source === 'debank' && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
+                {:else if !account.archived && unitemized}<small class="account-warning">Partial breakdown</small>{/if}
               </td>
               <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
               <td class="actions-cell"><div class="inline-actions">
@@ -86,7 +87,7 @@
                       </div>
                     {/if}
                     {#if account.stale}<p class="account-warning">The displayed value is stale. Check the latest source status.</p>{/if}
-                    {#if account.valuationMode === 'account_total' && !account.detailComplete}<p>Breakdown is incomplete. The remainder is Unallocated.</p>{/if}
+                    {#if unitemized}<p>{estimateMoney(unitemized.valueUsd, unitemized)} of the account total is not broken down into positions.</p>{/if}
                   </div>
                   <div class="inline-actions account-detail-actions">
                     <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>

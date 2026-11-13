@@ -106,7 +106,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
               if (!position.stale || position.closed !== closed) Object.assign(position, { stale: true, closed, version: position.version + 1 });
             }
             changed = true;
-            if (!result.detail_complete) errors.push({ source: 'debank', accountId: account.id, code: 'details_incomplete' });
+            // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
+            if (result.reconciliation_warning) errors.push({ source: 'debank', accountId: account.id, code: 'details_incomplete' });
           } else errors.push({ source: 'debank', accountId: account.id, code: olderSource ? 'older_source_observation' : valid ? 'account_changed' : result.error_code ?? result.status });
           cursor = nextWalletCursor;
         }

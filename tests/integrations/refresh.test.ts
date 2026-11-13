@@ -103,9 +103,11 @@ describe('one persisted refresh coordinator', () => {
       return {} as T;
     };
     const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">${total}</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated 1 min ago</p><div class="TokenWallet_container__test"><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">100</div><div class="db-table-cell">$100.00</div></div></div></main>`;
-    await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
+    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
     const updated = writes.find((write) => write.name === 'commit_portfolio')!.params.p_state as PortfolioData;
     expect(updated.positions.find((position) => position.id === withdrawn.id)).toMatchObject({ stale: true, closed: closes, version: 2 });
+    // A breakdown that explains the total is a successful sync, not an incomplete one.
+    expect(result).toMatchObject(closes ? { status: 'complete', errors: [] } : { status: 'partial', errors: [{ source: 'debank', accountId: account.id, code: 'details_incomplete' }] });
   });
 
   it('advances past a wallet at its frequency limit so the next wallet is not starved', async () => {

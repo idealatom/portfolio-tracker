@@ -19,6 +19,22 @@ export function aggregatePrecision(items: readonly (Pick<ValuedItem, 'precision'
     : rounded.reduce((sum, item) => sum.plus(item.roundingErrorUsd!), new Decimal(0)).toFixed() };
 }
 
+/** How far listed rows may miss a source total through display rounding and dust: $1, 0.5% of the total, or the stated rounding. */
+export function reconciliationTolerance(totalUsd: string, roundingErrorUsd?: string | null): string {
+  return Decimal.max(1, new Decimal(totalUsd).abs().times('0.005'), roundingErrorUsd ?? 0).toFixed();
+}
+
+function reconciles(total: Pick<ValuedItem, 'valueUsd' | 'roundingErrorUsd'>, remainderUsd: string): boolean {
+  return total.valueUsd !== null && new Decimal(remainderUsd).abs().lte(reconciliationTolerance(total.valueUsd, total.roundingErrorUsd));
+}
+
+/** The part of an account total that its positions leave unexplained beyond rounding, or null when they add up. */
+export function unitemizedRemainder(valuation: Pick<PortfolioValuation, 'items'>, accountId: string): ValuedItem | null {
+  const total = valuation.items.find(item => item.kind === 'account_total' && item.accountId === accountId);
+  const remainder = valuation.items.find(item => item.kind === 'unallocated' && item.accountId === accountId);
+  return total && remainder?.valueUsd != null && total.valueUsd !== null && !reconciles(total, remainder.valueUsd) ? remainder : null;
+}
+
 export function debankSourceAgeMs(sourceAge: Observation['sourceAge'] | undefined): number | null {
   const age = sourceAge?.trim().toLowerCase();
   if (age === 'just now') return 0;
@@ -142,10 +158,11 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       if (total.valueUsd !== null) {
         const allocated = accountItems.filter(item => item.includedInAllocation && item.valueUsd !== null)
           .reduce((sum, item) => sum.plus(item.valueUsd!), new Decimal(0));
-        const remainder = new Decimal(total.valueUsd).minus(allocated);
-        if (!remainder.isZero()) accountItems.push({ ...total, key: `unallocated:${account.id}`, name: 'Unallocated', kind: 'unallocated', category: 'unallocated', valueUsd: remainder.toFixed(), includedInTotal: false, includedInAllocation: true });
+        const remainder = new Decimal(total.valueUsd).minus(allocated).toFixed();
+        // The remainder belongs to the total's own asset class: everything an EVM total counts is crypto.
+        if (!new Decimal(remainder).isZero()) accountItems.push({ ...total, key: `unallocated:${account.id}`, name: reconciles(total, remainder) ? 'Other tokens' : 'Not itemized', kind: 'unallocated', valueUsd: remainder, includedInTotal: false, includedInAllocation: true });
       } else {
-        accountItems.push({ ...total, key: `unallocated:${account.id}`, name: 'Unallocated', kind: 'unallocated', category: 'unallocated', includedInTotal: false, includedInAllocation: true });
+        accountItems.push({ ...total, key: `unallocated:${account.id}`, name: 'Not itemized', kind: 'unallocated', includedInTotal: false, includedInAllocation: true });
       }
     }
     items.push(...accountItems);
@@ -171,7 +188,7 @@ export function groupValuation(valuation: PortfolioValuation, by: 'category' | '
     if (by === 'availability') key = label = item.availability ?? 'unknown';
     else if (by === 'category') key = label = item.category;
     else if (by === 'account') { key = item.accountId; label = item.accountName; }
-    else if (by === 'protocol') { key = `${item.accountId}:${item.chainId ?? ''}:${item.protocol ?? item.kind}`; label = item.protocol ?? (item.kind === 'unallocated' ? 'Unallocated' : 'Wallet'); }
+    else if (by === 'protocol') { key = `${item.accountId}:${item.chainId ?? ''}:${item.protocol ?? item.kind}`; label = item.protocol ?? (item.kind === 'unallocated' ? item.name : 'Wallet'); }
     else { key = item.protocol || item.kind === 'unallocated' ? item.key : item.instrumentKey ?? item.key; label = item.name; }
     const group = groups.get(key) ?? { key, label, valueUsd: '0', sharePercent: null, missingCount: 0, items: [] };
     group.items.push(item);
