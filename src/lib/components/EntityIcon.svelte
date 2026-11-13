@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { Instrument } from '#lib/domain/types.ts';
-  import { customIconUrl, safeIconUrl } from '#lib/shared/icon-origins.ts';
+  import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '#lib/shared/icon-origins.ts';
   import { nativeTokens, networkIcons, tokenIcons } from './icons';
 
-  let { label, url, chainId, instrument }: { label: string; url?: string | null; chainId?: string | null; instrument?: Instrument } = $props();
+  /** A chosen website's favicon comes first, then the automatic logo, then initials. */
+  let { label, url, website, chainId, instrument }: { label: string; url?: string | null; website?: string | null; chainId?: string | null; instrument?: Instrument } = $props();
   let failed = $state<string[]>([]);
   let light = $state<string[]>([]);
   const logoService = 'https://images.financialmodelingprep.com/';
@@ -12,7 +13,7 @@
     const svg = instrument ? tokenIcons[providerId ?? ''] : networkIcons[chainId ?? ''];
     const contractIcon = instrument?.chainId === '1' && /^0x[\da-f]{40}$/i.test(instrument.contractAddress ?? '') ? `https://tokens.1inch.io/${instrument.contractAddress!.toLowerCase()}.png` : null;
     const stockIcon = instrument && ['equity', 'fund'].includes(instrument.assetType) && instrument.symbol.trim() ? `${logoService}symbol/${encodeURIComponent(instrument.symbol.trim().toUpperCase())}.png` : null;
-    return [customIconUrl(url) ?? safeIconUrl(url), safeIconUrl(instrument?.iconUrl), stockIcon, contractIcon, svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null].filter((source): source is string => !!source);
+    return [...websiteIconUrls(website), safeIconUrl(url), safeIconUrl(instrument?.iconUrl), stockIcon, contractIcon, svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null].filter((source): source is string => !!source);
   });
   let source = $derived(sources.find((url) => !failed.includes(url)));
   // Numeric tickers such as 688801.SS make poor initials; use the first letters of the name instead.
@@ -38,11 +39,17 @@
       return weight > 0 && weight < size * size * 0.85 && brightness / weight > 0.85;
     } catch { return false; }
   }
+
+  function loaded(image: HTMLImageElement) {
+    if (!source) return;
+    if (isPlaceholderIcon(source, image.naturalWidth, image.naturalHeight)) failed = [...failed, source];
+    else if (source.startsWith(logoService) && lightLogo(image)) light = [...light, source];
+  }
 </script>
 
 <span class="entity-icon" class:light-logo={!!source && light.includes(source)} aria-hidden="true">
   {#if source}<img src={source} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" crossorigin={source.startsWith(logoService) ? 'anonymous' : undefined}
-    onload={(event) => { if (source && (source.startsWith(logoService) || source.startsWith('data:image/')) && lightLogo(event.currentTarget as HTMLImageElement)) light = [...light, source]; }}
+    onload={(event) => loaded(event.currentTarget as HTMLImageElement)}
     onerror={() => { if (source) failed = [...failed, source]; }} />
   {:else}{initials}{/if}
 </span>

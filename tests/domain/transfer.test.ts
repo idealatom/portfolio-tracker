@@ -54,11 +54,11 @@ describe('JSON transfer', () => {
     const unsafe = backup();
     unsafe.positions[0].iconUrl = 'javascript:alert(1)';
     expect(validateImport(unsafe).issues).toContainEqual({ path: 'positions.0.iconUrl', message: 'Invalid iconUrl.' });
-    const uploaded = backup();
-    uploaded.positions[0].iconUrl = 'data:image/png;base64,iVBORw0KGgo=';
-    expect(validateImport(uploaded).data?.positions[0].iconUrl).toBe('data:image/png;base64,iVBORw0KGgo=');
-    unsafe.positions[0].iconUrl = 'data:text/html;base64,PGh0bWw+';
-    expect(validateImport(unsafe).issues).toContainEqual({ path: 'positions.0.iconUrl', message: 'Invalid iconUrl.' });
+    const website = backup();
+    website.positions[0].websiteUrl = 'https://ymtc.com';
+    expect(validateImport(website).data?.positions[0].websiteUrl).toBe('https://ymtc.com');
+    unsafe.positions[0].websiteUrl = 'data:text/html;base64,PGh0bWw+';
+    expect(validateImport(unsafe).issues).toContainEqual({ path: 'positions.0.websiteUrl', message: 'Invalid websiteUrl.' });
   });
 
   it('validates a complete exported portfolio', () => {

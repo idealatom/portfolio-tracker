@@ -3,7 +3,7 @@
   import { evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay } from './display';
-  import AccountName from './AccountName.svelte';
+  import WebsiteIconField from './WebsiteIconField.svelte';
   let { account, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ account, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
@@ -55,8 +55,7 @@
       <p class="field-note">Includes debt. Positions in this wallet become a breakdown and are not added again.</p>
     {:else if draft.valuationMode === 'account_total'}<p class="field-note">The net value comes from DeBank. Switch to Manual to enter it yourself.</p>{:else}<p class="field-note">Each position counts once. A DeBank total is only used as a reference.</p>{/if}
   {/if}
-  <label>Website for account icon<input type="url" value={draft.websiteUrl ?? ''} oninput={(event) => draft.websiteUrl = event.currentTarget.value.trim() || null} maxlength="2048" placeholder="Optional — e.g. https://wio.io" /></label>
-  {#if draft.websiteUrl}<span class="field-note icon-preview">Icon preview: <AccountName account={draft} /></span>{:else}<small class="field-note">Only the hostname is sent to the icon service.</small>{/if}
+  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />
   {#if changingMode}
     <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
@@ -67,5 +66,4 @@
 
 <style>
   .field-note { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: -8px; }
-  .icon-preview { display: inline-flex; align-items: center; gap: 8px; }
 </style>

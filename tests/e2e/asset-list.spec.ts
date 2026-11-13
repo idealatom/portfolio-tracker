@@ -530,7 +530,7 @@ test('persists an account website and displays its favicon using only the hostna
   await page.route('https://icons.duckduckgo.com/**', route => { requests.push(route.request().url()); return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="teal"/></svg>' }); });
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
-  await page.getByLabel('Website for account icon', { exact: true }).fill('https://wio.io/private/path?secret=123');
+  await page.getByLabel('Website for icon', { exact: true }).fill('https://wio.io/private/path?secret=123');
   await page.getByRole('button', { name: 'Save account', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
@@ -547,8 +547,8 @@ test('persists an account website and displays its favicon using only the hostna
   await expect(page.getByRole('tooltip').locator('.account-name img')).toHaveAttribute('src', 'https://icons.duckduckgo.com/ip3/wio.io.ico');
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
-  await expect(page.getByLabel('Website for account icon', { exact: true })).toHaveValue('https://wio.io/private/path?secret=123');
-  await page.getByLabel('Website for account icon', { exact: true }).fill('');
+  await expect(page.getByLabel('Website for icon', { exact: true })).toHaveValue('https://wio.io/private/path?secret=123');
+  await page.getByLabel('Website for icon', { exact: true }).fill('');
   await page.getByRole('button', { name: 'Save account', exact: true }).click();
   await expect(page.locator('.account-name-button img')).toHaveCount(0);
 });

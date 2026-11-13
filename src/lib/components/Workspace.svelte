@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, Position } from '#lib/domain/types.ts';
-  import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   import Modal from './Modal.svelte';
   import AccountForm from './AccountForm.svelte';
   import AssetForm from './AssetForm.svelte';
@@ -156,7 +155,7 @@
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.')} />
     </Modal>
   {:else if modal === 'account_detail' && currentAccount}
-    <Modal title={currentAccount.name} iconUrl={accountIconUrl(currentAccount.websiteUrl)} wide onclose={() => { modal = null; selectedAccount = undefined; }}>
+    <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>
       <HistoryChart title="Account value" snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} accountId={currentAccount.id} />
       <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} />
     </Modal>

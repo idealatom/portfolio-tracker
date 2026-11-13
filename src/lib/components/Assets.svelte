@@ -9,7 +9,6 @@
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
-  import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   import { assetCategory, assetLabels, attentionReason, availabilityLabels, estimateMoney, positionName, staleLabel } from './display';
 
   let { data, valuation, onselect, onadd, accountId, limit }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string; /** Compact overview list: top holdings by value, without filters. */ limit?: number } = $props();
@@ -168,7 +167,7 @@
     {#if hasFilters && rows.length}<button class="button text" onclick={clearFilters}>Clear filters</button>{/if}
     <div class="asset-filter-fields" class:expanded={filtersOpen}>
     <SearchSelect label="Asset type" hideLabel bind:value={types} placeholder="All types" options={Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))} />
-    {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />{/if}
+    {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
     <SearchSelect label="Valuation quality" hideLabel bind:value={qualities} placeholder="All statuses" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
     <SearchSelect label="Availability" hideLabel bind:value={availabilities} placeholder="All availability" options={Object.entries(availabilityLabels).filter(([key]) => key !== 'unknown').map(([value, label]) => ({ value, label }))} />
     </div>

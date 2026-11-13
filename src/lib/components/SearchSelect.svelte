@@ -7,7 +7,7 @@
   let { label, value = $bindable(), options, onchange, onquery, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue, sort = true }: {
     label: string;
     value: T;
-    options: { value: string; label: string; iconUrl?: string | null; chainId?: string; currency?: string; instrument?: Instrument }[];
+    options: { value: string; label: string; iconUrl?: string | null; website?: string | null; chainId?: string; currency?: string; instrument?: Instrument }[];
     onchange?: (value: T) => void;
     onquery?: (query: string) => void;
     disabled?: boolean;
@@ -39,14 +39,14 @@
 
 {#snippet optionIcon(option: typeof options[number])}
   {#if option.currency}<span class="select-currency-icon"><CurrencyFlags currency={option.currency} /></span>
-  {:else if option.iconUrl !== undefined || option.chainId || option.instrument}<EntityIcon url={option.iconUrl} chainId={option.chainId} instrument={option.instrument} label={option.instrument?.symbol || option.label} />{/if}
+  {:else if option.iconUrl !== undefined || option.website !== undefined || option.chainId || option.instrument}<EntityIcon url={option.iconUrl} website={option.website} chainId={option.chainId} instrument={option.instrument} label={option.instrument?.symbol || option.label} />{/if}
 {/snippet}
 
 <div class="search-select">
   <label for={id} class:sr-only={hideLabel}>{label}</label>
   <Combobox.Root {...rootProps} items={sorted} {disabled} allowDeselect={multiple} bind:open
     onOpenChange={(next) => { if (!next) query = ''; }}>
-    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency || !!selectedIcon.instrument)} class:has-reset={canReset}>
+    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || selectedIcon.website !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency || !!selectedIcon.instrument)} class:has-reset={canReset}>
       {#if selectedIcon}<span class="select-leading-icon">{@render optionIcon(selectedIcon)}</span>{/if}
       <Combobox.Input {id} bind:ref={input} {placeholder} aria-label={label} {required} autocomplete="off"
         onclick={() => open = true} oninput={(event) => { query = event.currentTarget.value; onquery?.(query); open = true; }}>

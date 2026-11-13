@@ -50,6 +50,8 @@ export interface Position {
   privateInstrument?: Instrument;
   iconUrl?: string | null;
   protocolIconUrl?: string | null;
+  /** Website whose favicon replaces the automatic icon of a manual position. */
+  websiteUrl?: string | null;
   name: string;
   assetType: AssetType;
   kind: 'standard' | 'bank_deposit' | 'defi';

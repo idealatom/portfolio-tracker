@@ -1,11 +1,27 @@
-export const iconOrigins = ['https://static.debank.com', 'https://assets.coingecko.com', 'https://coin-images.coingecko.com', 'https://tokens.1inch.io', 'https://icons.duckduckgo.com', 'https://images.financialmodelingprep.com'] as const;
+const duckDuckGo = 'https://icons.duckduckgo.com';
+const google = 'https://t1.gstatic.com';
+export const iconOrigins = ['https://static.debank.com', 'https://assets.coingecko.com', 'https://coin-images.coingecko.com', 'https://tokens.1inch.io', duckDuckGo, google, 'https://images.financialmodelingprep.com'] as const;
 
-export function accountIconUrl(websiteUrl: unknown): string | null {
+/** Hostname of an HTTPS website; only it is sent to the favicon services. */
+function websiteHost(websiteUrl: unknown): string | null {
   if (typeof websiteUrl !== 'string' || websiteUrl.length > 2048) return null;
   try {
     const url = new URL(websiteUrl);
-    return url.protocol === 'https:' && !url.username && !url.password ? `https://icons.duckduckgo.com/ip3/${encodeURIComponent(url.hostname)}.ico` : null;
+    return url.protocol === 'https:' && !url.username && !url.password ? url.hostname : null;
   } catch { return null; }
+}
+
+export const isWebsiteUrl = (value: unknown) => websiteHost(value) !== null;
+
+/** Favicon candidates for a website: DuckDuckGo first, Google for sites it does not know. */
+export function websiteIconUrls(websiteUrl: unknown): string[] {
+  const host = websiteHost(websiteUrl);
+  return host ? [`${duckDuckGo}/ip3/${encodeURIComponent(host)}.ico`, `${google}/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=${encodeURIComponent(`http://${host}`)}`] : [];
+}
+
+/** Favicon services answer unknown sites with a generic image instead of an error: 48 px from DuckDuckGo, a 16 px globe from Google. */
+export function isPlaceholderIcon(url: string, width: number, height: number) {
+  return url.startsWith(`${duckDuckGo}/`) ? width === 48 && height === 48 : url.startsWith(`${google}/`) && width <= 16;
 }
 
 export function safeIconUrl(value: string | null | undefined): string | null {
@@ -14,10 +30,4 @@ export function safeIconUrl(value: string | null | undefined): string | null {
     const url = new URL(value, 'https://static.debank.com');
     return url.protocol === 'https:' && !url.username && !url.password && iconOrigins.some((origin) => origin === url.origin) ? url.href : null;
   } catch { return null; }
-}
-
-/** A small uploaded icon stored with the position as a base64 PNG, JPEG or WebP data URL. */
-export const CUSTOM_ICON_MAX_LENGTH = 40_000;
-export function customIconUrl(value: string | null | undefined): string | null {
-  return typeof value === 'string' && value.length <= CUSTOM_ICON_MAX_LENGTH && /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/]+={0,2}$/i.test(value) ? value : null;
 }

@@ -122,3 +122,32 @@ test('updates the availability chart, lock list and active filter when a lock ex
   const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
   await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$35,600.00');
 });
+
+test('uses a website favicon for a manual asset and falls back past generic placeholders', async ({ page }) => {
+  const svg = (size: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="${size}" height="${size}" fill="teal"/></svg>`;
+  const requests: string[] = [];
+  // DuckDuckGo answers unknown sites with a 48 px placeholder and Google with a 16 px globe.
+  await page.route('https://icons.duckduckgo.com/**', route => { requests.push(route.request().url()); return route.fulfill({ contentType: 'image/svg+xml', body: svg(48) }); });
+  await page.route('https://t1.gstatic.com/**', route => { requests.push(route.request().url()); return route.fulfill({ contentType: 'image/svg+xml', body: svg(route.request().url().includes('ymtc.com') ? 64 : 16) }); });
+  await page.goto('/assets');
+  const row = page.locator('.asset-row:visible, .mobile-asset:visible').filter({ hasText: 'Unknown-date venture' });
+  await expect(row.locator('.entity-icon').first()).toHaveText('UN');
+  const edit = async (website: string) => {
+    await row.getByRole('button', { name: 'Unknown-date venture' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Edit position', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('More options', { exact: true }).click();
+    await dialog.getByLabel('Website for icon', { exact: true }).fill(website);
+    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await edit('https://ymtc.com/en/about?ref=private');
+  await expect(row.locator('.asset-icon img').first()).toHaveAttribute('src', 'https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=http%3A%2F%2Fymtc.com');
+  expect(requests.some(url => url === 'https://icons.duckduckgo.com/ip3/ymtc.com.ico')).toBe(true);
+  expect(requests.every(url => !url.includes('private') && !url.includes('about'))).toBe(true);
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions.find((p: Position) => p.name === 'Unknown-date venture'));
+  expect(saved.websiteUrl).toBe('https://ymtc.com/en/about?ref=private');
+  await edit('https://unknown.example');
+  await expect(row.locator('.asset-icon img')).toHaveCount(0);
+  await expect(row.locator('.entity-icon').first()).toHaveText('UN');
+});

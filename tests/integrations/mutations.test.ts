@@ -63,13 +63,12 @@ describe('shared mutations', () => {
     expect(updated).toMatchObject({ observedAt: now, priceObservedAt: now, stale: false });
   });
 
-  it('stores a small uploaded icon on a manual position and rejects other data URLs', () => {
+  it('saves a website for a manual asset icon and rejects unsafe addresses', () => {
     const original = state();
     const position: Position = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'Pre-IPO', assetType: 'private', kind: 'standard', direction: 'asset', quantity: null, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: '1', chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 };
-    const icon = 'data:image/png;base64,iVBORw0KGgo=';
-    expect(applyMutation(original, 'save_position', { position: { ...position, iconUrl: icon } }, owner, now).state.positions[0].iconUrl).toBe(icon);
-    for (const iconUrl of ['data:image/svg+xml;base64,PHN2Zz4=', 'https://untrusted.example/logo.png', `data:image/png;base64,${'A'.repeat(40_000)}`]) {
-      expect(() => applyMutation(original, 'save_position', { position: { ...position, iconUrl } }, owner, now)).toThrow();
+    expect(applyMutation(original, 'save_position', { position: { ...position, websiteUrl: 'https://ymtc.com' } }, owner, now).state.positions[0].websiteUrl).toBe('https://ymtc.com');
+    for (const websiteUrl of ['http://ymtc.com', 'javascript:alert(1)', 'https://user:secret@ymtc.com']) {
+      expect(() => applyMutation(original, 'save_position', { position: { ...position, websiteUrl } }, owner, now)).toThrow();
     }
   });
 

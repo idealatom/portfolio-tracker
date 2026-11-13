@@ -8,8 +8,7 @@
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
-  import { accountIconUrl, customIconUrl } from '#lib/shared/icon-origins.ts';
-  import AssetIcon from './AssetIcon.svelte';
+  import WebsiteIconField from './WebsiteIconField.svelte';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
@@ -38,7 +37,7 @@
   let coin = $state(initial.position?.instrumentId ? `instrument:${initial.position.instrumentId}` : popularCoins.some(item => item.id === initial.position?.privateInstrument?.providerId) && initial.position?.privateInstrument?.provider === 'coingecko' ? initial.position!.privateInstrument!.providerId! : initial.position ? 'custom' : '');
   const startedLocked = !!initial.position && (!!initial.position.unlockAt || !!initial.position.locked);
   const started = initial.position;
-  const accountOptions = untrack(() => data.accounts).filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }));
+  const accountOptions = untrack(() => data.accounts).filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }));
   let typeValue = $derived(draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : assetCategory(draft.assetType));
   let cash = $derived(draft.assetType === 'cash' || draft.kind === 'bank_deposit');
   let isCrypto = $derived(draft.assetType === 'crypto' && draft.kind === 'standard');
@@ -148,30 +147,6 @@
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
   }
 
-  let iconError = $state('');
-  /** Scales an uploaded logo into a small square data URL stored with the position. */
-  async function uploadIcon(input: HTMLInputElement) {
-    const file = input.files?.[0];
-    input.value = '';
-    iconError = '';
-    if (!file) return;
-    if (!/^image\/(?:png|jpeg|webp|svg\+xml)$/.test(file.type) || file.size > 5_000_000) { iconError = 'Choose a PNG, JPEG, WebP or SVG image under 5 MB.'; return; }
-    try {
-      const source = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
-      const image = new Image();
-      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = source; });
-      const size = 96;
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = size;
-      const scale = Math.min(size / (image.naturalWidth || size), size / (image.naturalHeight || size));
-      const [width, height] = [(image.naturalWidth || size) * scale, (image.naturalHeight || size) * scale];
-      canvas.getContext('2d')!.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
-      const url = [canvas.toDataURL('image/png'), canvas.toDataURL('image/webp', 0.9)].find(value => customIconUrl(value));
-      if (!url) throw new Error('too large');
-      draft.iconUrl = url;
-    } catch { iconError = 'This image could not be used. Try a smaller PNG or JPEG file.'; }
-  }
-
   function fallbackName() {
     if (cash) return `${draft.currency.toUpperCase().trim()} ${draft.kind === 'bank_deposit' ? 'deposit' : 'cash'}`;
     return selectedInstrument?.name ?? knownCoin?.name ?? '';
@@ -191,7 +166,7 @@
     const observedAt = checkedAt(checkedOn);
     // A manually valued stock records an exchange identity only when one is entered.
     const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
-    const next: Position = { ...draft, name, currency: draft.currency.toUpperCase().trim(), observedAt, priceObservedAt: observedAt, locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
+    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), observedAt, priceObservedAt: observedAt, locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The position could not be saved.'; }
@@ -331,16 +306,7 @@
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
       {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /><small>The day this value was last confirmed. Defaults to today.</small></label>{/if}
-      <div class="icon-field">
-        <span class="icon-label">Icon</span>
-        <div class="icon-row">
-          <AssetIcon position={draft} instrument={draft.privateInstrument ?? selectedInstrument} />
-          <label class="button secondary small icon-upload">{draft.iconUrl ? 'Replace image' : 'Upload image'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange={(event) => uploadIcon(event.currentTarget)} /></label>
-          {#if draft.iconUrl}<button type="button" class="text-link" onclick={() => draft.iconUrl = null}>Use automatic icon</button>{/if}
-        </div>
-        <small>Optional. Replaces the automatic logo, for example for a pre-IPO company. Stored with this asset.</small>
-        {#if iconError}<p class="form-error" role="alert">{iconError}</p>{/if}
-      </div>
+      {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
       <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional context for this observation"></textarea></label>
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
     </div>
@@ -372,13 +338,6 @@
   .terms-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .terms-group legend { font-size: 12px; font-weight: 650; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 0; margin-bottom: 10px; }
   .check-label small { display: block; width: 100%; color: var(--muted); }
-  .icon-field { display: flex; flex-direction: column; gap: 6px; }
-  .icon-label { font-size: 13px; font-weight: 550; color: var(--ink); }
-  .icon-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .icon-field small { color: var(--muted); font-size: 12px; }
-  .icon-upload { position: relative; overflow: hidden; cursor: pointer; }
-  .icon-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; min-height: 0; }
-  .icon-upload:has(input:focus-visible) { outline: 3px solid #42a99b; outline-offset: 2px; }
   .check-label:has(small) { flex-wrap: wrap; row-gap: 0; }
   @media (max-width: 680px) {
     .type-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); }

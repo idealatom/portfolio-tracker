@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, positionName, startOfYear } from '../../src/lib/components/display';
 import type { ValuedItem } from '../../src/lib/domain/types';
+import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import type { ValuationGroup } from '../../src/lib/domain/types';
 
 it('defaults to 24-hour time and respects the chosen clock and timezone including DST', () => {
@@ -65,4 +66,17 @@ it('says why an item needs attention and names protocol-only DeFi positions', ()
   expect(attentionReason({ ...item, valueUsd: null }, undefined, now)).toBe('Missing valuation');
   expect(positionName({ name: 'DeFi position', kind: 'defi', protocol: 'Aave V3' })).toBe('Aave V3');
   expect(positionName({ name: 'WBTC', kind: 'defi', protocol: 'Aave V3' })).toBe('WBTC');
+});
+
+it('looks up a website icon by hostname only and skips the services\' generic placeholders', () => {
+  const [duckDuckGo, google] = websiteIconUrls('https://www.ymtc.com/en/about?ref=secret');
+  expect(duckDuckGo).toBe('https://icons.duckduckgo.com/ip3/www.ymtc.com.ico');
+  expect(google).toBe('https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&size=64&url=http%3A%2F%2Fwww.ymtc.com');
+  expect([duckDuckGo, google].map(url => safeIconUrl(url))).toEqual([duckDuckGo, google]);
+  expect(websiteIconUrls('http://ymtc.com')).toEqual([]);
+  expect(isPlaceholderIcon(duckDuckGo, 48, 48)).toBe(true);
+  expect(isPlaceholderIcon(duckDuckGo, 16, 16)).toBe(false);
+  expect(isPlaceholderIcon(google, 16, 16)).toBe(true);
+  expect(isPlaceholderIcon(google, 48, 48)).toBe(false);
+  expect(isPlaceholderIcon('https://static.debank.com/logo.png', 48, 48)).toBe(false);
 });
