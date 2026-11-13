@@ -8,7 +8,8 @@
   import HistoryChart from './HistoryChart.svelte';
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { attentionReason, availabilityLabels, classLabels, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
+  import SearchSelect from './SearchSelect.svelte';
+  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
   let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
@@ -25,6 +26,21 @@
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
+  // The chart shows the whole portfolio, one category or one account; saved history keeps totals for each.
+  let chartScope = $state('all');
+  let categoryGroups = $derived([...combineStockGroups(groupValuation(valuation, 'category'))].sort((a, b) => Number(b.valueUsd) - Number(a.valueUsd)));
+  let netWorthTitle = $derived(valuation.quality === 'partial' ? 'Valued portion of portfolio' : 'Net worth');
+  let scopeOptions = $derived([
+    { value: 'all', label: netWorthTitle },
+    ...categoryGroups.map(group => ({ value: `category:${group.key}`, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label, type: group.key })),
+    ...[...activeAccounts].sort((a, b) => Number(accountAllocation.find(group => group.key === b.id)?.valueUsd ?? 0) - Number(accountAllocation.find(group => group.key === a.id)?.valueUsd ?? 0))
+      .map(account => ({ value: `account:${account.id}`, label: account.name, website: account.websiteUrl ?? null }))
+  ]);
+  let selectedScope = $derived(scopeOptions.find(option => option.value === chartScope) ?? scopeOptions[0]);
+  let scopeCategory = $derived(selectedScope.value.startsWith('category:') ? selectedScope.value.slice(9) : 'all');
+  let scopeAccount = $derived(selectedScope.value.startsWith('account:') ? selectedScope.value.slice(8) : undefined);
+  let scopeGroup = $derived(scopeAccount ? accountAllocation.find(group => group.key === scopeAccount) : scopeCategory !== 'all' ? categoryGroups.find(group => group.key === scopeCategory) : undefined);
+  let headline = $derived(selectedScope.value === 'all' ? valuation : scopeGroup ?? { valueUsd: '0' });
   let attention = $derived(valuation.items.filter(item => needsAttention(item)).map(item => ({ item, position: data.positions.find(position => position.id === item.positionId) })));
 
   function review(item: PortfolioValuation['items'][number]) {
@@ -40,8 +56,9 @@
     <button class="button primary" onclick={activeAccounts.length ? onaddasset : onaddaccount}>{activeAccounts.length ? 'Add your first asset' : 'Add your first account'}</button>
   </section>
 {:else}
-  <HistoryChart hero title={valuation.quality === 'partial' ? 'Valued portion of portfolio' : 'Net worth'} current={valuation} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
-    {#snippet meta()}{#if valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
+  <HistoryChart hero title={selectedScope.label} current={headline} category={scopeCategory} accountId={scopeAccount} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
+    {#snippet scope()}<div class="chart-scope"><SearchSelect label="Show" hideLabel sort={false} bind:value={chartScope} options={scopeOptions} /></div>{/snippet}
+    {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
         <div><dt>Assets</dt><dd>{estimateMoney(valuation.assetsUsd, valuation)}</dd></div>

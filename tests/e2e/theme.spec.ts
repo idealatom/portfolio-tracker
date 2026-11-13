@@ -70,7 +70,7 @@ test('follows the system colour scheme under Auto and keeps every page readable 
   await expect.poll(() => rootBackground(page)).toBe(dark);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
 
-  for (const path of ['/', '/assets', '/accounts', '/history', '/settings']) {
+  for (const path of ['/', '/assets', '/accounts', '/settings']) {
     await page.goto(path);
     await expect(page.locator('main h1')).toBeVisible();
     expect(await lowContrastText(page), path).toEqual([]);

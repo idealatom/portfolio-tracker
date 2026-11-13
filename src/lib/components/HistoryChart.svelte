@@ -3,15 +3,15 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { assetLabels, combineStockGroups, dateTime, estimateMoney, signedMoney, startOfYear } from './display';
-  import SearchSelect from './SearchSelect.svelte';
+  import { combineStockGroups, dateTime, estimateMoney, signedMoney, startOfYear } from './display';
   import { theme } from '#lib/client/theme.svelte.ts';
-  let { snapshots, settings, detailed = false, positionId, accountId, historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, meta, footer }: {
+  let { snapshots, settings, positionId, accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
     snapshots: Snapshot[];
     settings: PortfolioSettings;
-    detailed?: boolean;
     positionId?: string;
     accountId?: string;
+    /** History category key, or 'all' for the whole portfolio. */
+    category?: string;
     historyStartedAt?: string | null;
     onrange?: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
     /** Small heading above the headline value. */
@@ -20,13 +20,14 @@
     current?: { valueUsd: string | null } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
     /** Larger headline and chart for the overview. */
     hero?: boolean;
+    /** Replaces the small heading, e.g. with a picker for what the chart shows. */
+    scope?: Snippet;
     meta?: Snippet;
     footer?: Snippet;
   } = $props();
   let container: HTMLDivElement;
   let chart = $state<ECharts | null>(null);
   let period = $state('30D');
-  let category = $state('all');
   let from = $state('');
   let to = $state('');
   let historyLoading = $state(false);
@@ -164,7 +165,7 @@
 <section class="chart-panel" class:hero>
   <div class="chart-head">
     <div class="chart-headline">
-      <span class="eyebrow">{title}</span>
+      {#if scope}{@render scope()}{:else}<span class="eyebrow">{title}</span>{/if}
       {#if headline}<div class="chart-value">{estimateMoney(headline.valueUsd, headline)}</div>{/if}
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
@@ -177,11 +178,10 @@
     <div class="periods" role="group" aria-label="History period">{#each periods as value}<button type="button" class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
-  {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<SearchSelect label="Historical category" bind:value={category} options={[{ value: 'all', label: 'All categories' }, ...Object.entries(assetLabels).map(([value, label]) => ({ value, label }))]} />{/if}{#if period === 'CUSTOM'}<label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label>{/if}</div>{/if}
+  {#if period === 'CUSTOM'}<div class="chart-filters"><label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label></div>{/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
   {@render footer?.()}
-  {#if detailed && points.length}<details class="history-values"><summary>View saved values</summary><div class="table-scroll"><table><thead><tr><th>Observed at</th><th>Value</th><th>Quality</th><th>Reason</th></tr></thead><tbody>{#each [...points].reverse() as point}<tr><td>{dateTime(point.timestamp, settings)}</td><td>{estimateMoney(point.unavailable ? null : point.valueUsd, point)}</td><td>{point.quality}{point.carryOnly ? ' · Carried forward' : ''}</td><td>{point.reason.replaceAll('_', ' ')}</td></tr>{/each}</tbody></table></div></details>{/if}
 </section>
 
 <style>

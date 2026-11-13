@@ -167,11 +167,11 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
   await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200.00');
-  await page.goto('/history');
-  await page.getByRole('combobox', { name: 'Historical category', exact: true }).fill('Stocks');
+  await page.getByRole('combobox', { name: 'Show', exact: true }).click();
   await page.getByRole('option', { name: 'Stocks', exact: true }).click();
-  await page.getByText('View saved values', { exact: true }).click();
-  await expect(page.locator('.history-values tbody tr td:nth-child(2)')).toHaveText(['$220.00', '$200.00']);
+  await expect(page.locator('.chart-value')).toHaveText('$200.00');
+  await expect(page.locator('.chart-change strong')).toContainText('$20.00');
+  await expect(page.locator('.change-percent')).toHaveText('+10.00%');
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots[0].summaries.categories.map((group: { key: string }) => group.key))).toEqual(['equity', 'fund', 'cash']);
 });
 
@@ -404,7 +404,11 @@ test('tiny allocation slices retain their actual area and have interactive legen
     return count;
   });
   expect(purplePixels).toBeLessThan(3);
-  await panel.getByRole('button', { name: /Private investments/ }).focus();
+  // A page scroll closes the tooltip, so history finishes loading and the row is in view before the keyboard steps.
+  await expect(page.locator('.chart-wrap')).toHaveAttribute('aria-busy', 'false');
+  const privateRow = panel.getByRole('button', { name: /Private investments/ });
+  await privateRow.evaluate(row => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await privateRow.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('tooltip')).toContainText('Private investments');

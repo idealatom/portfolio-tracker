@@ -36,10 +36,17 @@ async function addAccount(page: Page, name = 'Everyday bank') {
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
 }
 
-async function addCash(page: Page, name: string, amount: string, currency = 'USD') {
+/** Saved portfolio totals in the demo history, oldest first. */
+const savedValues = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots.map((snapshot: { valueUsd: string }) => Number(snapshot.valueUsd)));
+
+async function addCash(page: Page, name: string, amount: string, currency = 'USD', account?: string) {
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
+  if (account) {
+    await dialog.getByRole('combobox', { name: 'Account', exact: true }).fill(account);
+    await page.getByRole('option', { name: account, exact: true }).click();
+  }
   await dialog.getByLabel('Asset name', { exact: true }).fill(name);
   await dialog.getByLabel('Currency', { exact: true }).fill(currency);
   await page.getByRole('option', { name: new RegExp(`^${currency} ·`) }).click();
@@ -243,7 +250,7 @@ test('empty overview leads directly to the first account', async ({ page }, test
 test('history explains an empty date range and recovers from reversed dates', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'History reserve', '100');
-  await page.goto('/history');
+  await page.goto('/');
   await page.getByRole('button', { name: 'Custom', exact: true }).click();
   await page.getByLabel('From', { exact: true }).fill('2000-01-02');
   await page.getByLabel('To', { exact: true }).fill('2000-01-01');
@@ -252,8 +259,24 @@ test('history explains an empty date range and recovers from reversed dates', as
   await expect(page.getByText('No observations in this range', { exact: true })).toBeVisible();
   await expect(page.getByText('No history yet', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'ALL', exact: true }).click();
-  await page.getByText('View saved values', { exact: true }).click();
-  await expect(page.getByRole('table')).toContainText('$100.00');
+  await expect(page.locator('.chart-empty')).toHaveCount(0);
+});
+
+test('the old History page opens the overview, whose chart can show one account', async ({ page }) => {
+  await addAccount(page);
+  await addAccount(page, 'Second bank');
+  await addCash(page, 'Account reserve', '300', 'USD', 'Everyday bank');
+  await addCash(page, 'Second reserve', '50', 'USD', 'Second bank');
+  await page.goto('/history');
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('link', { name: 'History' })).toHaveCount(0);
+  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await page.getByRole('combobox', { name: 'Show', exact: true }).click();
+  await page.getByRole('option', { name: 'Second bank', exact: true }).click();
+  await expect(page.locator('.chart-value')).toHaveText('$50.00');
+  await expect(page.locator('.chart-empty')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reset show', exact: true }).click();
+  await expect(page.locator('.chart-value')).toHaveText('$350.00');
 });
 
 test('manual balance is saved, survives reload, and appears in immutable history', async ({ page }, testInfo) => {
@@ -264,9 +287,7 @@ test('manual balance is saved, survives reload, and appears in immutable history
   await page.reload();
   await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview.png'), fullPage: true });
-  await page.goto('/history');
-  await page.getByText('View saved values', { exact: true }).click();
-  await expect(page.getByRole('table')).toContainText('$1,234.56');
+  expect(await savedValues(page)).toContain(1234.56);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -329,11 +350,7 @@ test('editing and closing a balance preserves its recorded history', async ({ pa
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
   await expect(page.getByText('Emergency fund', { exact: true }).filter({ visible: true }).first()).toBeVisible();
-  await page.goto('/history');
-  await page.getByText('View saved values', { exact: true }).click();
-  await expect(page.getByRole('table')).toContainText('$100.00');
-  await expect(page.getByRole('table')).toContainText('$250.00');
-  await expect(page.getByRole('table')).toContainText('$0.00');
+  expect(await savedValues(page)).toEqual(expect.arrayContaining([100, 250, 0]));
 });
 
 test('JSON backup restores into a separate empty browser session', async ({ page, context }) => {
@@ -352,9 +369,7 @@ test('JSON backup restores into a separate empty browser session', async ({ page
   await expect(fresh.getByText('Import completed.', { exact: true })).toBeVisible();
   await fresh.goto('/');
   await expect(fresh.getByText('$987.65', { exact: true }).first()).toBeVisible();
-  await fresh.goto('/history');
-  await fresh.getByText('View saved values', { exact: true }).click();
-  await expect(fresh.getByRole('table')).toContainText('$987.65');
+  expect(await savedValues(fresh)).toContain(987.65);
 });
 
 test('CSV duplicate preview requires selecting rows and appends only selected positions', async ({ page }, testInfo) => {
@@ -422,7 +437,7 @@ test('archiving and restoring an account changes only the current composition', 
   await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
   await page.goto('/');
   await expect(page.getByText('$500.00', { exact: true }).first()).toBeVisible();
-  await page.goto('/history');
+  await page.goto('/');
   await expect(page.locator('.chart-change strong')).toBeVisible();
   await expect(page.locator('.change-percent')).toHaveCount(0);
 });

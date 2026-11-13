@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, Position } from '#lib/domain/types.ts';
   import Modal from './Modal.svelte';
@@ -20,7 +21,6 @@
     { id: 'overview', label: 'Overview', href: '/', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
     { id: 'assets', label: 'Assets', href: '/assets', icon: 'M4 21V11h4v10M10 21V3h4v18M16 21V7h4v14' },
     { id: 'accounts', label: 'Accounts', href: '/accounts', icon: 'M3 7h18v14H3zM3 7l9-4 9 4M7 11v6M12 11v6M17 11v6' },
-    { id: 'history', label: 'History', href: '/history', icon: 'M3 12a9 9 0 1 0 3-6M3 3v6h6M12 7v5l3 2' },
     { id: 'settings', label: 'Settings', href: '/settings', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' }
   ];
   let modal = $state<'account' | 'asset' | 'detail' | 'account_detail' | null>(null);
@@ -44,6 +44,9 @@
     modal = null; editingAccount = undefined; editingPosition = undefined; selectedAccount = undefined; selectedPosition = undefined;
     portfolio.notice = ''; error = '';
   });
+
+  // History now lives on the overview chart; old links still land there.
+  $effect(() => { if (section === 'history') void goto('/', { replaceState: true }); });
 
   onMount(() => {
     const update = () => offline = !navigator.onLine;
@@ -131,8 +134,6 @@
               onselect={showAccount}
               onarchive={(account) => account.archived ? mutate('save_account', { account: { ...account, archived: false } }) : mutate('archive_account', { id: account.id, version: account.version })}
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
-          {:else if active.id === 'history'}
-            <HistoryChart snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} detailed />
           {:else}
             <Settings />
           {/if}
