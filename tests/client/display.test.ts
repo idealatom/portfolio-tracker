@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { calendarDate, checkedAt, combineStockGroups, dateTime, localDay } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, positionName, startOfYear } from '../../src/lib/components/display';
+import type { ValuedItem } from '../../src/lib/domain/types';
 import type { ValuationGroup } from '../../src/lib/domain/types';
 
 it('defaults to 24-hour time and respects the chosen clock and timezone including DST', () => {
@@ -44,4 +45,24 @@ it('turns a checked-on day into an instant without losing an unchanged original'
   const past = checkedAt('2025-03-10');
   expect(localDay(past)).toBe('2025-03-10');
   expect(new Date(past).getHours()).toBe(12);
+});
+
+it('starts year to date at local midnight on 1 January in the chosen time zone', () => {
+  const now = Date.parse('2026-11-13T12:00:00Z');
+  expect(new Date(startOfYear('UTC', now)).toISOString()).toBe('2026-01-01T00:00:00.000Z');
+  expect(new Date(startOfYear('Asia/Dubai', now)).toISOString()).toBe('2025-12-31T20:00:00.000Z');
+  expect(new Date(startOfYear('America/New_York', now)).toISOString()).toBe('2026-01-01T05:00:00.000Z');
+  // 31 December 21:00 UTC is already the new year in Dubai.
+  expect(new Date(startOfYear('Asia/Dubai', Date.parse('2026-12-31T21:00:00Z'))).toISOString()).toBe('2026-12-31T20:00:00.000Z');
+});
+
+it('says why an item needs attention and names protocol-only DeFi positions', () => {
+  const now = Date.parse('2026-11-13T12:00:00Z');
+  const item = { valueUsd: '35000', stale: true, source: 'manual', observedAt: '2026-10-21T12:00:00Z', priceObservedAt: '2026-10-21T12:00:00Z' } as ValuedItem;
+  expect(attentionReason(item, undefined, now)).toBe('Value confirmed 23 days ago');
+  expect(attentionReason({ ...item, source: 'debank' }, { stale: true, source: 'debank' }, now)).toBe('Not in the latest DeBank sync');
+  expect(attentionReason({ ...item, stale: false }, undefined, now)).toBe('Balance confirmed 23 days ago');
+  expect(attentionReason({ ...item, valueUsd: null }, undefined, now)).toBe('Missing valuation');
+  expect(positionName({ name: 'DeFi position', kind: 'defi', protocol: 'Aave V3' })).toBe('Aave V3');
+  expect(positionName({ name: 'WBTC', kind: 'defi', protocol: 'Aave V3' })).toBe('WBTC');
 });

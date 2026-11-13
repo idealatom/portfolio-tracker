@@ -3,7 +3,7 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { assetLabels, combineStockGroups, dateTime, estimateMoney, signedMoney } from './display';
+  import { assetLabels, combineStockGroups, dateTime, estimateMoney, signedMoney, startOfYear } from './display';
   import SearchSelect from './SearchSelect.svelte';
   let { snapshots, settings, detailed = false, positionId, accountId, historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, meta, footer }: {
     snapshots: Snapshot[];
@@ -33,11 +33,16 @@
   let loadedSnapshots = $state<Snapshot[] | null>(null);
   let invalidRange = $derived(period === 'CUSTOM' && !!from && !!to && from > to);
   type HistoryPoint = Snapshot & { unavailable?: boolean };
-  const periods = ['1D', '7D', '30D', '90D', '1Y', 'ALL', 'CUSTOM'];
+  const periods = ['1D', '7D', '30D', '90D', 'YTD', '1Y', 'ALL', 'CUSTOM'];
   const periodDays: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
-  const periodLabels: Record<string, string> = { '1D': 'past 24 hours', '7D': 'past 7 days', '30D': 'past 30 days', '90D': 'past 90 days', '1Y': 'past year', ALL: 'all time', CUSTOM: 'selected range' };
+  const periodLabels: Record<string, string> = { '1D': 'past 24 hours', '7D': 'past 7 days', '30D': 'past 30 days', '90D': 'past 90 days', YTD: 'year to date', '1Y': 'past year', ALL: 'all time', CUSTOM: 'selected range' };
+  /** Start of a preset period in epoch milliseconds; null means from the first observation. */
+  function periodStart(value: string, now = Date.now()) {
+    if (value === 'YTD') return startOfYear(settings.timezone || 'UTC', now);
+    return periodDays[value] ? now - periodDays[value] * 86400000 : null;
+  }
   let points = $derived.by(() => {
-    const cutoff = period === 'CUSTOM' ? (from ? new Date(from + 'T00:00:00Z').getTime() : 0) : periodDays[period] ? Date.now() - periodDays[period] * 86400000 : 0;
+    const cutoff = period === 'CUSTOM' ? (from ? new Date(from + 'T00:00:00Z').getTime() : 0) : periodStart(period) ?? 0;
     const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').getTime() : Infinity;
     return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= cutoff && Date.parse(point.timestamp) <= end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
       if (positionId) {
@@ -66,7 +71,8 @@
     historyLoading = false;
     historyError = '';
     if (invalidRange) return;
-    const start = period === 'CUSTOM' ? from ? new Date(from + 'T00:00:00Z').toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z' : periodDays[period] ? new Date(Date.now() - periodDays[period] * 86400000).toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z';
+    const preset = period === 'CUSTOM' ? null : periodStart(period);
+    const start = period === 'CUSTOM' ? from ? new Date(from + 'T00:00:00Z').toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z' : preset !== null ? new Date(preset).toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z';
     const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').toISOString() : new Date().toISOString();
     const details = !!positionId;
     if (!onrange || start > end) return;

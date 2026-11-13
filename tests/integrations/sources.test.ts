@@ -52,6 +52,31 @@ describe('protocol token holdings', () => {
   });
 });
 
+describe('lending protocol components', () => {
+  const wbtc = `0x${'2'.repeat(40)}`;
+  const usdc = `0x${'3'.repeat(40)}`;
+  // Reduced from the Aave V3 lending markup captured on 2026-11-13; balances and addresses are synthetic.
+  const lendingRow = (contract: string, symbol: string, balance: string, value: string) => `<div class="table_contentRow__test"><div><span><div class="tokenIcons"><div><img src="https://static.debank.com/image/eth_token/logo_url/${contract}/logo.png"></div></div><div><a href="/token/eth/${contract}">${symbol}</a></div></span></div><div><span><div>${balance} <a href="/token/eth/${contract}">${symbol}</a> </div></span></div><div><span>${value}</span></div></div>`;
+  const lendingTable = (side: string, rows: string) => `<div><div class="table_header__test"><div><span>${side}</span></div><div><span>Balance</span></div><div><span>USD Value</span></div></div><div class="table_content__test">${rows}</div></div>`;
+  const aave = (total: string, tables: string) => `<div class="Project_project__test"><div id="aave3" class="ProjectTitle_projectTitle__test"><img src="https://static.debank.com/image/project/logo_url/aave3/logo.png"><div class="ProjectTitle_name__test"><span>Aave V3</span></div><div class="projectTitle-number">${total}</div></div><div class="Panel_container__test"><div class="Panel_panelHead__test"><div class="BookMark_bookmark__test">Lending</div></div><div class="Panel_card__test">${tables}</div></div></div>`;
+
+  it('splits supplied and borrowed tokens into an asset and a liability that add up to the protocol total', () => {
+    const html = aave('$40', lendingTable('Supplied', lendingRow(wbtc, 'WBTC', '0.5', '$50.00')) + lendingTable('Borrowed', lendingRow(usdc, 'USDC', '10.0036', '$10.00')));
+    const result = parseDeBank(page('$40.00', '', html), address, fetchedAt);
+    expect(result.positions).toEqual([
+      expect.objectContaining({ source_id: `protocol:aave3:supply:eth:${wbtc}`, name: 'WBTC', symbol: 'WBTC', chain_id: '1', contract_address: wbtc, protocol: 'Aave V3', pool: 'Supplied', value_usd: '50', quantity: '0.5', icon_url: `https://static.debank.com/image/eth_token/logo_url/${wbtc}/logo.png`, protocol_icon_url: 'https://static.debank.com/image/project/logo_url/aave3/logo.png' }),
+      expect.objectContaining({ source_id: `protocol:aave3:debt:eth:${usdc}`, name: 'USDC', contract_address: usdc, protocol: 'Aave V3', pool: 'Borrowed', value_usd: '-10', quantity: '10.0036' })
+    ]);
+    expect(result.reconciliation_delta).toBe('0');
+  });
+
+  it('keeps one net position named after the protocol when the components do not add up', () => {
+    const html = aave('$45', lendingTable('Supplied', lendingRow(wbtc, 'WBTC', '0.5', '$50.00')) + lendingTable('Borrowed', lendingRow(usdc, 'USDC', '10', '$10.00')));
+    const result = parseDeBank(page('$45.00', '', html), address, fetchedAt);
+    expect(result.positions).toEqual([expect.objectContaining({ source_id: 'protocol:aave3', name: 'Aave V3', symbol: null, contract_address: null, pool: 'Lending', value_usd: '45', icon_url: null, chain_id: '1' })]);
+  });
+});
+
 describe('Frankfurter adapter', () => {
   it('normalizes USD-per-unit rates, preserves data dates, filters unsupported and duplicate codes', async () => {
     const requests: string[] = [];

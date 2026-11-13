@@ -55,6 +55,24 @@ describe('shared mutations', () => {
     expect(updated.version).toBe(2);
   });
 
+  it('confirms a hand-entered total as current, which clears its stale status', () => {
+    const original = state();
+    const position: Position = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'Pre-IPO', assetType: 'private', kind: 'standard', direction: 'asset', quantity: null, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: '35000', chainId: null, protocol: null, pool: null, observedAt: '2026-01-01T00:00:00Z', priceObservedAt: '2026-01-01T00:00:00Z', observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+    original.positions.push(position);
+    const updated = applyMutation(original, 'confirm_position', { id: position.id, version: 1 }, owner, now).state.positions[0];
+    expect(updated).toMatchObject({ observedAt: now, priceObservedAt: now, stale: false });
+  });
+
+  it('stores a small uploaded icon on a manual position and rejects other data URLs', () => {
+    const original = state();
+    const position: Position = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'Pre-IPO', assetType: 'private', kind: 'standard', direction: 'asset', quantity: null, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: '1', chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 };
+    const icon = 'data:image/png;base64,iVBORw0KGgo=';
+    expect(applyMutation(original, 'save_position', { position: { ...position, iconUrl: icon } }, owner, now).state.positions[0].iconUrl).toBe(icon);
+    for (const iconUrl of ['data:image/svg+xml;base64,PHN2Zz4=', 'https://untrusted.example/logo.png', `data:image/png;base64,${'A'.repeat(40_000)}`]) {
+      expect(() => applyMutation(original, 'save_position', { position: { ...position, iconUrl } }, owner, now)).toThrow();
+    }
+  });
+
   it('does not label an edited manual total as an automatic source observation', () => {
     const data = state();
     data.accounts[0] = { ...account, kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: '2026-10-01T00:00:00Z' };

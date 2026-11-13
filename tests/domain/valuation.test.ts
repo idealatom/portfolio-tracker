@@ -163,6 +163,15 @@ describe('portfolio valuation', () => {
     expect(value.items.find(item => item.kind === 'unallocated')?.valueUsd).toBe('100');
   });
 
+  it('asks for a weekly check of hand-entered values but a quarterly one for private investments', () => {
+    const entered = '2026-09-01T00:00:00Z';
+    const manual: Position = { ...position, instrumentId: null, assetType: 'other', quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '100', observedAt: entered, priceObservedAt: entered };
+    const result = evaluatePortfolio(state([manual, { ...manual, id: 'private', assetType: 'private' }]), now);
+    expect(result.items.find(item => item.positionId === 'p')?.stale).toBe(true);
+    expect(result.items.find(item => item.positionId === 'private')?.stale).toBe(false);
+    expect(evaluatePortfolio(state([{ ...manual, assetType: 'private' }]), '2026-12-01T00:00:00Z').items[0].stale).toBe(true);
+  });
+
   it('marks carried automatic values stale while allowing a weekend last close', () => {
     const data = state([{ ...position, valuationMode: 'market', manualUnitPrice: null }]);
     data.quotes = [{ ...fx('USD', '70'), kind: 'realtime', instrumentId: 'i', observedAt: '2026-10-01T20:00:00Z' }];

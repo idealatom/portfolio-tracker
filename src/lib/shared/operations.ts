@@ -92,6 +92,8 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const position = existing(state.positions);
       if (position.source !== 'manual' || position.closed) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
       position.observedAt = now;
+      // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
+      if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total') position.priceObservedAt = now;
       position.stale = false;
       break;
     }

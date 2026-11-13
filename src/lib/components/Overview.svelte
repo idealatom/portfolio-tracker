@@ -7,7 +7,7 @@
   import HistoryChart from './HistoryChart.svelte';
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { assetLabels, availabilityLabels, combineStockGroups, estimateMoney, qualityLabel } from './display';
+  import { assetLabels, attentionReason, availabilityLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
   let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onrange }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
@@ -23,7 +23,7 @@
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
-  let attention = $derived(valuation.items.filter((item) => item.includedInTotal && (item.valueUsd === null || item.stale || item.source === 'manual' && item.observedAt && Date.now() - Date.parse(item.observedAt) > 7 * 86400000)));
+  let attention = $derived(valuation.items.filter(item => needsAttention(item)).map(item => ({ item, position: data.positions.find(position => position.id === item.positionId) })));
   const partialNote = 'This is a partial valuation, not a lower bound. An unvalued liability could reduce the total.';
 
   function review(item: PortfolioValuation['items'][number]) {
@@ -56,12 +56,12 @@
 
   {#if attention.length}
     <section class="attention-panel">
-      <div class="attention-intro"><span class="attention-icon" aria-hidden="true">!</span><div><h2>Worth a quick check</h2><p>{attention.length} {attention.length === 1 ? 'item needs' : 'items need'} a price or a fresh confirmation.</p></div></div>
+      <div class="attention-intro"><span class="attention-icon" aria-hidden="true">!</span><div><h2>Worth a quick check</h2><p>{attention.length} {attention.length === 1 ? 'item needs' : 'items need'} a price or a fresh confirmation. Open one to update it or confirm it is unchanged.</p></div></div>
       <div class="attention-list">
-        {#each attention.slice(0, 4) as item}
+        {#each attention.slice(0, 4) as { item, position }}
           <button onclick={() => review(item)}>
-            <span>{#if item.positionId}{item.name}{:else}<AccountName account={data.accounts.find(account => account.id === item.accountId)} />{/if}</span>
-            <small>{item.valueUsd === null ? 'Missing valuation' : item.stale ? 'Stale value' : 'Confirm balance'}</small>
+            <span>{#if position}{positionName(position)}{:else}<AccountName account={data.accounts.find(account => account.id === item.accountId)} />{/if}</span>
+            <small>{attentionReason(item, position)}</small>
             <span aria-hidden="true">→</span>
           </button>
         {/each}

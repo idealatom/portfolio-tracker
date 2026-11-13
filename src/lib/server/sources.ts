@@ -6,7 +6,7 @@ import type { Quote } from '../domain/types.ts';
 import { readBoundedText } from './http.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
 
-export const DEBANK_PARSER_VERSION = 'debank-dom-v4';
+export const DEBANK_PARSER_VERSION = 'debank-dom-v5';
 
 export class SourceError extends Error {
   constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
@@ -27,6 +27,8 @@ export interface DeBankPosition {
   contract_address: string | null;
   native: boolean;
   protocol: string | null;
+  /** Protocol panel or lending side, e.g. Staked, Supplied or Borrowed. */
+  pool?: string | null;
   icon_url: string | null;
   protocol_icon_url?: string | null;
   value_usd: string;
@@ -231,7 +233,9 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
     const chain = chains.find((chain) => id.startsWith(`${chain.debankId}_`)) ?? (projectChains.size === 1 ? chains.find(chain => projectChains.has(chain.debankId)) : undefined);
     const name = title.querySelector('[class*="ProjectTitle_name__"]')?.text.trim().slice(0, 200);
     if (!name) continue;
-    const position: DeBankPosition = { source_id: sourceId, name: 'DeFi position', symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, icon_url: null, protocol_icon_url: logo(title), value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error };
+    const panels = [...new Set(project?.querySelectorAll('[class*="BookMark_bookmark__"]').map(element => element.text.trim().slice(0, 60)).filter(Boolean) ?? [])];
+    // Without a verifiable token breakdown, keep one net position named after its protocol.
+    const position: DeBankPosition = { source_id: sourceId, name, symbol: null, chain_id: chain?.id ?? null, provider_chain_id: chain?.debankId ?? null, contract_address: null, native: false, protocol: name, pool: panels.join(' · ').slice(0, 120) || null, icon_url: null, protocol_icon_url: logo(title), value_usd: value.value, quantity: null, precision: 'rounded', rounding_error_usd: value.error };
     const detailRows = project?.querySelectorAll('[class*="table_contentRow__"]') ?? [];
     const details = detailRows.flatMap((row) => {
       const labels = row.parentNode?.parentNode?.querySelector('[class*="table_header__"]')?.children.map(cell => cell.text.trim()) ?? [];
@@ -242,24 +246,44 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
       const entry = tokens[0];
       const balanceTokens = balance ? tokenLinks(balance) : [];
       const rowValue = usd ? amount(usd.text) : null;
-      if (!entry || tokens.some(token => token.chain !== entry.chain || token.token !== entry.token) || balanceTokens.length !== 1 || !rowValue || rowValue.lessThan) return [];
+      if (!entry || tokens.some(token => token.chain !== entry.chain || token.token !== entry.token) || balanceTokens.length !== 1 || !rowValue || rowValue.lessThan || new Decimal(rowValue.value).isNegative()) return [];
       const quantity = quantityAmount(balanceTokens[0].link.parentNode!.childNodes.filter(node => node.nodeType === 3).map(node => node.text).join(''));
       const tokenChain = chains.find(chain => chain.debankId === entry.chain);
       if (quantity === null || !tokenChain || (!/^0x[\da-f]{40}$/.test(entry.token) && entry.token !== entry.chain)) return [];
-      return [{ ...entry, chainId: tokenChain.id, quantity, value: rowValue, icon: logo(row.children[labels.indexOf('Pool')] ?? entry.link.parentNode) }];
+      // Lending tables label their first column Supplied/Borrowed; other tables use a Pool column and a panel bookmark.
+      const role = labels[0] && labels[0] !== 'Pool' ? labels[0].slice(0, 60) : null;
+      const debt = /^(?:borrow(?:ed)?|debt)$/i.test(role ?? '');
+      const panel = row.closest('[class*="Panel_container__"]')?.querySelector('[class*="BookMark_bookmark__"]')?.text.trim().slice(0, 60) || null;
+      return [{ ...entry, chainId: tokenChain.id, quantity, debt, pool: role ?? panel, value: { ...rowValue, value: debt ? new Decimal(rowValue.value).negated().toFixed() : rowValue.value }, icon: logo(row.children[labels.indexOf('Pool')] ?? row.children[0]) ?? (entry.link.parentNode ? logo(entry.link.parentNode) : null) }];
     });
-    const first = details[0];
-    if (first && (!chain || chain.id === first.chainId) && details.length === detailRows.length && details.every(detail => detail.chain === first.chain && detail.token === first.token && new Decimal(detail.value.value).isNegative() === new Decimal(value.value).isNegative())) {
-      const sum = details.reduce((sum, detail) => sum.plus(detail.value.value), new Decimal(0));
-      const tolerance = details.reduce((sum, detail) => sum.plus(detail.value.error), new Decimal(value.error));
-      if (sum.minus(value.value).abs().lte(tolerance)) Object.assign(position, {
-        name: first.link.text.trim().slice(0, 80), symbol: first.link.text.trim().slice(0, 80),
-        chain_id: first.chainId, provider_chain_id: first.chain,
-        contract_address: first.token.startsWith('0x') ? first.token : null, native: first.token === first.chain,
-        quantity: details.reduce((sum, detail) => sum.plus(detail.quantity), new Decimal(0)).toFixed(), icon_url: first.icon
-      });
+    const components = new Map<string, typeof details>();
+    for (const detail of details) {
+      const key = `${detail.debt ? 'debt' : 'supply'}:${detail.chain}:${detail.token}`;
+      components.set(key, [...components.get(key) ?? [], detail]);
     }
-    result.positions.push(position);
+    const sum = details.reduce((sum, detail) => sum.plus(detail.value.value), new Decimal(0));
+    const tolerance = details.reduce((sum, detail) => sum.plus(detail.value.error), new Decimal(value.error));
+    const verified = details.length > 0 && details.length === detailRows.length && details.every(detail => !chain || chain.id === detail.chainId) && sum.minus(value.value).abs().lte(tolerance);
+    const component = (key: string, rows: typeof details): DeBankPosition => {
+      const [first] = rows;
+      const symbol = first.link.text.trim().slice(0, 80);
+      return { source_id: components.size === 1 ? sourceId : `${sourceId}:${key}`, name: symbol, symbol, chain_id: first.chainId, provider_chain_id: first.chain,
+        contract_address: first.token.startsWith('0x') ? first.token : null, native: first.token === first.chain, protocol: name,
+        pool: [...new Set(rows.map(row => row.pool).filter(Boolean))].join(' · ').slice(0, 120) || null,
+        icon_url: first.icon, protocol_icon_url: position.protocol_icon_url, precision: 'rounded',
+        value_usd: rows.reduce((sum, row) => sum.plus(row.value.value), new Decimal(0)).toFixed(),
+        rounding_error_usd: rows.reduce((sum, row) => sum.plus(row.value.error), new Decimal(0)).toFixed(),
+        quantity: rows.reduce((sum, row) => sum.plus(row.quantity), new Decimal(0)).toFixed() };
+    };
+    if (!verified) { result.positions.push(position); continue; }
+    // A single component keeps the protocol ID so existing position history continues.
+    if (components.size === 1) { const [[key, rows]] = components; result.positions.push({ ...component(key, rows), value_usd: value.value, rounding_error_usd: value.error }); continue; }
+    for (const [key, rows] of components) {
+      const entry = component(key, rows);
+      if (ids.has(entry.source_id)) duplicates.add(entry.source_id);
+      ids.add(entry.source_id);
+      result.positions.push(entry);
+    }
   }
   result.positions = result.positions.filter((position) => !duplicates.has(position.source_id));
   if (explicitlyEmpty && result.positions.length) return { ...emptyDeBank(address, fetchedAt), error_code: 'contradictory_empty_state' };

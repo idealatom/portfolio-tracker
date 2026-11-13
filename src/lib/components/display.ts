@@ -1,5 +1,5 @@
-import { aggregatePrecision, Decimal, formatMoney } from '#lib/domain/index.ts';
-import type { AssetType, PortfolioSettings, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
+import { aggregatePrecision, confirmationDays, Decimal, formatMoney } from '#lib/domain/index.ts';
+import type { AssetType, Instrument, PortfolioSettings, Position, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', private: 'Private investments', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
 export const availabilityLabels = { available: 'Available', locked: 'Locked', unknown: 'Unknown availability' };
@@ -20,6 +20,52 @@ export function combineStockGroups(groups: ValuationGroup[]) {
     ...(stocks.length > 1 ? aggregatePrecision(stocks) : {})
   };
   return groups.flatMap(group => group === stocks[0] ? [merged] : stocks.includes(group) ? [] : [group]);
+}
+
+/** Display name; a DeFi net position without a token breakdown is named after its protocol. */
+export function positionName(position: Pick<Position, 'name' | 'kind' | 'protocol'>, instrument?: Pick<Instrument, 'name'>) {
+  return position.kind === 'defi' && position.protocol && (position.name === 'DeFi position' || position.name === position.protocol) ? instrument?.name ?? position.protocol : position.name;
+}
+
+/** Relative time such as "23 days ago" or "last month". */
+export function relativeTime(value: string, now = Date.now()) {
+  const seconds = (Date.parse(value) - now) / 1000;
+  const magnitude = Math.abs(seconds);
+  if (magnitude < 60) return 'just now';
+  const [size, unit] = magnitude < 3600 ? [60, 'minute'] as const : magnitude < 86400 ? [3600, 'hour'] as const : magnitude < 2592000 ? [86400, 'day'] as const : magnitude < 31536000 ? [2592000, 'month'] as const : [31536000, 'year'] as const;
+  return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(Math.trunc(seconds / size), unit);
+}
+
+/** Whether an included item should appear in "Worth a quick check". */
+export function needsAttention(item: ValuedItem, now = Date.now()) {
+  return item.includedInTotal && (item.valueUsd === null || item.stale
+    || item.source === 'manual' && !!item.observedAt && now - Date.parse(item.observedAt) > confirmationDays(item.assetType) * 86400000);
+}
+
+/** Why an item needs attention, in plain words. */
+export function attentionReason(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
+  const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
+  if (item.valueUsd === null) return 'Missing valuation';
+  if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
+  if (item.source === 'debank') return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
+  if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
+  return `Last price ${ago(item.priceObservedAt)}`;
+}
+
+/** Short status for a stale value in asset lists. */
+export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>) {
+  if (item.source === 'debank') return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
+  return item.source === 'manual' ? 'Needs confirmation' : 'Price outdated';
+}
+
+/** Midnight on 1 January of the current year in a time zone, as epoch milliseconds. */
+export function startOfYear(timeZone: string, now = Date.now()) {
+  const parts = (instant: number) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+    .formatToParts(instant).filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
+  const guess = Date.UTC(parts(now).year, 0, 1);
+  const local = parts(guess);
+  const offset = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second) - guess;
+  return guess - offset;
 }
 
 export function dateTime(value: string | null | undefined, settings: Partial<PortfolioSettings> = {}) {

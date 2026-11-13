@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
+  import { confirmationDays, Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
   import AssetIcon from './AssetIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import AccountName from './AccountName.svelte';
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, modeLabels, estimateMoney } from './display';
+  import { dateTime, modeLabels, estimateMoney, relativeTime } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange }: { position: Position; data: PortfolioData; valuation: PortfolioValuation; busy: boolean; onedit: () => void; onconfirm: () => Promise<void>; onclose: () => Promise<void>; onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
   let item = $derived(valuation.items.find((item) => item.positionId === position.id));
   let investment = $derived(position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes).investment : undefined);
@@ -22,6 +22,20 @@
 <div class="detail-summary"><AssetIcon {position} {instrument} large /><div><span class="eyebrow">{position.direction === 'liability' ? 'Liability' : position.feePercent || position.profitFeePercent ? 'Value after exit commissions' : 'Current value'}</span><strong>{estimateMoney(position.closed ? '0' : item?.valueUsd ?? null, item)}</strong><span class="muted"><AccountName account={data.accounts.find((account) => account.id === position.accountId)} /> · {position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted' : modeLabels[position.valuationMode]}</span></div></div>
 {#if position.closed}<p class="notice">Closed position. Its current quantity and value are zero; saved history remains below.</p>{/if}
 {#if data.accounts.find((account) => account.id === position.accountId)?.archived}<p class="notice">This account is archived. Its positions are excluded from the current portfolio total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Already included in the account total. This position explains part of that balance and is not added again.</p>{/if}
+{#if !position.closed && item?.stale}
+  <div class="notice warning">
+    {#if item.source === 'manual'}
+      <strong>Is this value still right?</strong>
+      <p>You last confirmed it {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}). Hand-entered values ask for a check after {confirmationDays(position.assetType)} days so your net worth does not drift unnoticed. If nothing changed, choose Confirm unchanged; otherwise edit the value.</p>
+    {:else if item.source === 'debank'}
+      <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
+      <p>{position.stale ? 'DeBank no longer lists this position, but the wallet rows did not add up to its total, so it is kept until a sync confirms it is gone.' : 'The last successful sync is more than a day old. Sync the wallet from Accounts.'}</p>
+    {:else}
+      <strong>Price is out of date</strong>
+      <p>The latest market price is from {dateTime(item.priceObservedAt, data.settings)}. Quotes refresh automatically every hour.</p>
+    {/if}
+  </div>
+{/if}
 <dl class="detail-grid">
   <div><dt>Confirmed amount</dt><dd>{formatQuantity(position.closed ? '0' : position.quantity)}</dd></div>
   {#if item?.unitPrice || position.valuationMode !== 'manual_total'}<div><dt>Unit price</dt><dd>{item?.unitPrice ? `${formatQuantity(new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed())} ${position.currency}` : 'Not available'}</dd></div>{/if}

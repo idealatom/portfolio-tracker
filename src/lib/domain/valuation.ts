@@ -1,10 +1,15 @@
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity } from './validation.ts';
 import { keccak256, stringToHex } from 'viem';
-import type { Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
+import type { AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
 
 function olderThan(date: string | null | undefined, now: string, days: number): boolean {
   return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
+}
+
+/** Days before a hand-entered value asks for a fresh confirmation. Private valuations change rarely. */
+export function confirmationDays(assetType: AssetType): number {
+  return assetType === 'private' ? 90 : 7;
 }
 
 export function aggregatePrecision(items: readonly (Pick<ValuedItem, 'precision' | 'roundingErrorUsd'> & { source?: ValuedItem['source'] })[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
@@ -74,7 +79,7 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
     || (position.valuationMode === 'market' && (!!market?.stale || olderThan(market?.observedAt, now, market?.kind === 'close' ? 7 : 1)))
-    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? 7 : 1))
+    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType) : 1))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
   let investment;
   if (position.entryPrice !== undefined) {

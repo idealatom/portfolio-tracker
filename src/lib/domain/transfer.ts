@@ -1,4 +1,5 @@
 import { isCurrencyCode } from '../catalog.ts';
+import { customIconUrl } from '../shared/icon-origins.ts';
 import { Decimal } from './decimal.ts';
 import { isDecimal, isIsoDate, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
@@ -25,7 +26,7 @@ const schemas: Record<string, Record<string, string>> = {
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: 'manual|debank', stale: 'boolean', note: 'text',
-    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url'
+    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?icon', protocolIconUrl: '~?url'
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
@@ -85,8 +86,8 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     else if (type === 'currency') valid = typeof current === 'string' && isCurrencyCode(current);
     else if (type === 'timezone') {
       try { valid = typeof current === 'string' && !!new Intl.DateTimeFormat('en', { timeZone: current }); } catch { valid = false; }
-    } else if (type === 'url') {
-      try { valid = typeof current === 'string' && new URL(current).protocol === 'https:'; } catch { valid = false; }
+    } else if (type === 'url' || type === 'icon') {
+      try { valid = typeof current === 'string' && (new URL(current).protocol === 'https:' || type === 'icon' && customIconUrl(current) !== null); } catch { valid = false; }
     } else if (typeof current === 'string') {
       valid = type === 'text' || (type === 'id' ? current.trim().length > 0 : type.split('|').includes(current));
     }

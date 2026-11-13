@@ -87,6 +87,27 @@ describe('one persisted refresh coordinator', () => {
     expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
   });
 
+  it.each([['$100.00', true], ['$500.00', false]] as const)('closes positions missing from a sync only when the visible rows explain the total (%s)', async (total, closes) => {
+    const saved = state();
+    const address = `0x${'1'.repeat(40)}`;
+    const account: Account = { id: crypto.randomUUID(), ownerId: owner, name: 'Wallet', kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '90', totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 };
+    saved.accounts.push(account);
+    const withdrawn = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'WBTC', assetType: 'crypto', kind: 'defi', direction: 'asset', quantity: '1', valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: '60', chainId: '1', protocol: 'Yield Basis', pool: null, observedAt: '2026-10-01T00:00:00Z', priceObservedAt: null, observationId: null, source: 'debank', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 } satisfies PortfolioData['positions'][number];
+    saved.positions.push(withdrawn);
+    const writes: { name: string; params: Record<string, unknown> }[] = [];
+    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      if (name === 'get_portfolio') return structuredClone(saved) as T;
+      if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
+      if (name === 'reserve_browser_attempt') return { status: 'acquired', attemptId: 'attempt' } as T;
+      writes.push({ name, params });
+      return {} as T;
+    };
+    const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">${total}</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated 1 min ago</p><div class="TokenWallet_container__test"><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">100</div><div class="db-table-cell">$100.00</div></div></div></main>`;
+    await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
+    const updated = writes.find((write) => write.name === 'commit_portfolio')!.params.p_state as PortfolioData;
+    expect(updated.positions.find((position) => position.id === withdrawn.id)).toMatchObject({ stale: true, closed: closes, version: 2 });
+  });
+
   it('advances past a wallet at its frequency limit so the next wallet is not starved', async () => {
     const saved = state();
     saved.accounts = [1, 2].map((index) => ({ id: `${index}1111111-1111-4111-8111-111111111111`, ownerId: owner, name: `Wallet ${index}`, kind: 'evm', address: `0x${String(index).repeat(40)}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: true, archived: false, version: 1 }));

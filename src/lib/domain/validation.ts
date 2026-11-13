@@ -3,7 +3,7 @@ import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
 import { getAddress } from 'viem';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
-import { accountIconUrl } from '../shared/icon-origins.ts';
+import { accountIconUrl, customIconUrl, safeIconUrl } from '../shared/icon-origins.ts';
 
 export function isDecimal(value: unknown, allowNegative = false): value is string {
   return typeof value === 'string' && value.length <= 160 && (allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/).test(value);
@@ -130,6 +130,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (position.chainId && instrument.chainId && position.chainId !== instrument.chainId) add('chainId', 'Position chain must match the instrument');
   } else if (position.kind === 'standard' && (position.assetType === 'crypto' || ['equity', 'fund'].includes(position.assetType) && position.entryPrice === undefined)) add('instrumentId', 'Enter an exact instrument identity');
   if (position.valuationMode === 'market' && !(position.entryPrice !== undefined && !position.instrumentId) && (!position.instrumentId || !instrument?.provider || !instrument.providerId)) add('instrumentId', 'Market valuation requires a verified provider instrument');
+  if (position.iconUrl != null && !customIconUrl(position.iconUrl) && !safeIconUrl(position.iconUrl)) add('iconUrl', 'Upload a PNG, JPEG or WebP icon of up to 30 KB');
   if (position.breakdown) for (const [key, value] of Object.entries(position.breakdown)) if (value !== null && !isDecimal(value)) add(`breakdown.${key}`, 'Breakdown values must be nonnegative decimals');
   if (!Number.isInteger(position.version) || position.version < 0) add('version', 'Invalid record version');
   return issues;

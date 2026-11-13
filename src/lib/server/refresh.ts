@@ -93,7 +93,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
               const index = state.positions.findIndex((position) => position.id === id);
               const value = new Decimal(detail.value_usd);
               const identified = detail.chain_id && (detail.contract_address || detail.native);
-              const position: Position = { id, ownerId, accountId: account.id, instrumentId: null, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: index < 0 ? 1 : state.positions[index].version + 1 };
+              const position: Position = { id, ownerId, accountId: account.id, instrumentId: null, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: index < 0 ? 1 : state.positions[index].version + 1 };
               position.iconUrl = detail.icon_url;
               position.protocolIconUrl = detail.protocol_icon_url;
               if (identified) position.privateInstrument = { id: detail.source_id, assetType: 'crypto', name: detail.name, symbol: detail.symbol ?? '', currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: detail.source_id, exchange: null, isin: null, chainId: detail.chain_id, contractAddress: detail.contract_address, native: detail.native, iconUrl: detail.icon_url };
@@ -101,7 +101,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
             }
             for (const position of state.positions) {
               if (position.accountId !== account.id || position.source !== 'debank' || ids.has(position.id)) continue;
-              const closed = result.detail_complete ? true : position.closed;
+              // When the visible rows add up to the source total, a missing position is gone, not hidden.
+              const closed = result.detail_complete || !result.reconciliation_warning ? true : position.closed;
               if (!position.stale || position.closed !== closed) Object.assign(position, { stale: true, closed, version: position.version + 1 });
             }
             changed = true;

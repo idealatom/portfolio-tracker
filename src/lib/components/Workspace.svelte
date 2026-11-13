@@ -13,6 +13,7 @@
   import Settings from './Settings.svelte';
   import SignIn from './SignIn.svelte';
   import HistoryChart from './HistoryChart.svelte';
+  import { positionName } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [
     { id: 'overview', label: 'Overview', href: '/', subtitle: 'Everything you hold, in one place.', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
@@ -148,7 +149,7 @@
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}
-    <Modal title={position.name} wide onclose={() => modal = null}>
+    <Modal title={positionName(position, position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId))} wide onclose={() => modal = null}>
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.')}

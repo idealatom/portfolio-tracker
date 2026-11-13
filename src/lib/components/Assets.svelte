@@ -10,7 +10,7 @@
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
-  import { assetCategory, assetLabels, availabilityLabels, estimateMoney } from './display';
+  import { assetCategory, assetLabels, attentionReason, availabilityLabels, estimateMoney, positionName, staleLabel } from './display';
 
   let { data, valuation, onselect, onadd, accountId, limit }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string; /** Compact overview list: top holdings by value, without filters. */ limit?: number } = $props();
   let compact = $derived(limit !== undefined);
@@ -40,15 +40,15 @@
       ? new Decimal(value.unitPrice).times(value.quoteUnitFactor ?? '1').times(value.fxRate).toFixed()
       : value?.valueUsd != null && position.quantity !== null && new Decimal(position.quantity).gt(0)
         ? new Decimal(value.valueUsd).abs().div(position.quantity).toFixed() : null;
-    const name = position.name === position.protocol ? instrument?.name ?? 'DeFi position' : position.name;
-    const symbol = instrument?.symbol ?? position.currency;
+    const name = positionName(position, instrument);
+    const symbol = instrument?.symbol ?? (position.kind === 'defi' ? '' : position.currency);
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
     return {
       position, instrument, value, valueUsd: position.closed ? '0' : value?.valueUsd,
       quantity: position.closed ? '0' : position.quantity, price, name, category,
       roiPercent: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, data.quotes).investment?.roiPercent : null,
-      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, category === 'deposits' ? 'Deposit' : assetLabels[category]].filter(Boolean).join(' · '),
-      status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : value.stale ? 'Stale value' : '',
+      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' ? position.pool : '', category === 'deposits' ? 'Deposit' : assetLabels[category]].filter(Boolean).join(' · '),
+      status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : value.stale ? staleLabel(value, position) : '',
       group: grouping === 'none' || compact ? null : groupFor(position),
       account: data.accounts.find((item) => item.id === position.accountId),
       chainId: position.chainId ?? instrument?.chainId ?? null
@@ -118,7 +118,7 @@
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
     if (grouping === 'type') return { key: category, label: assetLabels[category] };
     const instrument = position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId);
-    return instrument ? { key: instrumentIdentity(instrument), label: `${instrument.symbol} · ${instrument.exchange ?? chainById(instrument.chainId)?.name ?? instrument.name}` } : { key: position.id, label: position.name === position.protocol ? 'DeFi position' : position.name };
+    return instrument ? { key: instrumentIdentity(instrument), label: `${instrument.symbol} · ${instrument.exchange ?? chainById(instrument.chainId)?.name ?? instrument.name}` } : { key: position.id, label: positionName(position) };
   }
 </script>
 
@@ -191,12 +191,12 @@
         <td><button class="asset-name-button" onclick={() => onselect(row.position)}><AssetIcon position={row.position} instrument={row.instrument} /><span><strong>{row.name}</strong><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /></span></button></td>
         <td><span class="table-label"><AccountName account={row.account} /></span><div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
         {#if compact}
-          <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</td>
+          <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale} title={row.value?.stale ? attentionReason(row.value, row.position) : undefined}>{row.status}</small>{/if}</td>
           <td class="number share-cell">{@render share(row.valueUsd ?? null, row.position)}</td>
         {:else}
         <td class="number">{formatQuantity(row.quantity)}{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
         <td class="number">{@render priceAmount(row.price)}</td>
-        <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</td>
+        <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale} title={row.value?.stale ? attentionReason(row.value, row.position) : undefined}>{row.status}</small>{/if}</td>
         {/if}
       </tr>
       {/if}
@@ -204,7 +204,7 @@
     <div class="mobile-assets">{#if !compact}<div class="mobile-asset-heading" aria-label="Sort assets">{#each Object.entries(sortColumns) as [column, label]}{@render sortHeading(column as SortColumn, label)}{/each}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /><small><AccountName account={row.account} /></small>{#if !compact}<span class="asset-locations">{@render location(row.chainId, row.position)}</span>{/if}</span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if compact}<small>{@render share(row.valueUsd ?? null, row.position)}</small>{:else}<small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small>{/if}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</span></div>
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /><small><AccountName account={row.account} /></small>{#if !compact}<span class="asset-locations">{@render location(row.chainId, row.position)}</span>{/if}</span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if compact}<small>{@render share(row.valueUsd ?? null, row.position)}</small>{:else}<small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small>{/if}{#if row.status}<small class:warning={row.value?.stale} title={row.value?.stale ? attentionReason(row.value, row.position) : undefined}>{row.status}</small>{/if}</span></div>
       {/if}
     {/each}</div>
   {/if}

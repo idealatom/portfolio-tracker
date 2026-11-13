@@ -8,7 +8,8 @@
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
-  import { accountIconUrl } from '#lib/shared/icon-origins.ts';
+  import { accountIconUrl, customIconUrl } from '#lib/shared/icon-origins.ts';
+  import AssetIcon from './AssetIcon.svelte';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
@@ -145,6 +146,30 @@
     draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' || value === 'private' ? 'manual_total' : 'manual_price';
     if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
+  }
+
+  let iconError = $state('');
+  /** Scales an uploaded logo into a small square data URL stored with the position. */
+  async function uploadIcon(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    input.value = '';
+    iconError = '';
+    if (!file) return;
+    if (!/^image\/(?:png|jpeg|webp|svg\+xml)$/.test(file.type) || file.size > 5_000_000) { iconError = 'Choose a PNG, JPEG, WebP or SVG image under 5 MB.'; return; }
+    try {
+      const source = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
+      const image = new Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = source; });
+      const size = 96;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const scale = Math.min(size / (image.naturalWidth || size), size / (image.naturalHeight || size));
+      const [width, height] = [(image.naturalWidth || size) * scale, (image.naturalHeight || size) * scale];
+      canvas.getContext('2d')!.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
+      const url = [canvas.toDataURL('image/png'), canvas.toDataURL('image/webp', 0.9)].find(value => customIconUrl(value));
+      if (!url) throw new Error('too large');
+      draft.iconUrl = url;
+    } catch { iconError = 'This image could not be used. Try a smaller PNG or JPEG file.'; }
   }
 
   function fallbackName() {
@@ -306,6 +331,16 @@
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
       {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /><small>The day this value was last confirmed. Defaults to today.</small></label>{/if}
+      <div class="icon-field">
+        <span class="icon-label">Icon</span>
+        <div class="icon-row">
+          <AssetIcon position={draft} instrument={draft.privateInstrument ?? selectedInstrument} />
+          <label class="button secondary small icon-upload">{draft.iconUrl ? 'Replace image' : 'Upload image'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange={(event) => uploadIcon(event.currentTarget)} /></label>
+          {#if draft.iconUrl}<button type="button" class="text-link" onclick={() => draft.iconUrl = null}>Use automatic icon</button>{/if}
+        </div>
+        <small>Optional. Replaces the automatic logo, for example for a pre-IPO company. Stored with this asset.</small>
+        {#if iconError}<p class="form-error" role="alert">{iconError}</p>{/if}
+      </div>
       <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional context for this observation"></textarea></label>
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
     </div>
@@ -337,6 +372,13 @@
   .terms-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .terms-group legend { font-size: 12px; font-weight: 650; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 0; margin-bottom: 10px; }
   .check-label small { display: block; width: 100%; color: var(--muted); }
+  .icon-field { display: flex; flex-direction: column; gap: 6px; }
+  .icon-label { font-size: 13px; font-weight: 550; color: var(--ink); }
+  .icon-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .icon-field small { color: var(--muted); font-size: 12px; }
+  .icon-upload { position: relative; overflow: hidden; cursor: pointer; }
+  .icon-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; min-height: 0; }
+  .icon-upload:has(input:focus-visible) { outline: 3px solid #42a99b; outline-offset: 2px; }
   .check-label:has(small) { flex-wrap: wrap; row-gap: 0; }
   @media (max-width: 680px) {
     .type-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); }
