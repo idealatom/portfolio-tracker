@@ -2,6 +2,7 @@
   import { Combobox } from 'bits-ui';
   import EntityIcon from './EntityIcon.svelte';
   import CurrencyFlags from './CurrencyFlags.svelte';
+  import { matchOptions } from './display';
   import type { Instrument } from '#lib/domain/types.ts';
 
   let { label, value = $bindable(), options, onchange, onquery, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue, sort = true }: {
@@ -24,7 +25,7 @@
   let input = $state<HTMLInputElement | null>(null);
   let multiple = $derived(Array.isArray(value));
   let sorted = $derived(!sort ? options : [...options].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base', numeric: true })));
-  let filtered = $derived(onquery ? sorted : sorted.filter((option) => option.label.toLowerCase().includes(query.toLowerCase().trim())));
+  let filtered = $derived(onquery ? sorted : matchOptions(sorted, query));
   let selected = $derived(sorted.filter((option) => Array.isArray(value) ? value.includes(option.value) : option.value === value));
   let neutral = $derived(resetValue ?? (multiple ? [] : options.find(option => ['', 'all', 'none'].includes(option.value))?.value));
   let canReset = $derived(!disabled && neutral !== undefined && (Array.isArray(value) ? value.length > 0 : value !== neutral));
