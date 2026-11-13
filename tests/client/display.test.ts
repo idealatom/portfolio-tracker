@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, positionName, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionName, startOfYear } from '../../src/lib/components/display';
 import type { ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import type { ValuationGroup } from '../../src/lib/domain/types';
@@ -79,4 +79,12 @@ it('looks up a website icon by hostname only and skips the services\' generic pl
   expect(isPlaceholderIcon(google, 16, 16)).toBe(true);
   expect(isPlaceholderIcon(google, 48, 48)).toBe(false);
   expect(isPlaceholderIcon('https://static.debank.com/logo.png', 48, 48)).toBe(false);
+});
+
+it('ranks select matches by label start, then word start, then any substring, keeping the given order within a rank', () => {
+  const options = ['AWG · Aruban Florin', 'BYN · Belarusian Ruble', 'EUR · Euro', 'RUB · Russian Ruble', 'XYZ · Scrub Ruble'].map(label => ({ label }));
+  expect(matchOptions(options, ' Rub ').map(option => option.label)).toEqual(['RUB · Russian Ruble', 'BYN · Belarusian Ruble', 'XYZ · Scrub Ruble', 'AWG · Aruban Florin']);
+  expect(matchOptions(options, 'russian rub').map(option => option.label)).toEqual(['RUB · Russian Ruble']);
+  expect(matchOptions(options, '')).toBe(options);
+  expect(matchOptions(options, 'nothing')).toEqual([]);
 });

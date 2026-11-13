@@ -119,3 +119,21 @@ export function englishValidation(event: Event) {
     field.setCustomValidity(event.type !== 'invalid' ? '' : field.validity.valueMissing ? 'This field is required.' : field.validity.patternMismatch ? 'Enter a value in the required format.' : 'Enter a valid value.');
   }
 }
+
+/**
+ * Filters select options by a typed query and ranks the matches: the label starts with the query
+ * (e.g. a currency code), then a word starts with it, then it appears inside a word. Ties keep the given order.
+ */
+export function matchOptions<T extends { label: string }>(options: T[], query: string): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return options;
+  const rank = (label: string) => {
+    const text = label.toLowerCase();
+    let at = text.indexOf(needle);
+    if (at < 0) return -1;
+    if (at === 0) return 0;
+    for (; at >= 0; at = text.indexOf(needle, at + 1)) if (!/[\p{L}\p{N}]/u.test(text[at - 1])) return 1;
+    return 2;
+  };
+  return options.map(option => ({ option, rank: rank(option.label) })).filter(item => item.rank >= 0).sort((a, b) => a.rank - b.rank).map(item => item.option);
+}

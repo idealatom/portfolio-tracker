@@ -1,8 +1,8 @@
 # Portfolio Tracker
 
-A private, English-only portfolio tracker built with SvelteKit, Supabase PostgreSQL/Auth/Edge Functions, and Cloudflare Pages. It tracks confirmed balances and observations, not investment returns or tax accounting.
+A private, English-only portfolio tracker built with SvelteKit, Supabase PostgreSQL/Auth/Edge Functions, and Cloudflare Pages. It tracks confirmed balances and observations. Per-position ROI is shown when an entry price is recorded; portfolio-level returns and tax accounting are not tracked.
 
-The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details; standalone market prices remain manual pending an approved provider.
+The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details. Stock and ETF quotes refresh hourly from Yahoo Finance; standalone crypto and other assets use manual prices.
 
 Source: https://github.com/idealatom/portfolio-tracker (private). DeBank imports require a completed update with a reported source age below five minutes; stale or unknown-age responses keep the previous balances. The shared 420-second browser budget renews daily at 00:00 UTC. It is an application allowance within Cloudflare Free's 600 seconds/day, not a monthly limit.
 
@@ -48,7 +48,7 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 - Owner-isolated Google sign-in and single-use operator-issued invitations.
 - JSON backup/validated empty-portfolio restore and CSV export/selected-row append after preview.
 
-Automatic security and crypto price feeds remain disabled until a provider's free redistribution/storage rights and instrument coverage are verified. Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
+Listed stocks and ETFs use Yahoo Finance quotes; wallet tokens are valued by DeBank. A standalone crypto price feed remains disabled until a provider's free redistribution/storage rights and instrument coverage are verified. Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
 
 The verified-instrument selector exposes the small, service-managed public catalog even before a user owns an instrument. There is no fabricated catalog or price-feed seed: an approved source populates public metadata through the service-only `store_quotes` RPC after its identity and usage rights are checked. Until then the selector is empty and users can enter private manual instrument metadata. Metadata availability alone does not imply an automatic quote. Restored private metadata remains visible only to its owner.
 
@@ -106,4 +106,4 @@ No import changes global quotes. JSON restore remaps ownership/IDs and requires 
 
 ## Code map
 
-`src/lib/domain` contains calculations, identity, validation and transfer formats; `src/lib/shared/operations.ts` owns pure mutations; `src/lib/server` contains authenticated orchestration and provider adapters; `src/lib/client` owns session state; `supabase/migrations` owns transactional persistence and RLS. `docs/exec-plan.md` records implementation progress and verification boundaries.
+`src/lib/domain` contains calculations, identity, validation and transfer formats; `src/lib/shared/operations.ts` owns pure mutations; `src/lib/server` contains authenticated orchestration and provider adapters; `src/lib/client` owns session state; `supabase/migrations` owns transactional persistence and RLS. `docs/` keeps the original specification and the hosted Supabase, Cloudflare, database and integration reports; completed implementation plans live in Git history.
