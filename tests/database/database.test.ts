@@ -226,9 +226,11 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
   it('throttles shared quote calls globally and keeps newer source data', async () => {
     expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(true);
     expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(false);
-    await db.exec("update source_refresh_slots set next_allowed_at=next_allowed_at-interval '59 minutes' where source='fx'");
+    // The slot opens again at the top of the next clock hour, not an hour after the claim.
+    expect((await db.query<{ aligned: boolean }>("select next_allowed_at = date_trunc('hour', now() at time zone 'UTC') at time zone 'UTC' + interval '1 hour' aligned from source_refresh_slots where source='fx'")).rows[0].aligned).toBe(true);
+    await db.exec("update source_refresh_slots set next_allowed_at=now()+interval '1 second' where source='fx'");
     expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(false);
-    await db.exec("update source_refresh_slots set next_allowed_at=next_allowed_at-interval '1 minute 1 second' where source='fx'");
+    await db.exec("update source_refresh_slots set next_allowed_at=now()-interval '1 second' where source='fx'");
     expect((await db.query<{ claim_quote_refresh: boolean }>("select claim_quote_refresh('fx')")).rows[0].claim_quote_refresh).toBe(true);
     const quote = { id: 'fx:EUR', instrumentId: null, currency: 'EUR', price: '1.1234567890123456789', kind: 'fx', source: 'test', observedAt: '2026-10-09T00:00:00Z', fetchedAt: '2026-10-09T00:00:00Z', dataDate: '2026-10-09', stale: false };
     await db.query('select store_quotes($1)', [JSON.stringify([quote])]);

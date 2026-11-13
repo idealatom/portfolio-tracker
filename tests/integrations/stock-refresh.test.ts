@@ -98,23 +98,26 @@ describe('held stock refresh', () => {
 
   it.each(['manual', 'open', 'cron'] as const)('skips freshly fetched quotes during %s refresh', async (trigger) => {
     const h = harness();
-    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 30_000).toISOString();
+    vi.setSystemTime('2026-10-10T12:30:00.000Z');
+    h.saved.quotes[0].fetchedAt = '2026-10-10T12:29:30.000Z';
     await h.run(trigger);
     expect(h.requested).toEqual([]);
   });
 
-  it('allows manual retry after a minute while open refresh waits an hour', async () => {
+  it('allows manual retry after a minute while open refresh waits for the next hour', async () => {
     const h = harness();
-    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 120_000).toISOString();
+    vi.setSystemTime('2026-10-10T12:30:00.000Z');
+    h.saved.quotes[0].fetchedAt = '2026-10-10T12:28:00.000Z';
     await h.run('open');
     expect(h.requested).toEqual([]);
     await h.run('manual');
     expect(h.requested).toEqual(['AAPL']);
   });
 
-  it.each(['open', 'cron'] as const)('refreshes hourly quotes at the boundary during %s', async (trigger) => {
+  it.each(['open', 'cron'] as const)('refreshes quotes at the top of each hour during %s', async (trigger) => {
     const h = harness();
-    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 3_600_000).toISOString();
+    // Fetched ten minutes before the hour: due again at 12:00, not an hour after the fetch.
+    h.saved.quotes[0].fetchedAt = new Date(Date.parse(now) - 600_000).toISOString();
     vi.setSystemTime(Date.parse(now) - 1);
     await h.run(trigger);
     expect(h.requested).toEqual([]);
@@ -144,7 +147,7 @@ describe('held stock refresh', () => {
     expect(h.writes.some(write => write.name === 'store_quotes')).toBe(false);
   });
 
-  it('limits requests to twelve oldest held symbols and four concurrent calls', async () => {
+  it('requests every held symbol in one run with at most four concurrent calls', async () => {
     let active = 0;
     let maxActive = 0;
     const h = harness(Array.from({ length: 16 }, (_, i) => `STOCK${i}`), async () => {
@@ -154,7 +157,7 @@ describe('held stock refresh', () => {
       return new Response('', { status: 503 });
     });
     await h.run();
-    expect(h.requested).toHaveLength(12);
+    expect(h.requested).toHaveLength(16);
     expect(maxActive).toBeLessThanOrEqual(4);
   });
 
@@ -172,13 +175,12 @@ describe('held stock refresh', () => {
     expect(h.writes.some(write => write.name === 'store_quotes')).toBe(false);
   });
 
-  it('updates remaining symbols on the next invocation after the first twelve are cached', async () => {
+  it('refreshes all sixteen symbols in one scheduled run and none again within the hour', async () => {
     const h = harness(Array.from({ length: 16 }, (_, i) => `STOCK${i}`));
     await h.run('open');
-    expect(h.requested).toHaveLength(12);
+    expect(new Set(h.requested).size).toBe(16);
     await h.run('open');
     expect(h.requested).toHaveLength(16);
-    expect(new Set(h.requested).size).toBe(16);
   });
 
   it('does not start a browser attempt during stock quote work', async () => {
@@ -289,6 +291,24 @@ describe('hourly stock history', () => {
       p_points: [{ instrumentId: 'yahoo:VOD.L', at: '2026-10-09T14:30:00.000Z', price: '70' }, { instrumentId: 'yahoo:VOD.L', at: '2026-10-09T16:30:00.000Z', price: '71' }],
       p_completed: ['yahoo:VOD.L']
     });
+  });
+
+  it('loads every held ticker’s history in one run, stored in parts below the database limit', async () => {
+    const symbols = Array.from({ length: 12 }, (_, i) => `STOCK${i}`);
+    const start = Date.parse(now) / 1000 - 400 * 3600;
+    const h = harness(symbols, async (input) => {
+      const symbol = decodeURIComponent(new URL(String(input)).pathname.split('/').at(-1)!);
+      const meta = { symbol, instrumentType: 'EQUITY', longName: symbol, currency: 'USD', exchangeName: 'NMS', regularMarketPrice: 150, regularMarketTime: Date.parse('2026-10-09T20:00:00.000Z') / 1000 };
+      return String(input).includes('interval=1h')
+        ? Response.json({ chart: { result: [{ meta, timestamp: Array.from({ length: 400 }, (_, i) => start + i * 3600), indicators: { quote: [{ close: Array.from({ length: 400 }, () => 150) }] } }], error: null } })
+        : Response.json({ chart: { result: [{ meta }], error: null } });
+    });
+    h.controls.backfill = symbols.map(symbol => `yahoo:${symbol}`);
+    expect(await h.run('cron')).toMatchObject({ status: 'complete', errors: [] });
+    const stored = h.writes.filter(write => write.name === 'store_price_history').map(write => write.params);
+    expect(stored.length).toBeGreaterThan(1);
+    expect(stored.every(call => (call.p_points as unknown[]).length <= 4_000)).toBe(true);
+    expect(stored.flatMap(call => call.p_completed as string[]).sort()).toEqual([...h.controls.backfill].sort());
   });
 
   it('keeps a ticker unmarked when its history is unavailable, without failing the quote refresh', async () => {
