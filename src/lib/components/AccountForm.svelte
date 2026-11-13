@@ -48,17 +48,14 @@
     <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
     {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
     {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['debank', 'DeBank sync']], draft.source, (value) => draft.source = value as Account['source'])}
-    {#if draft.source === 'debank'}
-      <p class="field-note">Amounts sync from DeBank once a day; token prices update hourly from the market. Each holding counts once, and DeBank's own total stays as a reference. If a sync fails, the last confirmed amounts stay visible.</p>
-    {:else}
+    {#if draft.source !== 'debank'}
       {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
       {#if draft.valuationMode === 'account_total'}
         <div class="form-grid">
           <label>Net value (USD)<DecimalInput bind:value={draft.totalValueUsd} required allowNegative /></label>
           <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
         </div>
-        <p class="field-note">Includes debt. Positions in this wallet become a breakdown and are not added again.</p>
-      {:else}<p class="field-note">Each position counts once.</p>{/if}
+      {/if}
     {/if}
   {/if}
   <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />
@@ -69,7 +66,3 @@
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
 </form>
-
-<style>
-  .field-note { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: -8px; }
-</style>

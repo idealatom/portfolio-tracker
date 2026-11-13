@@ -83,11 +83,10 @@
                         <span class="status-badge" class:warning={!!sourceError || !!deferred}>{syncStatus}</span>
                         {#if syncing !== account.id && sourceError}<small>{syncReasons[sourceError.code] ?? `DeBank sync: ${sourceError.code.replaceAll('_', ' ')}.`}</small>{/if}
                         <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
-                        <small>Source age: {lastSync?.sourceAge ?? 'Not provided by source'}</small>
+                        {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
                         {#if retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
                       </div>
                     {/if}
-                    {#if account.stale}<p class="account-warning">The displayed value is stale. Check the latest source status.</p>{/if}
                     {#if unitemized}<p>{estimateMoney(unitemized.valueUsd, unitemized)} of the account total is not broken down into positions.</p>{/if}
                   </div>
                   <div class="inline-actions account-detail-actions">
@@ -104,7 +103,7 @@
       </table>
     </div>
   {:else}
-    <div class="empty-state"><h3>{data.accounts.length ? 'No active accounts' : 'Start with a place you hold assets'}</h3><p>{data.accounts.length ? 'Show archived accounts to restore one, or add a new account.' : 'Add an account name or a public EVM address. Bank credentials are never needed.'}</p></div>
+    <div class="empty-state"><h3>{data.accounts.length ? 'No active accounts' : 'No accounts yet'}</h3></div>
   {/if}
 </section>
 

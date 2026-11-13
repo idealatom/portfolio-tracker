@@ -201,7 +201,7 @@
       {#each [['available', 'Available'], ['dated', 'Locked until a date'], ['unknown', 'Locked — date unknown']] as [value, label]}<label><input type="radio" name="availability" {value} bind:group={availability} /><span>{label}</span></label>{/each}
     </div>
   </fieldset>
-  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date' : 'Unlock date'}<input type="date" bind:value={unlock} required /><small>Still counted in your net worth while locked.</small></label>{/if}
+  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date' : 'Unlock date'}<input type="date" bind:value={unlock} required /></label>{/if}
 {/snippet}
 {#snippet valuationControl()}
   <fieldset class="segmented-field">
@@ -228,7 +228,7 @@
       <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={accountOptions} />
       {@render currencySelect()}
     </div>
-    <label>Balance<DecimalInput bind:value={draft.quantity} required class="amount-input" /><small>{draft.kind === 'bank_deposit' ? 'The confirmed deposit balance. Future interest is not added automatically.' : 'Converted to USD with the shared exchange rate.'}</small></label>
+    <label>Balance<DecimalInput bind:value={draft.quantity} required class="amount-input" /></label>
     {@render nameField(true)}
   {:else}
     <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={accountOptions} />
@@ -239,14 +239,14 @@
     {#if searching || loadingQuote}<p class="muted field-status" role="status">{loadingQuote ? 'Loading the latest price…' : 'Searching…'}</p>{/if}
     {#if stockError}<p class="form-error" role="alert">{stockError}</p>{/if}
     {#if selectedInstrument}
-      <div class="quote-card"><strong>Price: {stockPrice?.unitPrice != null ? formatMoney(new Decimal(stockPrice.unitPrice).times(stockPrice.quoteUnitFactor).toFixed(), draft.currency) : 'Unavailable'}</strong><span>Latest market quote · may be delayed{#if stockPrice?.stale} · older than one day{/if}</span>{#if draft.entryPrice}<button type="button" class="text-link" onclick={() => selectStock('')}>Use entry price instead</button>{/if}</div>
+      <div class="quote-card"><strong>Price: {stockPrice?.unitPrice != null ? formatMoney(new Decimal(stockPrice.unitPrice).times(stockPrice.quoteUnitFactor).toFixed(), draft.currency) : 'Unavailable'}</strong>{#if stockPrice?.stale}<span>Older than one day</span>{/if}{#if draft.entryPrice}<button type="button" class="text-link" onclick={() => selectStock('')}>Use entry price instead</button>{/if}</div>
     {:else}
       <p class="field-hint">Not listed yet? Enter a name and an entry price instead.</p>
       {@render nameField(false)}
     {/if}
     <div class="form-grid">
       <label>Shares<DecimalInput bind:value={draft.quantity} required placeholder="0" class="amount-input" /></label>
-      <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} placeholder={selectedInstrument ? 'Optional' : '0.00'} /><small>In {draft.currency}{selectedInstrument ? ' · enables ROI' : ' · values it until listed'}</small></label>
+      <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} placeholder={selectedInstrument ? 'Optional' : '0.00'} /><small>In {draft.currency}</small></label>
     </div>
   {:else if isCrypto}
     <SearchSelect label="Coin" value={coin} sort={false} required placeholder="Search coin, e.g. Bitcoin" options={coinOptions} onchange={selectCoin} />
@@ -258,7 +258,7 @@
         {#if privateIdentity === 'erc20' || privateIdentity === 'native'}<label>Network / chain ID<input bind:value={draft.chainId} list="evm-networks" required pattern="[0-9]+" placeholder="1" /></label><datalist id="evm-networks">{#each chains as chain}<option value={chain.id}>{chain.name}</option>{/each}</datalist>{/if}
         {#if privateIdentity === 'provider'}<label>Exact CoinGecko ID<input bind:value={providerId} required placeholder="bitcoin" /></label>{/if}
       </div>
-      {#if privateIdentity === 'erc20'}<label>Full contract address<input bind:value={contract} required pattern={'0x[a-fA-F0-9]{40}'} class="monospace" placeholder="0x…" spellcheck="false" /></label>{#if /^0x[\da-fA-F]{40}$/.test(contract)}<ContractAddress address={contract} chainId={draft.chainId} />{/if}{:else if privateIdentity === 'native'}<p class="field-hint">Native asset. No ERC-20 contract address is used.</p>{/if}
+      {#if privateIdentity === 'erc20'}<label>Full contract address<input bind:value={contract} required pattern={'0x[a-fA-F0-9]{40}'} class="monospace" placeholder="0x…" spellcheck="false" /></label>{#if /^0x[\da-fA-F]{40}$/.test(contract)}<ContractAddress address={contract} chainId={draft.chainId} />{/if}{/if}
     {/if}
     {#if selectedInstrument && !data.quotes.some((quote) => quote.instrumentId === selectedInstrument?.id && quote.kind !== 'fx')}<p class="field-hint">No market quote is available for this instrument yet. Enter a manual price.</p>{/if}
     {#if valuationModes.length > 1}{@render valuationControl()}{/if}
@@ -273,7 +273,6 @@
       <datalist id="evm-networks">{#each chains as chain}<option value={chain.id}>{chain.name}</option>{/each}</datalist>
     {/if}
     {@render nameField(false)}
-    {#if typeValue === 'private'}<p class="field-hint">Pre-IPO, venture and other unlisted holdings. Switch to Stocks once it lists.</p>{/if}
     {#if stock}<p class="field-hint">Valued manually. <button type="button" class="text-link" onclick={() => { draft.valuationMode = 'market'; draft.instrumentId = null; }}>Choose a ticker for automatic prices</button></p>{/if}
     {#if instruments.length && draft.kind !== 'defi' && typeValue !== 'private'}
       <SearchSelect label="Instrument" value={draft.instrumentId ?? ''} onchange={(value) => { draft.instrumentId = value || null; if (!draft.instrumentId) { if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price'; privateIdentity = ['equity', 'fund'].includes(draft.assetType) ? 'equity' : 'generic'; } const item = data.instruments.find((i) => i.id === draft.instrumentId); if (item) { if (!draft.entryPrice) draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name) draft.name = item.name; } }} options={[{ value: '', label: 'Private manually valued asset' }, ...instruments.map((item) => ({ value: item.id, label: `${item.name} · ${item.symbol} · ${item.exchange ?? item.chainId ?? item.provider ?? 'Recorded metadata'} · ${item.currency}` }))]} />
@@ -290,7 +289,7 @@
       {@render currencySelect()}
     </div>
     {#if draft.kind === 'defi'}
-      <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<DecimalInput bind:value={() => draft.breakdown?.[field.key] ?? '', value => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = value || null; }} placeholder="Not provided" /></label>{/each}<p class="muted">These values explain the net position and are not added to it.</p></div></details>
+      <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<DecimalInput bind:value={() => draft.breakdown?.[field.key] ?? '', value => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = value || null; }} placeholder="Not provided" /></label>{/each}</div></details>
     {/if}
   {/if}
 
@@ -307,7 +306,7 @@
           <legend>{automaticStock ? 'Exit commissions' : 'Entry price & exit commissions'}</legend>
           {#if !automaticStock}
             <div class="form-grid">
-              <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!!draft.feePercent || !!draft.profitFeePercent} placeholder="Optional" /><small>In {draft.currency}. Enables invested amount and ROI.</small></label>
+              <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!!draft.feePercent || !!draft.profitFeePercent} placeholder="Optional" /><small>In {draft.currency}</small></label>
               {#if draft.valuationMode === 'manual_total' && draft.entryPrice && !isCrypto}<label>Units held<DecimalInput bind:value={draft.quantity} required placeholder="0" /></label>{/if}
             </div>
           {/if}
@@ -320,9 +319,9 @@
       {#if draft.kind === 'defi'}<label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>{/if}
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<DecimalInput bind:value={quoteUnitFactor} required placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
-      {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /><small>The day this value was last confirmed. Defaults to today.</small></label>{/if}
+      {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>{/if}
       {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
-      <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional context for this observation"></textarea></label>
+      <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
     </div>
   </details>

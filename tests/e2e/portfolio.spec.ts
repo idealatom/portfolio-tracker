@@ -250,7 +250,7 @@ test('history explains an empty date range and recovers from reversed dates', as
   await expect(page.getByRole('alert')).toContainText('End date must be on or after the start date.');
   await page.getByLabel('To', { exact: true }).fill('2000-01-03');
   await expect(page.getByText('No observations in this range', { exact: true })).toBeVisible();
-  await expect(page.getByText('Your history starts here', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('No history yet', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'ALL', exact: true }).click();
   await page.getByText('View saved values', { exact: true }).click();
   await expect(page.getByRole('table')).toContainText('$100.00');
@@ -423,7 +423,8 @@ test('archiving and restoring an account changes only the current composition', 
   await page.goto('/');
   await expect(page.getByText('$500.00', { exact: true }).first()).toBeVisible();
   await page.goto('/history');
-  await expect(page.getByText('Portfolio composition changed. Percentage change is not comparable.')).toBeVisible();
+  await expect(page.locator('.chart-change strong')).toBeVisible();
+  await expect(page.locator('.change-percent')).toHaveCount(0);
 });
 
 test('a manually valued ERC-20 keeps its full contract and network identity', async ({ page }) => {

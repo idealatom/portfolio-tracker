@@ -17,11 +17,11 @@
   import { positionName } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [
-    { id: 'overview', label: 'Overview', href: '/', subtitle: 'Everything you hold, in one place.', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
-    { id: 'assets', label: 'Assets', href: '/assets', subtitle: 'Every holding, with its source and confirmation date.', icon: 'M4 21V11h4v10M10 21V3h4v18M16 21V7h4v14' },
-    { id: 'accounts', label: 'Accounts', href: '/accounts', subtitle: 'Banks, brokers, exchanges and wallets where your assets live.', icon: 'M3 7h18v14H3zM3 7l9-4 9 4M7 11v6M12 11v6M17 11v6' },
-    { id: 'history', label: 'History', href: '/history', subtitle: 'Saved observations of your portfolio over time.', icon: 'M3 12a9 9 0 1 0 3-6M3 3v6h6M12 7v5l3 2' },
-    { id: 'settings', label: 'Settings', href: '/settings', subtitle: 'Preferences, backups and data sources.', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' }
+    { id: 'overview', label: 'Overview', href: '/', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
+    { id: 'assets', label: 'Assets', href: '/assets', icon: 'M4 21V11h4v10M10 21V3h4v18M16 21V7h4v14' },
+    { id: 'accounts', label: 'Accounts', href: '/accounts', icon: 'M3 7h18v14H3zM3 7l9-4 9 4M7 11v6M12 11v6M17 11v6' },
+    { id: 'history', label: 'History', href: '/history', icon: 'M3 12a9 9 0 1 0 3-6M3 3v6h6M12 7v5l3 2' },
+    { id: 'settings', label: 'Settings', href: '/settings', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' }
   ];
   let modal = $state<'account' | 'asset' | 'detail' | 'account_detail' | null>(null);
   let formDirty = $state(false);
@@ -99,7 +99,6 @@
         {#each navigation as item}<a href={item.href} class:active={active.id === item.id} aria-current={active.id === item.id ? 'page' : undefined}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={item.icon} /></svg><span>{item.label}</span></a>{/each}
       </nav>
       <div class="sidebar-bottom">
-        <div class="privacy-note" role="status"><span class="privacy-dot" class:offline></span>{offline ? 'Offline' : portfolio.demo ? 'Local demo' : 'Online'}<small>{offline ? 'Saved data only' : portfolio.demo ? 'Changes stay in this browser' : 'Private workspace · synced'}</small></div>
         <ThemeSwitch />
         <a class="profile-link" href="/settings"><span class="avatar">{(portfolio.profile?.email ?? 'You').slice(0, 1).toUpperCase()}</span><span>My portfolio<small>{portfolio.demo ? 'Demo mode' : portfolio.profile?.email ?? 'Personal account'}</small></span><span aria-hidden="true">↗</span></a>
       </div>
@@ -107,12 +106,14 @@
     <div class="workspace">
       <main id="main-content" class="main-content">
         <div class="page-heading">
-          <div><h1>{active.label}</h1><p class="muted">{active.subtitle}</p></div>
+          <h1>{active.label}</h1>
           {#if active.id === 'overview' && !starting}
             <div class="inline-actions">
               <button class="button secondary" disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class:rotating={portfolio.busy} aria-hidden="true">↻</span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
               <button class="button primary" onclick={addAsset}>+ Add asset</button>
             </div>
+          {:else if active.id === 'assets'}
+            <div class="inline-actions"><button class="button primary" onclick={addAsset}>+ Add asset</button></div>
           {/if}
         </div>
         {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Configure Supabase for private cloud persistence.</div>{/if}
@@ -132,14 +133,12 @@
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
           {:else if active.id === 'history'}
             <HistoryChart snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} detailed />
-            <p class="history-note">History starts with your first saved observation. Value change includes deposits and withdrawals; it is not investment return.</p>
           {:else}
             <Settings />
           {/if}
         {:else if portfolio.session}
           <div class="empty-state"><h2>Your invitation is needed</h2><p>This Google account has no active portfolio. Open your invitation link or ask the operator for a new one.</p><button class="button secondary" onclick={() => run(() => portfolio.signOut())}>Sign out</button></div>
         {/if}
-        <footer class="workspace-footer"><span>All values in USD</span><span>Times in {portfolio.data?.settings.timezone?.replaceAll('_', ' ') ?? 'UTC'}</span></footer>
       </main>
     </div>
   </div>
@@ -163,7 +162,7 @@
         onaccount={showAccount}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.', closePosition)}
-        onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.', closePosition)} />
+        onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed.', closePosition)} />
     </Modal>
   {:else if modal === 'account_detail' && currentAccount}
     <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>

@@ -26,7 +26,6 @@
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
   let attention = $derived(valuation.items.filter(item => needsAttention(item)).map(item => ({ item, position: data.positions.find(position => position.id === item.positionId) })));
-  const partialNote = 'This is a partial valuation, not a lower bound. An unvalued liability could reduce the total.';
 
   function review(item: PortfolioValuation['items'][number]) {
     const position = data.positions.find((position) => position.id === item.positionId);
@@ -38,27 +37,25 @@
 {#if starting}
   <section class="empty-state welcome-panel">
     <h2>{activeAccounts.length ? 'Add your first asset' : 'Start with your first account'}</h2>
-    <p>Add the bank, broker or wallet where you hold assets, then record a balance or investment. Your overview will appear here.</p>
     <button class="button primary" onclick={activeAccounts.length ? onaddasset : onaddaccount}>{activeAccounts.length ? 'Add your first asset' : 'Add your first account'}</button>
   </section>
 {:else}
   <HistoryChart hero title={valuation.quality === 'partial' ? 'Valued portion of portfolio' : 'Net worth'} current={valuation} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
-    {#snippet meta()}{#if valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? partialNote : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
+    {#snippet meta()}{#if valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
         <div><dt>Assets</dt><dd>{estimateMoney(valuation.assetsUsd, valuation)}</dd></div>
         <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}>{estimateMoney(valuation.liabilitiesUsd, valuation)}</dd></div>
         <div><dt>Locked</dt><dd>{locked ? estimateMoney(locked.valueUsd, locked) : '$0.00'}</dd></div>
-        <div><dt>Accounts</dt><dd>{activeAccounts.length} <small>· {valuation.valuedCount} of {valuation.totalCount} items valued</small></dd></div>
+        <div><dt>Accounts</dt><dd>{activeAccounts.length}{#if valuation.valuedCount < valuation.totalCount} <small>· {valuation.totalCount - valuation.valuedCount} unvalued</small>{/if}</dd></div>
         <div><dt>Last observation</dt><dd>{#if valuation.latestObservedAt}<RelativeTime value={valuation.latestObservedAt} settings={data.settings} />{:else}Not available{/if}</dd></div>
       </dl>
     {/snippet}
   </HistoryChart>
-  {#if valuation.quality === 'partial'}<p class="notice warning">{partialNote}</p>{/if}
 
   {#if attention.length}
     <section class="attention-panel">
-      <div class="attention-intro"><span class="attention-icon" aria-hidden="true">!</span><div><h2>Worth a quick check</h2><p>{attention.length} {attention.length === 1 ? 'item needs' : 'items need'} a price or a fresh confirmation. Open one to update it or confirm it is unchanged.</p></div></div>
+      <div class="attention-intro"><span class="attention-icon" aria-hidden="true">!</span><h2>Worth a quick check <small>{attention.length}</small></h2></div>
       <div class="attention-list">
         {#each attention.slice(0, 4) as { item, position }}
           <button onclick={() => review(item)}>
@@ -73,19 +70,18 @@
 
   <div class="overview-grid">
     <section class="allocation-panel">
-      <div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">By asset class · deposits and stablecoins count as cash</p></div></div>
-      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">Your allocation will appear after you add an asset.</p>{/if}
+      <div class="section-heading"><h2>Asset allocation</h2></div>
+      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
     </section>
     <section class="allocation-panel">
-      <div class="section-heading"><div><h2>By account</h2><p class="muted">Where your portfolio lives</p></div><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>
+      <div class="section-heading"><h2>By account</h2><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>
       {#if accountAllocation.length}
         <AllocationChart label="By account" groups={accountAllocation} onselect={onopenaccount ? (group) => { const account = data.accounts.find(account => account.id === group.key); if (account) onopenaccount(account); } : undefined}>{#snippet children(group)}<AccountName account={data.accounts.find(account => account.id === group.key)} />{/snippet}</AllocationChart>
-      {:else}<p class="muted allocation-empty">Connect a bank, broker or public wallet.</p><button class="button secondary" onclick={onaddaccount}>+ Add account</button>{/if}
+      {:else}<p class="muted allocation-empty">No accounts yet.</p><button class="button secondary" onclick={onaddaccount}>+ Add account</button>{/if}
     </section>
     <section class="allocation-panel availability-panel">
-      <div class="section-heading"><div><h2>Asset availability</h2><p class="muted">What you can withdraw today · excludes liabilities</p></div></div>
+      <div class="section-heading"><h2>Asset availability</h2></div>
       <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: 'var(--chart-1)', locked: 'var(--chart-3)', unknown: 'var(--chart-neutral)' }} groups={availability} onselect={(group) => goto(`/assets?availability=${encodeURIComponent(group.key)}`)} />
-      {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability. <a class="text-link" href="/assets?availability=unknown">Show these holdings <span aria-hidden="true">→</span></a></p>{/if}
       <LockedAssets {data} {valuation} {onselect} />
     </section>
   </div>

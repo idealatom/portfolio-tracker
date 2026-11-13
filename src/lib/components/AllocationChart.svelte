@@ -70,7 +70,6 @@
   <Tooltip.Root><Tooltip.Trigger class={onselect ? 'allocation-row selectable' : 'allocation-row'} onclick={() => onselect?.(group)}><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{estimateMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
 {/each}</div>
 </Tooltip.Provider>
-{#if rows.some(group => new Decimal(group.valueUsd).lt(0) || group.missingCount)}<p class="muted allocation-note">The chart shows positive balances. Debts and unvalued positions remain listed above.</p>{/if}
 
 <style>
   .allocation-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--fill); gap: 2px; margin: 4px 0 14px; }

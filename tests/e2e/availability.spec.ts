@@ -116,10 +116,10 @@ test('links unknown availability to the wallet holdings behind it', async ({ pag
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
-  await page.getByRole('link', { name: /Show these holdings/ }).click();
+  const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
+  await chart.locator('.allocation-row').filter({ hasText: 'Unknown availability' }).click();
   await expect(page).toHaveURL(/\/assets\?availability=unknown$/);
   await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Wallet token']);
-  await expect(page.getByText(/Those totals also include \$100\.00 not listed as separate holdings/)).toBeVisible();
   await openAssetFilters(page);
   await expect(page.getByRole('combobox', { name: 'Availability', exact: true })).toHaveValue('Unknown');
 });

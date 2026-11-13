@@ -26,10 +26,10 @@
   let stockQuotes = $derived(quoteProviders.has('yahoo'));
   let cryptoQuotes = $derived(quoteProviders.has('defillama'));
   let sources = $derived([
-    { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh', note: 'Shared USD rates. A balance without a rate stays unvalued.' },
-    { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly quotes' : 'Manual prices', note: 'Tickers you hold refresh hourly from Yahoo Finance. Quantities never change automatically.' },
-    { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly quotes' : 'Not used', note: 'Wallet tokens are priced hourly by DefiLlama. A token without a market price keeps the DeBank value from its last sync.' },
-    { name: 'DeBank wallets', ready: !!portfolio.data?.accounts.some((account) => account.source === 'debank'), status: portfolio.data?.accounts.some((account) => account.source === 'debank') ? 'Daily sync' : 'Not used', note: 'Public addresses, read-only. A failed or stale sync keeps the previous balance.' }
+    { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh' },
+    { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly · Yahoo Finance' : 'Manual prices' },
+    { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly · DefiLlama' : 'Not used' },
+    { name: 'DeBank wallets', ready: !!portfolio.data?.accounts.some((account) => account.source === 'debank'), status: portfolio.data?.accounts.some((account) => account.source === 'debank') ? 'Daily sync' : 'Not used' }
   ]);
   onMount(() => { void portfolio.loadOperatorStatus(); });
 
@@ -67,18 +67,17 @@
       </fieldset>
       <button class="button primary" disabled={portfolio.busy || !portfolio.online}>Save preferences</button>
     </form>
-    <div class="theme-setting"><ThemeSwitch variant="settings" /><p class="muted">Applies right away and is remembered on this device.</p></div>
+    <div class="theme-setting"><ThemeSwitch variant="settings" /></div>
   </section>
 
   <section class="settings-panel">
     <div class="section-heading"><div><h2>Backup & import</h2><p class="muted">Last full backup: {dateTime(portfolio.lastExportAt, portfolio.data?.settings)}</p></div></div>
     <div class="export-actions">
-      <div><strong>Full backup</strong><p class="muted">JSON with accounts, positions, observations and history.</p><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportJson(), 'Backup downloaded. Store it somewhere private and durable.')}>Download JSON</button></div>
-      <div><strong>Current positions</strong><p class="muted">CSV for spreadsheets, also usable as an import template.</p><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportCsv(), 'CSV downloaded.')}>Download CSV</button></div>
+      <div><strong>Full backup</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportJson(), 'Backup downloaded.')}>Download JSON</button></div>
+      <div><strong>Current positions</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportCsv(), 'CSV downloaded.')}>Download CSV</button></div>
     </div>
     <div class="import-block">
       <h3>Import</h3>
-      <p class="muted">CSV adds the rows you select. JSON restores a full backup into an empty portfolio. Nothing changes until you confirm.</p>
       <label>JSON backup or CSV positions<input type="file" accept=".json,.csv,application/json,text/csv" onchange={(event) => { importFile = event.currentTarget.files?.[0] ?? null; confirmed = false; portfolio.importPreview = null; }} /></label>
       {#if importFile?.name.toLowerCase().endsWith('.csv')}<SearchSelect label="Timezone for dates without an offset" bind:value={importTimezone} options={[{ value: '', label: 'Use only dates with explicit offsets' }, ...timezoneOptions]} />{/if}
       <button class="button secondary" disabled={!importFile || portfolio.busy} onclick={previewImport}>Preview import</button>
@@ -97,15 +96,15 @@
           {#if preview.canConfirm}
             <label class="check-label"><input type="checkbox" bind:checked={confirmed} />I reviewed this preview and confirm importing this data into my portfolio.</label>
             <button class="button primary" disabled={!confirmed || portfolio.busy || (preview.format === 'csv' && !selectedRows.length)} onclick={() => run(() => portfolio.confirmImport(selectedRows), 'Import completed.')}>Confirm import</button>
-          {:else}<p class="notice">Import cannot proceed. Correct the reported issues. Replacing a nonempty portfolio requires a verified durable backup and remains blocked until that protection is available.</p>{/if}
+          {:else}<p class="notice">Import cannot proceed.</p>{/if}
         </div>
       {/if}
     </div>
   </section>
 
   <section class="settings-panel">
-    <div class="section-heading"><div><h2>Data sources</h2><p class="muted">Prices refresh automatically; balances change only when you or a sync confirm them.</p></div><button class="button secondary small" disabled={portfolio.busy || !portfolio.online} onclick={() => run(() => portfolio.refresh())}>Refresh prices</button></div>
-    <div class="source-list">{#each sources as source}<div><strong>{source.name}</strong><span class="status-badge" class:missing={!source.ready}>{source.status}</span><p>{source.note}</p></div>{/each}</div>
+    <div class="section-heading"><h2>Data sources</h2><button class="button secondary small" disabled={portfolio.busy || !portfolio.online} onclick={() => run(() => portfolio.refresh())}>Refresh prices</button></div>
+    <div class="source-list">{#each sources as source}<div><strong>{source.name}</strong><span class="status-badge" class:missing={!source.ready}>{source.status}</span></div>{/each}</div>
     {#if portfolio.refreshRuns.length}
       <details class="refresh-log"><summary>Recent background activity</summary>{#each portfolio.refreshRuns as refreshRun}<div class="refresh-entry"><strong>{refreshRun.status.replaceAll('_', ' ')}</strong><span>{dateTime(refreshRun.finishedAt, portfolio.data?.settings)}</span>{#if refreshRun.error}<p class="form-error">{refreshRun.error}</p>{/if}</div>{/each}</details>
     {/if}
@@ -113,7 +112,7 @@
 
   {#if portfolio.profile?.operator}
     <section class="settings-panel">
-      <div class="section-heading"><div><h2>Operator</h2><p class="muted">Free-tier usage across the project and private invitations.</p></div><button class="button secondary small" onclick={() => run(() => portfolio.loadOperatorStatus())}>Update usage</button></div>
+      <div class="section-heading"><h2>Operator</h2><button class="button secondary small" onclick={() => run(() => portfolio.loadOperatorStatus())}>Update usage</button></div>
       {#if portfolio.operatorStatus}
         <dl class="detail-grid">
           <div><dt>Active users</dt><dd>{portfolio.operatorStatus.activeUsers} of {portfolio.operatorStatus.maxUsers}{portfolio.operatorStatus.registrationsPaused ? ' · registrations paused' : ''}</dd></div>
@@ -124,7 +123,7 @@
       {:else}<p class="muted">{portfolio.demo ? 'Measured cloud usage is unavailable in the local demo.' : 'Loading measured project usage…'}</p>{/if}
       <div class="import-block">
         <h3>Invite someone</h3>
-        <p class="muted">Gives a separate, private portfolio. One use, valid for seven days. Limits: 10 users, 10 EVM addresses and 200 manual positions per user.</p>
+        <p class="muted">One use, valid for seven days.</p>
         <button class="button secondary" disabled={portfolio.busy || portfolio.demo} onclick={() => run(() => portfolio.mutate('create_invitation'))}>Create invitation</button>
         {#if portfolio.invitationUrl}<label>Private invitation link<input readonly value={portfolio.invitationUrl} /></label><button class="button secondary" onclick={() => run(async () => { await navigator.clipboard.writeText(portfolio.invitationUrl!); copied = true; })}>{copied ? 'Copied' : 'Copy invitation'}</button>{/if}
         {#if portfolio.demo}<p class="muted">Invitations are available after the cloud project is connected.</p>{/if}
@@ -132,15 +131,12 @@
     </section>
   {/if}
 
-  <p class="muted settings-privacy">Your portfolio is isolated from other members. The operator can administer the database; this is not end-to-end encryption. Closing a position or archiving an account keeps its history. To delete your account, export your data and contact the operator.</p>
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 </div>
 
 <style>
   .settings-inline-form :global(.segmented-field) { flex: 0 0 auto; }
   .theme-setting { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; padding-top: 18px; border-top: 1px solid var(--line); }
-  .theme-setting > p { font-size: 12px; padding-bottom: 8px; }
   @media (max-width: 680px) { .theme-setting > :global(.segmented-field) { flex: 1 1 100%; } }
-  .settings-privacy { font-size: 12px; max-width: 760px; }
   .refresh-log :global(.refresh-entry) { margin-top: 6px; border-radius: 6px; }
 </style>

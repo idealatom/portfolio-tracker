@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { confirmationDays, Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
   import ContractAddress from './ContractAddress.svelte';
   import AccountName from './AccountName.svelte';
   import ExactNumber from './ExactNumber.svelte';
@@ -73,19 +73,18 @@
   </HistoryChart>
 </div>
 
-{#if position.closed}<p class="notice">Closed position. Its current quantity and value are zero; saved history remains in the chart.</p>{/if}
-{#if account?.archived}<p class="notice">This account is archived. Its positions are excluded from the current portfolio total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Already included in the account total. This position explains part of that balance and is not added again.</p>{/if}
+{#if position.closed}<p class="notice">Closed position.</p>{/if}
+{#if account?.archived}<p class="notice">Account archived · not counted in the total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Part of the account total · not counted again.</p>{/if}
 {#if !position.closed && item?.stale}
   <div class="notice warning">
     {#if item.source === 'manual'}
       <strong>Is this value still right?</strong>
-      <p>You last confirmed it {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}). Hand-entered values ask for a check after {confirmationDays(position.assetType)} days so your net worth does not drift unnoticed. If nothing changed, choose Confirm unchanged; otherwise edit the value.</p>
+      <p>Last confirmed {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}).</p>
     {:else if item.source === 'debank' || walletAmountStale}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
-      <p>{position.stale ? 'DeBank no longer lists this position, but the wallet rows did not add up to its total, so it is kept until a sync confirms it is gone.' : 'The last successful sync is more than a day old. Sync the wallet from Accounts.'}</p>
     {:else}
       <strong>Price is out of date</strong>
-      <p>The latest market price is from {dateTime(item.priceObservedAt, data.settings)}. Quotes refresh automatically every hour.</p>
+      <p>Latest price from {dateTime(item.priceObservedAt, data.settings)}.</p>
     {/if}
   </div>
 {/if}
@@ -102,7 +101,6 @@
         <div><dt>Invested {#if quantity !== null}<small><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{:else}<small>{shortPrice(position.entryPrice, position.currency)} entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
         <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}>{profit?.gt(0) ? '+' : ''}{money(investment.profit)}{#if roi !== null}<span class="roi" title="Net profit divided by invested capital, after exit commissions">{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>
       </dl>
-      {#if profitFeePercent || feePercent}<p class="card-note">Both commissions are deducted at exit. Profit commission applies to positive gains before the general commission.</p>{/if}
     </section>
   {/if}
   {#if position.kind === 'defi'}
@@ -115,8 +113,7 @@
           <div><dt>Debt</dt><dd>{estimateMoney(position.breakdown.debtUsd, item)}</dd></div>
           <div><dt>Rewards</dt><dd>{estimateMoney(position.breakdown.rewardsUsd, item)}</dd></div>
         </dl>
-        <p class="card-note">Components explain the net position and are not counted again.</p>
-      {:else}<p class="card-note">Supply and debt breakdown is unavailable.</p>{/if}
+      {/if}
     </section>
   {/if}
   {#if instrument?.contractAddress}
@@ -126,12 +123,11 @@
         <div><dt>Network</dt><dd>{chain?.name ?? instrument.chainId}</dd></div>
         <div><dt>Contract address</dt><dd><ContractAddress address={instrument.contractAddress} chainId={instrument.chainId ?? position.chainId} /></dd></div>
       </dl>
-      <p class="card-note">The icon is a visual aid and does not verify a token.</p>
     </section>
   {:else if instrument?.native}
     <section class="asset-card">
       <h3>Token identity</h3>
-      <p class="card-lead">Native asset · {chain?.name ?? instrument.chainId}. This asset has no ERC-20 contract.</p>
+      <p class="card-lead">Native asset · {chain?.name ?? instrument.chainId}</p>
     </section>
   {/if}
   {#if position.note}<section class="asset-card"><h3>Note</h3><p class="user-note">{position.note}</p></section>{/if}
@@ -170,7 +166,6 @@
   .asset-card h3 { font-size: 13px; font-weight: 650; margin-bottom: 10px; }
   .asset-card p { font-size: 13px; line-height: 1.6; }
   .card-lead { color: var(--muted); margin-bottom: 8px; }
-  .asset-card .card-note { margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
   .ledger > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 6px 0; }
   .ledger > div + div { border-top: 1px dashed var(--line); }
   .ledger dt { margin: 0; color: var(--ink); font-size: 13px; }

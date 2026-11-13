@@ -230,7 +230,6 @@
   /** Asset class choices; class keys are also asset type keys, so each keeps its type icon. */
   const typeOptions = Object.entries(classLabels).map(([value, label]) => ({ value, label, type: value }));
   /** Wallet totals can exceed the holdings listed under them; that remainder has unknown availability too. */
-  let unlistedUnknown = $derived(valuation.items.filter(item => item.kind === 'unallocated' && (item.availability ?? 'unknown') === 'unknown' && item.valueUsd !== null && new Decimal(item.valueUsd).gt(0) && (!accountId || item.accountId === accountId) && (!accounts.length || accounts.includes(item.accountId))));
 
   function setHideSmall(value: boolean) {
     hideSmall = value;
@@ -343,9 +342,9 @@
 
 <section class="asset-section" class:compact>
   {#if compact}
-    <div class="section-heading"><div><h2>Top holdings</h2><p class="muted">{rows.length} of {filteredRows.length} positions · by value</p></div><a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div>
+    <div class="section-heading"><h2>Top holdings</h2><a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div>
   {:else}
-  <div class="section-heading"><div><h2>{accountId ? 'Account positions' : 'Your assets'}</h2><p class="muted">{rows.length} visible {rows.length === 1 ? 'position' : 'positions'} · Filters never change net worth</p></div><button class="button primary" onclick={onadd}>+ Add asset</button></div>
+  {#if accountId}<div class="section-heading"><h2>Account positions</h2><button class="button primary" onclick={onadd}>+ Add asset</button></div>{/if}
   <div class="asset-toolbar" class:expanded={filtersOpen}>
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={search} placeholder="Search name, symbol or protocol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={filtersOpen} onclick={toggleFilters}>Filters{filterCount ? ` · ${filterCount}` : ''}</button>
@@ -364,11 +363,8 @@
       {#if protocols.length}<SearchSelect label="DeFi protocols" hideLabel bind:value={selectedProtocols} options={protocols} placeholder="All DeFi protocols" />{/if}
     </div>
   </div>
-  {#if availabilities.includes('unknown')}
-    <p class="asset-filter-note">Unknown availability: holdings inside wallets valued by their total, which records no lock details.{#if unlistedUnknown.length}{' '}Those totals also include {estimateMoney(unlistedUnknown.reduce((sum, item) => sum.plus(item.valueUsd!), new Decimal(0)).toFixed(), aggregatePrecision(unlistedUnknown))} not listed as separate holdings.{/if}</p>
   {/if}
-  {/if}
-  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3><p>{hasPositions ? 'Try another search or clear your filters to show assets again.' : 'Add a balance or investment, or include closed positions to review past holdings.'}</p>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if hasPositions && hideSmall}<button class="button secondary" onclick={() => setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
+  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if hasPositions && hideSmall}<button class="button secondary" onclick={() => setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
     <!-- One table for the overview and the Assets page: the overview shows the top rows by value, without filters or sorting. -->
     <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th><th>Account</th>{#each columns as column}<th class="number" class:trend-heading={column === 'change'} aria-sort={compact ? undefined : sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{@render columnHeading(column)}</span>{:else}{@render columnHeading(column)}{/if}</th>{/each}<th class="number share-heading">Share</th></tr></thead><tbody>

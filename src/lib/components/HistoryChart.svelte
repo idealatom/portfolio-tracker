@@ -169,8 +169,7 @@
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
           <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {signedMoney(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
-          <span class="muted">{periodLabels[period]}</span>
-        {:else if points.length}<span class="muted">More observations needed to show a change</span>{/if}
+          <span class="muted">{periodLabels[period]}</span>{/if}
         {#if historyLoading}<span class="muted chart-loading">Loading…</span>{/if}
         {@render meta?.()}
       </div>
@@ -179,11 +178,8 @@
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   {#if detailed || period === 'CUSTOM'}<div class="chart-filters">{#if detailed}<SearchSelect label="Historical category" bind:value={category} options={[{ value: 'all', label: 'All categories' }, ...Object.entries(assetLabels).map(([value, label]) => ({ value, label }))]} />{/if}{#if period === 'CUSTOM'}<label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label>{/if}</div>{/if}
-  <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'Your history starts here'}</strong><span>{invalidRange ? 'Choose an end date on or after the start date.' : historyLoading ? 'Fetching saved observations for this period.' : historyError ? 'Choose another period to try again.' : snapshots.length || historyStartedAt ? 'Try a wider date range or another category.' : 'Save a balance or refresh a source to record your first observation.'}</span></div>{/if}</div>
-  {#if points.length && (compositionChanges.size || hasPartial)}<div class="chart-notes">
-    {#if compositionChanges.size}<span>Portfolio composition changed. Percentage change is not comparable.</span>{/if}
-    {#if hasPartial}<span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span>{/if}
-  </div>{/if}
+  <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
+  {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
   {@render footer?.()}
   {#if detailed && points.length}<details class="history-values"><summary>View saved values</summary><div class="table-scroll"><table><thead><tr><th>Observed at</th><th>Value</th><th>Quality</th><th>Reason</th></tr></thead><tbody>{#each [...points].reverse() as point}<tr><td>{dateTime(point.timestamp, settings)}</td><td>{estimateMoney(point.unavailable ? null : point.valueUsd, point)}</td><td>{point.quality}{point.carryOnly ? ' · Carried forward' : ''}</td><td>{point.reason.replaceAll('_', ' ')}</td></tr>{/each}</tbody></table></div></details>{/if}
 </section>

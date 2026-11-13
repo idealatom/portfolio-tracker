@@ -48,5 +48,5 @@ test('names the market price source in the asset details and Settings', async ({
   await page.goto('/settings');
   const crypto = page.getByText('Crypto prices', { exact: true });
   await expect(crypto).toBeVisible();
-  await expect(page.getByText('Wallet tokens are priced hourly by DefiLlama.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Hourly · DefiLlama', { exact: true })).toBeVisible();
 });

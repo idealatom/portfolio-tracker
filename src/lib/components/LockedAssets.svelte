@@ -12,9 +12,9 @@
   }).sort((a, b) => (a.position.unlockAt ? Date.parse(a.position.unlockAt) : Infinity) - (b.position.unlockAt ? Date.parse(b.position.unlockAt) : Infinity) || a.position.name.localeCompare(b.position.name, 'en')));
 </script>
 
+{#if rows.length}
 <div class="locked-assets" role="region" aria-label="Locked assets">
-  <h3>Locked assets <small>{rows.length ? `${rows.length} · soonest unlock first` : ''}</small></h3>
-  {#if rows.length}
+  <h3>Locked assets <small>{rows.length}</small></h3>
     <ul class="locked-holdings">{#each rows as { position, item } (position.id)}
       <li><button onclick={() => onselect(position)}>
         <AssetIcon {position} instrument={position.privateInstrument ?? data.instruments.find(instrument => instrument.id === position.instrumentId)} />
@@ -22,10 +22,8 @@
         <span class="locked-value"><strong>{estimateMoney(item.valueUsd, item)}</strong><PositionAvailability {position} settings={data.settings} countdown /></span>
       </button></li>
     {/each}</ul>
-  {:else}
-    <p class="muted locked-empty">No locked positions. Holdings with a recorded lock appear here.</p>
-  {/if}
 </div>
+{/if}
 
 <style>
   .locked-assets { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; min-width: 0; }
@@ -40,5 +38,4 @@
   strong { font-size: 13px; font-weight: 550; }
   small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
   .locked-value { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 48%; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .locked-empty { padding: 6px 0 2px; font-size: 13px; }
 </style>
