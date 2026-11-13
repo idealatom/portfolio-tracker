@@ -7,6 +7,7 @@
   import AssetForm from './AssetForm.svelte';
   import Assets from './Assets.svelte';
   import AssetDetails from './AssetDetails.svelte';
+  import AssetIcon from './AssetIcon.svelte';
   import Accounts from './Accounts.svelte';
   import Overview from './Overview.svelte';
   import Settings from './Settings.svelte';
@@ -148,8 +149,11 @@
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}
-    <Modal title={positionName(position, position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId))} wide onclose={() => modal = null}>
+    {@const instrument = position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId)}
+    <Modal title={positionName(position, instrument)} wide onclose={() => modal = null}>
+      {#snippet icon()}<AssetIcon {position} {instrument} />{/snippet}
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
+        onaccount={(account) => { selectedAccount = account; modal = 'account_detail'; }}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.')}
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.')} />

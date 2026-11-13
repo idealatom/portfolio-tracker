@@ -465,7 +465,7 @@ test('saves browser timezone and clock format for balance confirmation details',
   await expect(page.locator('.asset-table time, .mobile-assets time')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Updated', exact: true })).toHaveCount(0);
   await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').first().click();
-  const confirmed = page.getByRole('dialog').locator('.detail-grid > div').filter({ has: page.getByText('Balance confirmed', { exact: true }) }).locator('dd');
+  const confirmed = page.getByRole('dialog').locator('dl > div').filter({ has: page.getByText('Balance confirmed', { exact: true }) }).locator('dd');
   await expect(confirmed).toHaveText(/\d{2}:\d{2}$/);
   await page.goto('/settings');
   const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });

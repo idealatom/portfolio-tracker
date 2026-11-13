@@ -205,21 +205,9 @@ dialog::backdrop{background:#122c3b70;backdrop-filter:blur(3px)}
 .form-actions.split{justify-content:space-between}
 .form-details{border-block:1px solid var(--line)}
 .form-details>.form-stack{padding:8px 0 18px}
-.detail-summary{display:flex;align-items:center;gap:17px;padding:4px 0 28px}
-.detail-summary>div{min-width:0;display:flex;flex-direction:column;gap:7px}
-.detail-summary strong{overflow-wrap:anywhere;font-size:30px;letter-spacing:-1px;font-weight:500}
-.detail-summary .muted{font-size:11px}
 .detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px 25px;padding:4px 0 20px}
 .detail-grid dd{font-size:12px}
-.identity-block{padding:22px 0;border-top:1px solid var(--line)}
-.identity-block h3{margin-bottom:15px}
-.identity-block p{font-size:12px}
-.identity-block dt{margin-top:12px}
-.identity-block dd{margin-bottom:12px}
-.identity-block>.inline-actions{margin-top:14px}
-.identity-block>.muted{font-size:11px;margin-top:10px}
 .user-note{white-space:pre-wrap;overflow-wrap:anywhere}
-.detail-grid+.chart-panel{margin-top:18px}
 dialog .chart-panel{padding:18px;margin-top:15px}
 dialog .chart-wrap{height:180px}
 dialog .asset-section{border:0;padding:0}

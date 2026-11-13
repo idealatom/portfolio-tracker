@@ -41,7 +41,7 @@ test('shows an honest availability split and sorted locks that open the existing
   await chart.screenshot({ path: `/private/tmp/portfolio-availability-chart-${testInfo.project.name}.png` });
   await locks.screenshot({ path: `/private/tmp/portfolio-availability-locks-${testInfo.project.name}.png` });
   await locks.getByRole('button').first().click();
-  await expect(page.getByRole('dialog')).toContainText('Invested amount');
+  await expect(page.getByRole('dialog')).toContainText('Invested');
   await expect(page.getByRole('dialog')).toContainText('$100.00');
 });
 
