@@ -110,7 +110,7 @@
 <style>
   .accounts-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   .accounts-toolbar .check-label { color: var(--muted); font-size: 11px; }
-  .accounts-list { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .accounts-table { table-layout: fixed; }
   th:first-child { width: 29%; }
   th:nth-child(2) { width: 13%; }
@@ -128,7 +128,7 @@
   .actions-cell { text-align: right; }
   .actions-cell .inline-actions { gap: 0; justify-content: flex-end; flex-wrap: nowrap; }
   .actions-cell .button { padding-inline: 8px; }
-  .account-details-row > td { padding: 16px; background: #f9fbfb; }
+  .account-details-row > td { padding: 16px; background: var(--surface-subtle); }
   .account-details { display: flex; justify-content: space-between; gap: 24px; }
   .account-metadata { min-width: 0; color: var(--muted); }
   .account-metadata p { margin: 0 0 8px; }

@@ -4,7 +4,7 @@
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
   import { compactMoney, estimateMoney } from './display';
-  let { groups, label, children, variant = 'donut', colors = ['#147a6e', '#547fa1', '#c39750', '#7d72a3', '#68a299', '#bc7863', '#47705c', '#95a5bb'] }: { groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[] } = $props();
+  let { groups, label, children, variant = 'donut', colors = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `var(--chart-${index})`) }: { groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[] } = $props();
   let rows = $derived([...groups].sort((a, b) => new Decimal(b.valueUsd).cmp(a.valueUsd)));
   let total = $derived(rows.reduce((sum, group) => sum.plus(Decimal.max(0, group.valueUsd)), new Decimal(0)));
   let segments = $derived.by(() => {
@@ -45,10 +45,10 @@
 {:else}
   <div class="allocation-chart">
     <svg viewBox="0 0 160 160" role="img" aria-label={`${label}: ${total.gt(0) ? 'share of positive balances' : 'no positive balances'}`}>
-      <circle cx="80" cy="80" r="63" fill="none" stroke="#edf2f1" stroke-width="18" />
+      <circle class="allocation-track" cx="80" cy="80" r="63" fill="none" stroke-width="18" />
       {#each segments as segment (segment.group.key)}{#if segment.share > 0}
         <Tooltip.Root><Tooltip.Trigger>
-          {#snippet child({ props })}<path {...props} class="allocation-segment" d={segment.path} fill={segment.color} aria-label={segment.group.label} />{/snippet}
+          {#snippet child({ props })}<path {...props} class="allocation-segment" d={segment.path} style:fill={segment.color} aria-label={segment.group.label} />{/snippet}
         </Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
       {/if}{/each}
       <text x="80" y="80" text-anchor="middle" class="allocation-chart-label">{total.gt(0) ? compactMoney(total.toFixed()) : 'No positive'}</text><text x="80" y="97" text-anchor="middle" class="allocation-chart-unit">{total.gt(0) ? `${rows.length} ${rows.length === 1 ? 'group' : 'groups'}` : 'balances'}</text>
@@ -63,6 +63,7 @@
 {#if rows.some(group => new Decimal(group.valueUsd).lt(0) || group.missingCount)}<p class="muted allocation-note">The chart shows positive balances. Debts and unvalued positions remain listed above.</p>{/if}
 
 <style>
-  .allocation-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: #edf2f1; gap: 2px; margin: 4px 0 14px; }
+  .allocation-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--fill); gap: 2px; margin: 4px 0 14px; }
+  .allocation-track { stroke: var(--fill); }
   .allocation-bar :global(.allocation-segment) { display: block; height: 100%; min-width: 3px; }
 </style>

@@ -238,7 +238,7 @@
   .position-roi.negative { color: var(--red); }
   .asset-row { cursor: pointer; }
   .share { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 12px; color: var(--muted); }
-  .share-bar { display: inline-block; width: 56px; height: 4px; border-radius: 999px; background: #edf2f1; overflow: hidden; }
+  .share-bar { display: inline-block; width: 56px; height: 4px; border-radius: 999px; background: var(--fill); overflow: hidden; }
   .share-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
   .share-heading, .share-cell { width: 130px; }
   .compact .asset-table td { padding-block: 10px; }

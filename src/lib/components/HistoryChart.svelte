@@ -24,6 +24,7 @@
   } = $props();
   let container: HTMLDivElement;
   let chart = $state<ECharts | null>(null);
+  let darkScheme = $state(false);
   let period = $state('30D');
   let category = $state('all');
   let from = $state('');
@@ -85,6 +86,11 @@
   onMount(() => {
     let disposed = false;
     let observer: ResizeObserver;
+    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the colour scheme changes.
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const syncScheme = () => { darkScheme = scheme.matches; };
+    syncScheme();
+    scheme.addEventListener('change', syncScheme);
     Promise.all([
       import('echarts/core'),
       import('echarts/charts').then(({ LineChart }) => LineChart),
@@ -96,7 +102,7 @@
       chart = echarts.init(container, undefined, { renderer: 'canvas' });
       observer = new ResizeObserver(() => chart?.resize()); observer.observe(container);
     }).catch(() => { if (!disposed) historyError = 'Could not load the chart. Reload the page to try again.'; });
-    return () => { disposed = true; observer?.disconnect(); chart?.dispose(); };
+    return () => { disposed = true; scheme.removeEventListener('change', syncScheme); observer?.disconnect(); chart?.dispose(); };
   });
 
   function qualityNote(point: HistoryPoint) {
@@ -109,9 +115,12 @@
 
   $effect(() => {
     if (!chart) return;
+    void darkScheme; // the tokens below resolve to the other palette after a scheme change
     const style = getComputedStyle(container);
-    const muted = style.getPropertyValue('--muted').trim() || '#63737d';
-    const color = trend < 0 ? style.getPropertyValue('--red').trim() || '#b35151' : style.getPropertyValue('--accent').trim() || '#147a6e';
+    const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+    const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
+    const surface = token('--surface', '#fff'), partial = token('--partial', '#b08a4a'), warning = token('--warning', '#986828');
+    const color = trend < 0 ? red : accent;
     const span = points.length > 1 ? Date.parse(last.timestamp) - Date.parse(first.timestamp) : 0;
     const axisDate = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000 ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone } : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone } : { month: 'short', day: 'numeric', timeZone: settings.timezone });
     const compact = new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 });
@@ -127,9 +136,9 @@
       aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
       grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
       tooltip: {
-        trigger: 'axis', confine: true, renderMode: 'html', backgroundColor: '#fff', borderColor: '#e3e9ec', borderWidth: 1, padding: [10, 12],
-        extraCssText: 'box-shadow:0 8px 24px rgba(20,44,53,.12);border-radius:10px;',
-        axisPointer: { type: 'line', lineStyle: { color: '#9fb0b5', type: 'dashed', width: 1 } },
+        trigger: 'axis', confine: true, renderMode: 'html', backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
+        extraCssText: `box-shadow:${token('--shadow-pop', '0 8px 24px #142c3526')};border-radius:10px;`,
+        axisPointer: { type: 'line', lineStyle: { color: token('--chart-pointer', '#9fb0b5'), type: 'dashed', width: 1 } },
         formatter: (params: unknown) => {
           const entries = (Array.isArray(params) ? params : [params]) as { value?: [string, number | null] }[];
           const timestamp = entries.find(entry => entry.value?.[1] != null)?.value?.[0] ?? entries[0]?.value?.[0];
@@ -138,19 +147,19 @@
           const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
           const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
           return `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${muted}">${dateTime(point.timestamp, settings)}</div>`
-            + `<div style="font:600 16px/1.4 system-ui,sans-serif;color:#213340;font-variant-numeric:tabular-nums">${estimateMoney(point.unavailable ? null : point.valueUsd, point)}</div>`
-            + (delta ? `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${delta.lt(0) ? '#b35151' : '#147a6e'}">${signedMoney(delta.toFixed())} since ${dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</div>` : '')
-            + (note ? `<div style="font:400 11px/1.5 system-ui,sans-serif;color:#986828;margin-top:2px">${note}</div>` : '');
+            + `<div style="font:600 16px/1.4 system-ui,sans-serif;color:${ink};font-variant-numeric:tabular-nums">${estimateMoney(point.unavailable ? null : point.valueUsd, point)}</div>`
+            + (delta ? `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${delta.lt(0) ? red : accent}">${signedMoney(delta.toFixed())} since ${dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</div>` : '')
+            + (note ? `<div style="font:400 11px/1.5 system-ui,sans-serif;color:${warning};margin-top:2px">${note}</div>` : '');
         }
       },
       xAxis: { type: 'time', boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
-      yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compact.format(value) }, splitLine: { lineStyle: { color: '#edf1f2', type: 'dashed' } } },
+      yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compact.format(value) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
       series: [
-        { name: 'Value', type: 'line', connectNulls: false, showSymbol: points.length === 1, symbol: 'circle', symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: '#fff', borderWidth: 2 },
+        { name: 'Value', type: 'line', connectNulls: false, showSymbol: points.length === 1, symbol: 'circle', symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
           areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
           data: series(point => point.quality !== 'partial') },
-        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: false, symbol: 'circle', symbolSize: 7, smooth: 0.15, lineStyle: { color: '#b08a4a', width: 2, type: 'dotted' }, itemStyle: { color: '#b08a4a', borderColor: '#fff', borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
+        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: false, symbol: 'circle', symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
       ]
     }, true);
   });
@@ -193,14 +202,14 @@
   .chart-change.up strong { color: var(--accent); }
   .chart-change.down strong { color: var(--red); }
   .chart-change strong span[aria-hidden] { font-size: 10px; }
-  .change-percent { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: #eef2f3; }
-  .up .change-percent { background: #e6f3ef; }
-  .down .change-percent { background: #f8eceb; }
+  .change-percent { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--fill); }
+  .up .change-percent { background: var(--accent-soft); }
+  .down .change-percent { background: var(--red-soft); }
   .chart-change .muted { font-size: 13px; }
   .chart-loading { opacity: .8; }
   .chart-notes { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 12px; color: var(--muted); }
   .chart-notes > span { display: inline-flex; align-items: center; gap: 6px; }
-  .legend-line { width: 16px; border-top: 2px dotted #b08a4a; display: inline-block; }
+  .legend-line { width: 16px; border-top: 2px dotted var(--partial); display: inline-block; }
   .hero :global(.chart-wrap) { height: 300px; }
   @media (max-width: 680px) {
     .chart-head { flex-direction: column; gap: 14px; }

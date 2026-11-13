@@ -82,7 +82,7 @@
     </section>
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><div><h2>Asset availability</h2><p class="muted">What you can withdraw today · excludes liabilities</p></div></div>
-      <AllocationChart variant="bar" label="Asset availability" colors={['#147a6e', '#c39750', '#a9b6b9']} groups={availability} />
+      <AllocationChart variant="bar" label="Asset availability" colors={['var(--chart-1)', 'var(--chart-3)', 'var(--chart-neutral)']} groups={availability} />
       {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability.</p>{/if}
       <LockedAssets {data} {valuation} {onselect} />
     </section>

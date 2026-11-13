@@ -21,5 +21,5 @@
   .position-availability { display: inline-flex; align-items: center; gap: 4px; }
   .position-availability svg { width: 14px; height: 14px; flex: 0 0 14px; }
   .compact { display: flex; width: fit-content; margin-top: 3px; font-size: 11px; }
-  .locked { color: #866127; }
+  .locked { color: var(--warning-ink); }
 </style>

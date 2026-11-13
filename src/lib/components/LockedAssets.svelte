@@ -32,9 +32,9 @@
   h3 { font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 4px; }
   h3 small { font-weight: 400; color: var(--muted); font-size: 12px; }
   .locked-holdings { list-style: none; margin: 0 -8px; padding: 0; max-height: 264px; overflow-y: auto; }
-  li + li { border-top: 1px solid #f0f3f4; }
+  li + li { border-top: 1px solid var(--line-soft); }
   button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; border: 0; border-radius: 8px; padding: 8px; background: transparent; color: var(--ink); text-align: left; }
-  button:hover { background: #f5f8f8; }
+  button:hover { background: var(--row-hover); }
   button :global(.asset-icon) { width: 30px; min-width: 30px; height: 30px; }
   .locked-name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
   strong { font-size: 13px; font-weight: 550; }
