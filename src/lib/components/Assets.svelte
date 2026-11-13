@@ -155,7 +155,7 @@
     loadHistory(historyDays[next]);
   }
 
-  let trends = $derived(history ? positionTrends(history, valuation.items, trendPeriods[period], Date.parse(clock.now), positionPriceSeries(data.positions, data.instruments, priceHistory)) : null);
+  let trends = $derived(history ? positionTrends(history, valuation.items, trendPeriods[period], Date.parse(clock.now), positionPriceSeries(data.positions, data.instruments, priceHistory, data.quotes)) : null);
   /** The change column appears while history loads and stays only when some position has saved history. */
   let showTrends = $derived(!!onrange && (trends === null || historyLoading || [...trends.values()].some(trend => trend.points.length > 1 || trend.change)));
   let allRows = $derived(data.positions.map((position) => {

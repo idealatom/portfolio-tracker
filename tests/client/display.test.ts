@@ -179,7 +179,10 @@ it('compares market-priced holdings with their market price history and others w
   const instruments = [{ id: 'eth', currency: 'USD', quoteUnitFactor: '1' }, { id: 'cny', currency: 'CNY', quoteUnitFactor: '1' }] as Instrument[];
   const history = { eth: Array.from({ length: 49 }, (_, index) => [Math.floor((now - (48 - index) * hour) / 1000), String(1000 + index)] as [number, string]), cny: [[Math.floor((now - 24 * hour) / 1000), '1']] as [number, string][] };
   const series = positionPriceSeries([position('p-eth', 'eth'), position('p-cny', 'cny')], instruments, history);
+  // Without today's exchange rate a foreign-currency history cannot be shown in USD.
   expect(series.has('p-cny')).toBe(false);
+  const fx = { id: 'fx:CNY', instrumentId: null, currency: 'CNY', price: '0.14', kind: 'fx', source: 'test', observedAt: '2026-11-14T00:00:00Z', fetchedAt: '2026-11-14T00:00:00Z', dataDate: '2026-11-14', stale: false } as const;
+  expect(positionPriceSeries([position('p-cny', 'cny')], instruments, history, [fx]).get('p-cny')?.[0].value.toFixed()).toBe('0.14');
   const saved = { timestamp: new Date(now - 24 * hour).toISOString(), detailed: true, items: [item('p-eth', '500'), item('p-stock', '50')] } as Snapshot;
   const trends = positionTrends([saved], [item('p-eth', '1100'), item('p-stock', '55')], 1, now, series);
   // The market point from 24 hours ago (1024), not the rounded DeBank-era snapshot price (500).

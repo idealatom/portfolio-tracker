@@ -4,7 +4,7 @@ import type { Observation, Position } from '../domain/types.ts';
 import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
 import { RequestError } from '../shared/operations.ts';
-import { fetchStock, stockQuoteForPortfolio } from './stocks.ts';
+import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
 import { fetchCryptoHistory, fetchCryptoPrices } from './prices.ts';
 import { lockedByLabel, priceWalletHoldings, walletInstrument, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
 
@@ -32,17 +32,29 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     if (quotes.length || priced.instruments.length) await rpc('store_quotes', { p_quotes: quotes, p_instruments: priced.instruments });
     return { ...priced, changed: priced.converted > 0 || quotes.length > 0 };
   };
-  /** Loads about 30 days of history for newly held tokens, so their change column starts complete. */
+  /** Loads about a month of price history for newly held tokens and tickers, so their change column starts complete. */
   const backfillPrices = async (state: StoredPortfolio) => {
     const heldIds = new Set(state.positions.filter(position => !position.closed && position.valuationMode === 'market' && position.instrumentId).map(position => position.instrumentId!));
-    const candidates = state.instruments.filter(instrument => instrument.provider === 'defillama' && heldIds.has(instrument.id));
+    const candidates = state.instruments.filter(instrument => heldIds.has(instrument.id) && (instrument.provider === 'defillama'
+      || (instrument.provider === 'yahoo' && instrument.id === `yahoo:${instrument.providerId}`)));
     if (!candidates.length || INVOCATION_BUDGET_MS - (Date.now() - startedAt) < 10_000) return;
     try {
       const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: 10 }));
       if (!claimed.size) return;
-      const history = await fetchCryptoHistory(candidates.filter(instrument => claimed.has(instrument.id)), budgeted(transport, 15_000));
-      await rpc('store_price_history', { p_points: [...history].flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: [...history.keys()] });
-    } catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_history_unavailable' }); }
+      const limited = budgeted(transport, 15_000);
+      const history = new Map<string, { at: string; price: string }[]>();
+      const tokens = candidates.filter(instrument => claimed.has(instrument.id) && instrument.provider === 'defillama');
+      const tickers = candidates.filter(instrument => claimed.has(instrument.id) && instrument.provider === 'yahoo');
+      await Promise.all([tokens.length > 0 && (async () => {
+        try { for (const [id, points] of await fetchCryptoHistory(tokens, limited)) history.set(id, points); }
+        catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_history_unavailable' }); }
+      })(), ...tickers.map(async instrument => {
+        try { history.set(instrument.id, await fetchStockHistory(instrument, limited)); }
+        catch (error) { errors.push({ source: 'equity', symbol: instrument.symbol, code: error instanceof SourceError ? error.code : 'stock_history_unavailable' }); }
+      })]);
+      // Tickers or tokens that failed are not marked complete, so a later run retries them after a day.
+      if (history.size) await rpc('store_price_history', { p_points: [...history].flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: [...history.keys()] });
+    } catch (error) { errors.push({ source: 'history', code: error instanceof RequestError ? error.code : 'history_unavailable' }); }
   };
   try {
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
@@ -99,10 +111,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_unavailable', retryAfter: error instanceof SourceError ? error.retryAfter : null }); }
     })()]);
     const state = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
-    if (fetched.crypto) {
-      if ((await storeWalletPrices(state, fetched.crypto, { bump: true })).changed) changed = true;
-      await backfillPrices(state);
-    }
+    if (fetched.crypto && (await storeWalletPrices(state, fetched.crypto, { bump: true })).changed) changed = true;
+    if (fetched.crypto || stocks.length) await backfillPrices(state);
     const observations: Observation[] = [];
     const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts[walletIndex];
     if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {

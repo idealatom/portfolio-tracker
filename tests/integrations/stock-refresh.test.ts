@@ -22,11 +22,12 @@ function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = o
   const writes: { name: string; params: Record<string, unknown> }[] = [];
   const requested: string[] = [];
   let cursor = 0;
-  const controls = { fxClaimed: false, browserReason: 'frequency' };
+  const controls = { fxClaimed: false, browserReason: 'frequency', backfill: [] as string[] };
   const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
     if (name === 'get_portfolio') return structuredClone(saved) as T;
     if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', cursor } as T;
     if (name === 'claim_quote_refresh') return controls.fxClaimed as T;
+    if (name === 'claim_price_backfill') return controls.backfill as T;
     writes.push({ name, params });
     if (name === 'finish_refresh') cursor = params.p_cursor as number;
     if (name === 'reserve_browser_attempt') return { status: 'deferred', reason: controls.browserReason } as T;
@@ -266,5 +267,37 @@ describe('held stock refresh', () => {
     expect(second.browserAttempts()).toEqual([]);
     await second.run('cron');
     expect(second.browserAttempts()).toEqual(['wallet-1']);
+  });
+});
+
+describe('hourly stock history', () => {
+  it('loads a month of hourly prices once for a held ticker, converting minor currency units', async () => {
+    const hour = Date.parse('2026-10-09T14:30:00.000Z') / 1000;
+    const urls: string[] = [];
+    const meta = { symbol: 'VOD.L', instrumentType: 'EQUITY', longName: 'Vodafone', currency: 'GBp', exchangeName: 'LSE', regularMarketPrice: 7000, regularMarketTime: Date.parse('2026-10-09T20:00:00.000Z') / 1000 };
+    const h = harness(['VOD.L'], async (input) => {
+      urls.push(String(input));
+      return String(input).includes('interval=1h')
+        ? Response.json({ chart: { result: [{ meta, timestamp: [hour, hour + 3600, hour + 7200], indicators: { quote: [{ close: [7000, null, 7100] }] } }], error: null } })
+        : Response.json({ chart: { result: [{ meta }], error: null } });
+    });
+    Object.assign(h.saved.instruments[0], { currency: 'GBP', exchange: 'LSE' });
+    h.controls.backfill = ['yahoo:VOD.L'];
+    expect(await h.run('cron')).toMatchObject({ status: 'complete', errors: [] });
+    expect(urls.some(url => url.endsWith('/v8/finance/chart/VOD.L?interval=1h&range=1mo'))).toBe(true);
+    expect(h.writes.find(write => write.name === 'store_price_history')?.params).toEqual({
+      p_points: [{ instrumentId: 'yahoo:VOD.L', at: '2026-10-09T14:30:00.000Z', price: '70' }, { instrumentId: 'yahoo:VOD.L', at: '2026-10-09T16:30:00.000Z', price: '71' }],
+      p_completed: ['yahoo:VOD.L']
+    });
+  });
+
+  it('keeps a ticker unmarked when its history is unavailable, without failing the quote refresh', async () => {
+    const h = harness(['AAPL'], async (input) => String(input).includes('interval=1h')
+      ? new Response('busy', { status: 503 })
+      : Response.json({ chart: { result: [{ meta: { symbol: 'AAPL', instrumentType: 'EQUITY', longName: 'Apple', currency: 'USD', exchangeName: 'NMS', regularMarketPrice: 150, regularMarketTime: Date.parse('2026-10-09T20:00:00.000Z') / 1000 } }], error: null } }));
+    h.controls.backfill = ['yahoo:AAPL'];
+    expect(await h.run('cron')).toMatchObject({ status: 'partial', errors: [{ source: 'equity', symbol: 'AAPL', code: 'stock_unavailable' }] });
+    expect(h.writes.some(write => write.name === 'store_quotes')).toBe(true);
+    expect(h.writes.some(write => write.name === 'store_price_history')).toBe(false);
   });
 });

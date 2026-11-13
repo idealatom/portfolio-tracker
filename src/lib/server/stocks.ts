@@ -95,6 +95,29 @@ export async function fetchStock(symbol: string, fetchImpl: typeof fetch = fetch
   };
 }
 
+/**
+ * About a month of hourly prices for a held ticker, oldest first, in the instrument's quote currency: Yahoo returns
+ * roughly seven bars per trading day. A response for another symbol or currency is rejected.
+ */
+export async function fetchStockHistory(instrument: Pick<Instrument, 'providerId' | 'currency'>, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<{ at: string; price: string }[]> {
+  const symbol = instrument.providerId?.trim().toUpperCase() ?? '';
+  if (!symbolPattern.test(symbol)) throw new SourceError('stock_invalid_symbol');
+  const data = await requestYahoo(`/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1h&range=1mo`, fetchImpl, now);
+  const chart = data.chart as { error?: unknown; result?: { meta?: Record<string, unknown>; timestamp?: unknown; indicators?: { quote?: { close?: unknown }[] } }[] } | undefined;
+  const result = chart && !chart.error && Array.isArray(chart.result) && chart.result.length === 1 ? chart.result[0] : undefined;
+  const meta = result?.meta;
+  const minorCurrency = typeof meta?.currency === 'string' ? ({ GBp: 'GBP', ZAc: 'ZAR', ILA: 'ILS' } as Record<string, string>)[meta.currency] : undefined;
+  const closes = result?.indicators?.quote?.[0]?.close;
+  if (!meta || meta.symbol !== symbol || (minorCurrency ?? meta.currency) !== instrument.currency || !Array.isArray(result.timestamp) || !Array.isArray(closes) || closes.length !== result.timestamp.length) throw new SourceError('stock_invalid_response');
+  const points = new Map<string, string>();
+  result.timestamp.forEach((timestamp: unknown, index: number) => {
+    const close = closes[index];
+    if (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp * 1000 > now.getTime() || typeof close !== 'number' || !Number.isFinite(close) || close <= 0) return;
+    points.set(new Date(timestamp * 1000).toISOString(), new Decimal(close).times(minorCurrency ? '0.01' : '1').toFixed());
+  });
+  return [...points].sort(([left], [right]) => left.localeCompare(right)).map(([at, price]) => ({ at, price }));
+}
+
 export function stockQuoteForPortfolio(fetched: Awaited<ReturnType<typeof fetchStock>>, current: Pick<PortfolioData, 'instruments' | 'quotes'>) {
   const instrument = current.instruments.find(row => row.id === fetched.instrument.id);
   if (instrument && instrumentIdentity(instrument) !== instrumentIdentity(fetched.instrument)) throw new SourceError('stock_identity_changed');

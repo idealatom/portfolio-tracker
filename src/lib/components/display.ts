@@ -1,5 +1,5 @@
 import { aggregatePrecision, confirmationDays, Decimal, formatMoney, formatQuantity, isPositionLocked } from '#lib/domain/index.ts';
-import type { Account, AssetType, Instrument, PortfolioSettings, Position, Snapshot, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
+import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, Snapshot, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 import type { DecimalString } from '#lib/domain/types.ts';
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', private: 'Private investments', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
@@ -83,17 +83,20 @@ export type PricePoint = { at: string; time: number; value: InstanceType<typeof 
 const SPARKLINE_POINTS = 120;
 
 /**
- * USD price history of each position priced from a USD market quote. Other currencies keep the snapshot comparison,
- * whose saved USD prices include the exchange rate.
+ * Market price history of each position priced from a quote, in USD. A price quoted in another currency is converted
+ * at today's exchange rate, so the change shows the asset's own price move rather than the currency's.
  */
-export function positionPriceSeries(positions: Position[], instruments: Instrument[], history: PriceHistory | null): Map<string, PricePoint[]> {
+export function positionPriceSeries(positions: Position[], instruments: Instrument[], history: PriceHistory | null, quotes: Quote[] = []): Map<string, PricePoint[]> {
   const series = new Map<string, PricePoint[]>();
   if (!history) return series;
   for (const position of positions) {
     const instrument = position.valuationMode === 'market' && position.instrumentId ? instruments.find(item => item.id === position.instrumentId) : undefined;
     const points = instrument ? history[instrument.id] : undefined;
-    if (!instrument || instrument.currency !== 'USD' || !points?.length) continue;
-    series.set(position.id, points.map(([seconds, price]) => ({ at: new Date(seconds * 1000).toISOString(), time: seconds * 1000, value: new Decimal(price).times(instrument.quoteUnitFactor) })));
+    const rate = instrument?.currency === 'USD' ? '1' : quotes.filter(quote => quote.kind === 'fx' && quote.currency === instrument?.currency)
+      .sort((left, right) => Date.parse(right.observedAt) - Date.parse(left.observedAt))[0]?.price;
+    if (!instrument || !rate || !points?.length) continue;
+    const unit = new Decimal(instrument.quoteUnitFactor).times(rate);
+    series.set(position.id, points.map(([seconds, price]) => ({ at: new Date(seconds * 1000).toISOString(), time: seconds * 1000, value: new Decimal(price).times(unit) })));
   }
   return series;
 }
