@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { groupValuation } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
   import AccountName from './AccountName.svelte';
@@ -73,21 +74,21 @@
   <div class="overview-grid">
     <section class="allocation-panel">
       <div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">By asset class · deposits and stablecoins count as cash</p></div></div>
-      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} />{:else}<p class="muted allocation-empty">Your allocation will appear after you add an asset.</p>{/if}
+      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">Your allocation will appear after you add an asset.</p>{/if}
     </section>
     <section class="allocation-panel">
       <div class="section-heading"><div><h2>By account</h2><p class="muted">Where your portfolio lives</p></div><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>
       {#if accountAllocation.length}
-        <AllocationChart label="By account" groups={accountAllocation}>{#snippet children(group)}<AccountName account={data.accounts.find(account => account.id === group.key)} />{/snippet}</AllocationChart>
+        <AllocationChart label="By account" groups={accountAllocation} onselect={onopenaccount ? (group) => { const account = data.accounts.find(account => account.id === group.key); if (account) onopenaccount(account); } : undefined}>{#snippet children(group)}<AccountName account={data.accounts.find(account => account.id === group.key)} />{/snippet}</AllocationChart>
       {:else}<p class="muted allocation-empty">Connect a bank, broker or public wallet.</p><button class="button secondary" onclick={onaddaccount}>+ Add account</button>{/if}
     </section>
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><div><h2>Asset availability</h2><p class="muted">What you can withdraw today · excludes liabilities</p></div></div>
-      <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: 'var(--chart-1)', locked: 'var(--chart-3)', unknown: 'var(--chart-neutral)' }} groups={availability} />
+      <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: 'var(--chart-1)', locked: 'var(--chart-3)', unknown: 'var(--chart-neutral)' }} groups={availability} onselect={(group) => goto(`/assets?availability=${encodeURIComponent(group.key)}`)} />
       {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability. <a class="text-link" href="/assets?availability=unknown">Show these holdings <span aria-hidden="true">→</span></a></p>{/if}
       <LockedAssets {data} {valuation} {onselect} />
     </section>
   </div>
 
-  <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} limit={8} />
+  <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} {onrange} limit={8} />
 {/if}

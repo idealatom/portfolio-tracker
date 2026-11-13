@@ -48,7 +48,11 @@ export function shortPrice(value: string | null, currency = 'USD') {
   return currency === 'USD' ? `${sign}$${amount}` : `${sign}${amount} ${currency}`;
 }
 
-export interface ValueChange { changeUsd: string; percent: string | null; since: string; amountChanged: boolean }
+/**
+ * How a position moved over a period. `price` compares the USD price of one unit, so deposits and withdrawals do not
+ * count; `value` compares the whole holding and is used only when the position has no amount (a manual total, a DeFi net position).
+ */
+export interface ValueChange { kind: 'price' | 'value'; from: string; to: string; percent: string | null; since: string }
 export interface PositionTrend { points: { at: string; value: number }[]; change: ValueChange | null }
 /** Periods offered for the change column, in days. */
 export const trendPeriods = { '1D': 1, '7D': 7, '30D': 30 } as const;
@@ -56,36 +60,65 @@ export type TrendPeriod = keyof typeof trendPeriods;
 
 const DAY = 86_400_000;
 
+/** USD price of one unit: the quote when there is one, otherwise value ÷ amount; null without a positive amount. */
+export function unitPriceUsd(item: Pick<ValuedItem, 'unitPrice' | 'quoteUnitFactor' | 'fxRate' | 'valueUsd' | 'quantity'>) {
+  if (item.unitPrice != null && item.fxRate != null) return new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').times(item.fxRate);
+  if (item.valueUsd != null && item.quantity != null && new Decimal(item.quantity).gt(0)) return new Decimal(item.valueUsd).abs().div(item.quantity);
+  return null;
+}
+
 /**
- * Value movement of each current position over a period, from saved detailed snapshots (taken daily) and the live value.
+ * Keys of the asset whose price an item carries, shared by every position holding it: a cash currency, or a known instrument
+ * and the token name on its network. A source sync that recreates a position, or a second wallet with the same token, keeps the history.
+ */
+function assetKeys(item: ValuedItem) {
+  if (item.assetType === 'cash') return [`cash:${item.currency}`];
+  return [...(item.instrumentKey ? [`instrument:${item.instrumentKey}`] : []), `token:${item.chainId ?? ''}:${item.name.trim().toLowerCase()}`];
+}
+
+/**
+ * Movement of each current position over a period, from saved detailed snapshots (taken daily) and the live valuation.
  * The change compares against the snapshot closest to the period start that is at least half the period old.
  */
 export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days: number, now = Date.now()): Map<string, PositionTrend> {
   const period = days * DAY;
   const history = snapshots.filter(snapshot => snapshot.detailed && Date.parse(snapshot.timestamp) < now)
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
-    .map(snapshot => ({ at: snapshot.timestamp, time: Date.parse(snapshot.timestamp), items: new Map(snapshot.items.filter(item => item.positionId).map(item => [item.positionId!, item])) }));
+    .map(snapshot => {
+      const positions = new Map<string, ValuedItem>();
+      const prices = new Map<string, InstanceType<typeof Decimal>>();
+      for (const saved of snapshot.items) {
+        if (saved.positionId) positions.set(saved.positionId, saved);
+        const price = unitPriceUsd(saved);
+        if (price) for (const key of assetKeys(saved)) if (!prices.has(key)) prices.set(key, price);
+      }
+      return { at: snapshot.timestamp, time: Date.parse(snapshot.timestamp), positions, prices };
+    });
   const trends = new Map<string, PositionTrend>();
   for (const item of items) {
     if (!item.positionId || item.valueUsd === null) continue;
+    const price = unitPriceUsd(item);
+    const keys = assetKeys(item);
+    const current = price ?? new Decimal(item.valueUsd);
+    // A price comes from this position when it was saved, otherwise from the same asset held elsewhere or before a resync.
     const past = history.flatMap(point => {
-      const saved = point.items.get(item.positionId!);
-      return saved?.valueUsd != null ? [{ at: point.at, time: point.time, item: saved }] : [];
+      const saved = point.positions.get(item.positionId!);
+      const value = price
+        ? (saved && unitPriceUsd(saved)) ?? keys.map(key => point.prices.get(key)).find(Boolean)
+        : saved?.valueUsd != null ? new Decimal(saved.valueUsd) : null;
+      return value ? [{ at: point.at, time: point.time, value }] : [];
     });
     const target = now - period;
     const candidates = past.filter(point => point.time <= now - period / 2 && point.time >= now - period * 2);
     const base = candidates.length ? candidates.reduce((best, point) => Math.abs(point.time - target) < Math.abs(best.time - target) ? point : best) : null;
-    let change: ValueChange | null = null;
-    if (base) {
-      const start = new Decimal(base.item.valueUsd!);
-      const delta = new Decimal(item.valueUsd!).minus(start);
-      change = { changeUsd: delta.toFixed(), percent: start.isZero() ? null : delta.div(start.abs()).times(100).toFixed(), since: base.at,
-        amountChanged: base.item.quantity !== null && item.quantity !== null && !new Decimal(base.item.quantity).eq(item.quantity) };
-    }
+    const change: ValueChange | null = base ? {
+      kind: price ? 'price' : 'value', from: base.value.toFixed(), to: current.toFixed(), since: base.at,
+      percent: base.value.isZero() ? null : current.minus(base.value).div(base.value.abs()).times(100).toFixed()
+    } : null;
     // The sparkline starts at the comparison point, so its shape and the figure next to it agree.
     const from = Math.min(base?.time ?? Infinity, now - period - DAY / 2);
-    const recent = past.filter(point => point.time >= from).map(point => ({ at: point.at, value: Number(point.item.valueUsd) }));
-    trends.set(item.positionId, { points: recent.length ? [...recent, { at: new Date(now).toISOString(), value: Number(item.valueUsd) }] : [], change });
+    const recent = past.filter(point => point.time >= from).map(point => ({ at: point.at, value: point.value.toNumber() }));
+    trends.set(item.positionId, { points: recent.length ? [...recent, { at: new Date(now).toISOString(), value: current.toNumber() }] : [], change });
   }
   return trends;
 }

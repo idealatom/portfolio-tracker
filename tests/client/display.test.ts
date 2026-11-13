@@ -118,28 +118,54 @@ it('shortens list amounts and prices without losing their sign', () => {
   expect(shortPrice(null)).toBe('—');
 });
 
-it('measures a period\'s value change against the saved daily snapshot closest to its start', () => {
-  const now = Date.parse('2026-11-14T15:00:00Z');
-  const item = (valueUsd: string | null, quantity: string | null = '10') => ({ positionId: 'p', valueUsd, quantity }) as ValuedItem;
-  const snapshot = (timestamp: string, items: ValuedItem[], detailed = true) => ({ timestamp, detailed, items }) as Snapshot;
+const now = Date.parse('2026-11-14T15:00:00Z');
+const holding = (fields: Partial<ValuedItem>) => ({ positionId: 'p', name: 'HYPE', chainId: '999', assetType: 'crypto', currency: 'USD', instrumentKey: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', quantity: '1', valueUsd: '1', ...fields }) as ValuedItem;
+const snapshot = (timestamp: string, items: ValuedItem[], detailed = true) => ({ timestamp, detailed, items }) as Snapshot;
+
+it('compares the price of one unit, so deposits and withdrawals do not count as a change', () => {
+  // A week ago the wallet held 1.0254 HYPE at $87.23; now it holds 572.0123 HYPE at $72.38 after a large deposit.
   const snapshots = [
-    snapshot('2026-10-15T00:10:00Z', [item('50')]),
-    snapshot('2026-11-06T00:10:00Z', [item('80')]),
-    snapshot('2026-11-07T00:10:00Z', [item('90')]),
-    snapshot('2026-11-13T00:10:00Z', [item('95')]),
-    snapshot('2026-11-14T00:10:00Z', [item('100', '12')]),
-    snapshot('2026-11-14T10:00:00Z', [item('1')], false)
+    snapshot('2026-11-07T00:10:00Z', [holding({ quantity: '1.0254', valueUsd: '89.445642' })]),
+    snapshot('2026-11-13T00:10:00Z', [holding({ quantity: '1.0254', valueUsd: '76.94' })]),
+    snapshot('2026-11-14T00:10:00Z', [holding({ quantity: '572.0123', valueUsd: '41402.25' })]),
+    snapshot('2026-11-14T10:00:00Z', [holding({ valueUsd: '1' })], false)
   ];
-  const day = positionTrends(snapshots, [item('110', '12'), item(null)], 1, now).get('p')!;
-  // 24 hours ago is 15:00 on the 13th; today's 00:10 snapshot (15 hours old) is closer than yesterday's.
-  expect(day.change).toEqual({ changeUsd: '10', percent: '10', since: '2026-11-14T00:10:00Z', amountChanged: false });
-  expect(day.points.map(point => point.value)).toEqual([100, 110]);
-  const week = positionTrends(snapshots, [item('110', '12')], 7, now).get('p')!;
-  expect(week.change).toMatchObject({ changeUsd: '20', since: '2026-11-07T00:10:00Z', amountChanged: true });
-  expect(Number(week.change!.percent)).toBeCloseTo(22.22, 2);
-  // The sparkline starts at the comparison point, so it agrees with the figure beside it.
-  expect(week.points.map(point => point.value)).toEqual([90, 95, 100, 110]);
-  expect(positionTrends(snapshots, [item('110')], 30, now).get('p')!.change).toMatchObject({ changeUsd: '60', percent: '120', since: '2026-10-15T00:10:00Z' });
-  expect(positionTrends([snapshot('2026-11-14T12:00:00Z', [item('100')])], [item('110')], 1, now).get('p')!.change).toBeNull();
-  expect(positionTrends(snapshots, [{ ...item('-120'), positionId: 'p' }], 1, now).get('p')!.change!.percent).toBe('-220');
+  const week = positionTrends(snapshots, [holding({ quantity: '572.0123', valueUsd: '41402.25' })], 7, now).get('p')!;
+  expect(week.change).toMatchObject({ kind: 'price', from: '87.23', since: '2026-11-07T00:10:00Z' });
+  expect(Number(week.change!.percent)).toBeCloseTo(-17.02, 1);
+  // The sparkline follows the price from the comparison point to now.
+  expect(week.points.map(point => Math.round(point.value * 100) / 100)).toEqual([87.23, 75.03, 72.38, 72.38]);
+  // A stablecoin whose balance swung from 16k to 28k stays flat.
+  const usdc = (quantity: string, valueUsd: string) => holding({ name: 'USDC', chainId: '1', quantity, valueUsd });
+  const stable = positionTrends([snapshot('2026-11-07T00:10:00Z', [usdc('16476.43', '16476.43')])], [usdc('28275.29', '28275.29')], 7, now).get('p')!;
+  expect(stable.change).toMatchObject({ kind: 'price', percent: '0' });
+  // Quoted prices use the quote, its unit factor and the FX rate.
+  const quoted = (unitPrice: string) => holding({ unitPrice, quoteUnitFactor: '0.01', fxRate: '1.25', quantity: '10', valueUsd: '999' });
+  expect(positionTrends([snapshot('2026-11-07T00:10:00Z', [quoted('200')])], [quoted('220')], 7, now).get('p')!.change).toMatchObject({ kind: 'price', from: '2.5', to: '2.75', percent: '10' });
+});
+
+it('keeps an asset\'s price history when a sync recreates its position or another position holds it', () => {
+  const wbtc = (positionId: string, quantity: string, valueUsd: string, extra: Partial<ValuedItem> = {}) => holding({ positionId, name: 'WBTC', chainId: '1', quantity, valueUsd, ...extra });
+  const snapshots = [
+    snapshot('2026-11-07T00:10:00Z', [wbtc('old', '0.8153', '61968', { instrumentKey: 'erc20:1:0x2260' })]),
+    snapshot('2026-11-13T00:10:00Z', [wbtc('older', '0.8162', '61341.69'), wbtc('other-wallet', '0.1', '7600')])
+  ];
+  // The current position is new and has no snapshot of its own; the same token on the same network supplies the history.
+  const trend = positionTrends(snapshots, [wbtc('new', '0.8162', '56051')], 7, now).get('new')!;
+  expect(trend.change).toMatchObject({ kind: 'price', since: '2026-11-07T00:10:00Z' });
+  expect(Number(trend.change!.from)).toBeCloseTo(76006.38, 1);
+  expect(trend.points).toHaveLength(3);
+  // Cash in the same currency shares one price, so a new savings position still has a flat history.
+  const cash = (positionId: string, quantity: string, name: string) => holding({ positionId, name, assetType: 'cash', chainId: null, quantity, valueUsd: quantity });
+  expect(positionTrends([snapshot('2026-11-07T00:10:00Z', [cash('wio', '500', 'US dollar')])], [cash('savings', '30000', 'Savings')], 7, now).get('savings')!.change).toMatchObject({ kind: 'price', percent: '0' });
+});
+
+it('compares the whole value of a holding without an amount, and needs a snapshot at least half a period old', () => {
+  const total = (valueUsd: string) => holding({ name: 'YMTC Pre-IPO', quantity: null, valueUsd, chainId: null });
+  const snapshots = [snapshot('2026-10-15T00:10:00Z', [total('30000')]), snapshot('2026-11-14T00:10:00Z', [total('35000')])];
+  expect(positionTrends(snapshots, [total('35000')], 30, now).get('p')!.change).toMatchObject({ kind: 'value', from: '30000', to: '35000', since: '2026-10-15T00:10:00Z' });
+  // 24 hours ago is 15:00 on the 13th; today's 00:10 snapshot (15 hours old) is close enough.
+  expect(positionTrends(snapshots, [total('35000')], 1, now).get('p')!.change).toMatchObject({ kind: 'value', percent: '0', since: '2026-11-14T00:10:00Z' });
+  expect(positionTrends([snapshot('2026-11-14T12:00:00Z', [total('1')])], [total('2')], 1, now).get('p')!.change).toBeNull();
+  expect(positionTrends(snapshots, [holding({ valueUsd: null })], 7, now).get('p')).toBeUndefined();
 });

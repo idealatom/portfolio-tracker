@@ -580,3 +580,27 @@ test('persists an account website and displays its favicon using only the hostna
   await page.getByRole('button', { name: 'Save account', exact: true }).click();
   await expect(page.locator('.account-name-button img')).toHaveCount(0);
 });
+
+test('overview charts open the filtered asset list or the account, and the list keeps its filters in the address', async ({ page }) => {
+  const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
+  await page.goto('/');
+  // The overview shows the same table as the Assets page, limited to the largest holdings.
+  const top = page.locator('section.asset-section.compact');
+  await expect(top.locator('.asset-table th').filter({ hasText: /^(Amount|Price \(USD\)|Value \(USD\)|Share)$/ })).toHaveCount(4);
+  await allocationPanel(page, 'Asset allocation').locator('.allocation-row').filter({ hasText: 'Crypto' }).click();
+  await expect(page).toHaveURL(/\/assets\?class=crypto$/);
+  await openAssetFilters(page);
+  await expect(page.getByRole('combobox', { name: 'Asset class', exact: true })).toHaveValue('Crypto');
+  await page.getByRole('searchbox', { name: 'Search assets' }).fill('zeta');
+  await expect(page).toHaveURL(/\/assets\?q=zeta&class=crypto$/);
+  await expect(names).toHaveText(['Zeta largest']);
+  // A copied address opens the same view, even after the filters were cleared in this session.
+  const address = page.url();
+  await page.getByRole('searchbox', { name: 'Search assets' }).fill('');
+  await expect(page).toHaveURL(/\/assets\?class=crypto$/);
+  await page.goto(address);
+  await expect(names).toHaveText(['Zeta largest']);
+  await page.goto('/');
+  await allocationPanel(page, 'By account').locator('.allocation-row').filter({ hasText: 'Wallet' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Account positions');
+});

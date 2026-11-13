@@ -16,8 +16,8 @@
     const y = (value: number) => span === 0 ? height / 2 : pad + (1 - (value - bottom) / span) * (height - pad * 2);
     const path = points.map((point, index) => `${index ? 'L' : 'M'}${((Date.parse(point.at) - start) / duration * width).toFixed(1)} ${y(point.value).toFixed(1)}`).join(' ');
     const move = values[values.length - 1] - values[0];
-    // A move that rounds to 0.00% of the starting value reads as flat, like the percentage beside it.
-    const direction = Math.abs(move) < Math.abs(values[0]) * 0.00005 ? 0 : Math.sign(move);
+    // A move under 0.1% of the starting value reads as flat, like the percentage beside it.
+    const direction = Math.abs(move) < Math.abs(values[0]) * 0.001 ? 0 : Math.sign(move);
     return { path, baseline: y(values[0]), direction };
   });
 </script>
