@@ -38,9 +38,9 @@ test('clears all asset filters from an empty search and keeps small balances vis
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await openAssetFilters(page);
-  const types = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  const types = page.getByRole('combobox', { name: 'Asset class', exact: true });
   await types.fill('Cash');
-  await page.getByRole('option', { name: 'Cash', exact: true }).click();
+  await page.getByRole('option', { name: 'Cash & equivalents', exact: true }).click();
   await types.press('Escape');
   await page.getByRole('searchbox', { name: 'Search assets' }).fill('not-a-holding');
   await expect(page.getByText('No matching assets', { exact: true })).toBeVisible();
@@ -126,7 +126,7 @@ test('omits a matching ticker or currency from subtitles while retaining distinc
   });
   await page.reload();
   await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['WBTC', 'usd', 'Apple']);
-  await expect(page.locator('.asset-name-button:visible small, .mobile-asset:visible .mobile-asset-name > small:first-of-type')).toHaveText(['Crypto', 'Cash', 'AAPL · Stocks']);
+  await expect(page.locator('.asset-name-button:visible small, .mobile-asset:visible .mobile-asset-name > small:first-of-type')).toHaveText(['Crypto', 'Cash & equivalents', 'AAPL · Stocks']);
 });
 
 test('shows equity and funds as one Stocks filter, group, allocation and historical category', async ({ page }) => {
@@ -147,14 +147,14 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   });
   await page.reload();
   await openAssetFilters(page);
-  const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  const type = page.getByRole('combobox', { name: 'Asset class', exact: true });
   await type.click();
   await page.getByRole('option', { name: 'Stocks', exact: true }).click();
   await type.press('Escape');
   await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Company stock', 'Index ETF']);
   await openAssetFilters(page);
-  await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('Asset type');
-  await page.getByRole('option', { name: 'Asset type', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('Asset class');
+  await page.getByRole('option', { name: 'Asset class', exact: true }).click();
   const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
   await expect(headings).toHaveCount(1);
   await expect(headings).toContainText('Stocks');
@@ -195,10 +195,10 @@ test('combines network choices in a dropdown with icons and resets them', async 
 
 test('searchable choices are alphabetical, keyboard accessible and restore the selected value on escape', async ({ page }) => {
   await openAssetFilters(page);
-  const type = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  const type = page.getByRole('combobox', { name: 'Asset class', exact: true });
   await type.click();
   const labels = await page.getByRole('option').allTextContents();
-  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash', 'Crypto', 'Deposits', 'Other', 'Private investments', 'Stocks']);
+  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash & equivalents', 'Crypto', 'Other', 'Private investments', 'Stocks']);
   await type.fill('stock');
   await type.press('ArrowDown');
   await type.press('Enter');
@@ -353,7 +353,7 @@ test('combines multiple types, accounts and statuses and expands or collapses gr
   });
   await page.reload();
   await openAssetFilters(page);
-  for (const [label, options] of [['Asset type', ['Cash', 'Crypto']], ['Account', ['Second wallet', 'Wallet']], ['Valuation quality', ['Stale', 'Unvalued']]] as const) {
+  for (const [label, options] of [['Asset class', ['Cash & equivalents', 'Crypto']], ['Account', ['Second wallet', 'Wallet']], ['Valuation quality', ['Stale', 'Unvalued']]] as const) {
     const select = page.getByRole('combobox', { name: label, exact: true });
     await select.click();
     for (const name of options) await page.getByRole('option', { name, exact: true }).click();
@@ -374,7 +374,7 @@ test('combines multiple types, accounts and statuses and expands or collapses gr
   await expect(names).toHaveText(['Zeta largest', 'Unknown value']);
   await page.getByRole('button', { name: 'Reset valuation quality', exact: true }).click();
   await expect(names).toHaveCount(5);
-  await page.getByRole('button', { name: 'Reset asset type', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset asset class', exact: true }).click();
   await expect(names).toHaveCount(6);
 });
 
@@ -413,7 +413,7 @@ test('tiny allocation slices retain their actual area and have interactive legen
   await expect(page.getByRole('tooltip')).toContainText('93.2%');
 });
 
-test('counts wallet stablecoins as cash in the asset allocation', async ({ page }) => {
+test('counts wallet stablecoins as cash in the allocation, asset subtitles and the class filter', async ({ page }) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     saved.state.accounts[0].valuationMode = 'detailed';
@@ -427,6 +427,14 @@ test('counts wallet stablecoins as cash in the asset allocation', async ({ page 
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
   await expect(allocation.getByRole('button', { name: /Cash & equivalents/ })).toContainText('$100');
   await expect(allocation.getByRole('button', { name: /Crypto/ })).toContainText('$2,000');
+  await page.goto('/assets');
+  await openAssetFilters(page);
+  const classes = page.getByRole('combobox', { name: 'Asset class', exact: true });
+  await classes.fill('Cash');
+  await page.getByRole('option', { name: 'Cash & equivalents', exact: true }).click();
+  await classes.press('Escape');
+  await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['USD Coin']);
+  await expect(page.locator('.asset-name-button:visible small, .mobile-asset:visible .mobile-asset-name > small:first-of-type')).toHaveText(['USDC · Cash & equivalents']);
 });
 
 test('combines protocol and network multiselects and groups by protocol with reset controls', async ({ page }, testInfo) => {

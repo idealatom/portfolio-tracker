@@ -28,6 +28,11 @@ export function isStablecoin(symbol: string | null | undefined, unitPriceUsd: st
 
 const typeClasses: Record<AssetType, AssetClass> = { cash: 'cash', equity: 'equity', fund: 'equity', crypto: 'crypto', private: 'private', other: 'other' };
 
+/** Class implied by the asset type alone, for positions without a current valuation (closed or archived). */
+export function assetClassOfType(type: AssetType): AssetClass {
+  return typeClasses[type];
+}
+
 /** Allocation class of a valued item, also for snapshots saved before the class was recorded. */
 export function itemAssetClass(item: Pick<ValuedItem, 'assetClass' | 'category' | 'accountKind'>): AssetClass {
   if (item.assetClass) return item.assetClass;

@@ -85,7 +85,7 @@ test('combines lock and private-type filters and clears both', async ({ page }) 
   await availability.fill('Locked');
   await page.getByRole('option', { name: 'Locked', exact: true }).click();
   await availability.press('Escape');
-  const types = page.getByRole('combobox', { name: 'Asset type', exact: true });
+  const types = page.getByRole('combobox', { name: 'Asset class', exact: true });
   await types.fill('Private investments');
   await page.getByRole('option', { name: 'Private investments', exact: true }).click();
   await types.press('Escape');

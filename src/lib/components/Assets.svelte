@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  import { aggregatePrecision, Decimal, evaluatePosition, formatQuantity, instrumentIdentity, isPositionLocked } from '#lib/domain/index.ts';
+  import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, formatQuantity, instrumentIdentity, isPositionLocked, itemAssetClass } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
@@ -11,11 +11,12 @@
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
-  import { assetCategory, assetLabels, attentionReason, availabilityLabels, estimateMoney, positionName, staleLabel } from './display';
+  import { assetCategory, attentionReason, availabilityLabels, classLabels, estimateMoney, positionName, staleLabel } from './display';
 
   let { data, valuation, onselect, onadd, accountId, limit }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string; /** Compact overview list: top holdings by value, without filters. */ limit?: number } = $props();
   let compact = $derived(limit !== undefined);
   let search = $state('');
+  /** Selected asset classes (the "Asset class" filter). */
   let types = $state<string[]>([]);
   let accounts = $state<string[]>([]);
   let selectedNetworks = $state<string[]>([]);
@@ -48,6 +49,8 @@
         return Array.isArray(expected) ? Array.isArray(value) && value.every(item => typeof item === 'string') : expected !== undefined && typeof value === typeof expected;
       }));
       ({ search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = { ...defaults, ...fields });
+      // Views saved before the class filter may hold asset types such as "deposits".
+      types = types.filter(type => type in classLabels);
     } catch {}
     viewKey = key;
   });
@@ -65,11 +68,12 @@
     const name = positionName(position, instrument);
     const symbol = instrument?.symbol ?? (position.kind === 'defi' ? '' : position.currency);
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
+    const assetClass = classOf(position);
     return {
       position, instrument, value, valueUsd: position.closed ? '0' : value?.valueUsd,
-      quantity: position.closed ? '0' : position.quantity, price, name, category,
+      quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass,
       roiPercent: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, data.quotes).investment?.roiPercent : null,
-      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' ? position.pool : '', category === 'deposits' ? 'Deposit' : assetLabels[category]].filter(Boolean).join(' · '),
+      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' ? position.pool : '', category === 'deposits' ? 'Deposit' : classLabels[assetClass]].filter(Boolean).join(' · '),
       status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : value.stale ? staleLabel(value, position) : '',
       group: grouping === 'none' || compact ? null : groupFor(position),
       account: data.accounts.find((item) => item.id === position.accountId),
@@ -85,7 +89,7 @@
     return (showClosed || !position.closed && !row.account?.archived)
       && (!accountId || position.accountId === accountId)
       && (!accounts.length || accounts.includes(position.accountId))
-      && (!types.length || types.includes(row.category))
+      && (!types.length || types.includes(row.assetClass))
       && (!availabilities.length || !position.closed && !row.account?.archived && availabilities.includes(isPositionLocked(position, clock.now) ? 'locked' : 'available'))
       && (!selectedNetworks.length || row.chainId !== null && selectedNetworks.includes(row.chainId))
       && (!selectedProtocols.length || position.protocol !== null && selectedProtocols.includes(position.protocol))
@@ -134,11 +138,16 @@
     collapsed = collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id];
   }
 
+  /** Allocation class: stablecoins count as cash; closed or archived positions fall back to their type. */
+  function classOf(position: Position) {
+    const item = valuation.items.find((item) => item.positionId === position.id);
+    return item ? itemAssetClass(item) : assetClassOfType(position.assetType);
+  }
+
   function groupFor(position: Position) {
     if (grouping === 'protocol') return { key: position.protocol ?? '', label: position.protocol ?? 'No protocol' };
     if (grouping === 'account') return { key: position.accountId, label: data.accounts.find((item) => item.id === position.accountId)?.name ?? 'Account' };
-    const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
-    if (grouping === 'type') return { key: category, label: assetLabels[category] };
+    if (grouping === 'type') { const assetClass = classOf(position); return { key: assetClass, label: classLabels[assetClass] }; }
     const instrument = position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId);
     return instrument ? { key: instrumentIdentity(instrument), label: `${instrument.symbol} · ${instrument.exchange ?? chainById(instrument.chainId)?.name ?? instrument.name}` } : { key: position.id, label: positionName(position) };
   }
@@ -189,14 +198,14 @@
     <button class="button secondary filter-toggle" aria-expanded={filtersOpen} onclick={() => filtersOpen = !filtersOpen}>Filters{filterCount ? ` · ${filterCount}` : ''}</button>
     {#if hasFilters && rows.length}<button class="button text" onclick={clearFilters}>Clear filters</button>{/if}
     <div class="asset-filter-fields" class:expanded={filtersOpen}>
-    <SearchSelect label="Asset type" hideLabel bind:value={types} placeholder="All types" options={Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))} />
+    <SearchSelect label="Asset class" hideLabel bind:value={types} placeholder="All classes" options={Object.entries(classLabels).map(([value, label]) => ({ value, label }))} />
     {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
     <SearchSelect label="Valuation quality" hideLabel bind:value={qualities} placeholder="All statuses" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
     <SearchSelect label="Availability" hideLabel bind:value={availabilities} placeholder="All availability" options={Object.entries(availabilityLabels).filter(([key]) => key !== 'unknown').map(([value, label]) => ({ value, label }))} />
     </div>
   </div>
   <div class="secondary-filters" class:expanded={filtersOpen}>
-    <SearchSelect label="Group by" bind:value={grouping} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'instrument', label: 'Instrument' }, { value: 'type', label: 'Asset type' }, { value: 'protocol', label: 'Protocol' }]} />
+    <SearchSelect label="Group by" bind:value={grouping} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'instrument', label: 'Instrument' }, { value: 'type', label: 'Asset class' }, { value: 'protocol', label: 'Protocol' }]} />
     {#if networks.length}<SearchSelect label="Networks" bind:value={selectedNetworks} options={networks} placeholder="All networks" />{/if}
     {#if protocols.length}<SearchSelect label="Protocols" bind:value={selectedProtocols} options={protocols} placeholder="All protocols" />{/if}
     <label class="check-label"><input type="checkbox" checked={hideSmall} onchange={(event) => setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
