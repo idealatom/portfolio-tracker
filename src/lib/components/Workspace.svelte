@@ -65,6 +65,7 @@
     modal = 'asset';
   }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
+  function showAccount(account: Account) { selectedAccount = account; modal = 'account_detail'; }
   async function run(action: () => Promise<unknown>) {
     error = ''; portfolio.notice = '';
     try {
@@ -153,7 +154,7 @@
     <Modal title={positionName(position, instrument)} wide onclose={() => modal = null}>
       {#snippet icon()}<AssetIcon {position} {instrument} />{/snippet}
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
-        onaccount={(account) => { selectedAccount = account; modal = 'account_detail'; }}
+        onaccount={showAccount}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.')}
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.')} />

@@ -45,6 +45,17 @@ test('shows an honest availability split and sorted locks that open the existing
   await expect(page.getByRole('dialog')).toContainText('$100.00');
 });
 
+test('asset details break exit commissions down step by step and open the owning account', async ({ page }) => {
+  await page.goto('/assets');
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'Listed locked stock' }).click();
+  const dialog = page.getByRole('dialog');
+  const rows = dialog.getByRole('region', { name: 'Investment', exact: true }).locator('dl > div');
+  await expect(rows).toHaveText([/^Value before commissions\s*\$200\.00$/, /^Profit commission\s*20% of gain\s*−\$20\.00$/, /^General commission\s*1% of invested\s*−\$1\.00$/, /^Net proceeds\s*\$179\.00$/, /^Invested\s*10 × \$10\.00 entry price\s*−\$100\.00$/, /^Net profit \/ loss\s*\+\$79\.00\s*\+79%$/]);
+  await dialog.getByRole('button', { name: 'Open account Broker', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Broker', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText('Account value');
+});
+
 test('creates a private allocation without a ticker and persists it after reload', async ({ page }) => {
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
