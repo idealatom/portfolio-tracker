@@ -9,8 +9,12 @@ export const CRYPTO_PRICE_SOURCE = 'DefiLlama';
 const base = 'https://coins.llama.fi';
 /** DefiLlama marks thinly traded tokens with a lower confidence; such prices are treated as missing. */
 export const MINIMUM_CONFIDENCE = 0.9;
-/** One chart request returns at most 500 points across all its coins: two coins at 180 four-hour points each. */
-const HISTORY_POINTS = 180;
+/**
+ * History for the change column: 30 days of four-hour points and the last 7 days hourly. One chart request returns at
+ * most 500 points across its coins, so each request asks for two coins. Hourly points of thinly traded tokens need a
+ * wider search window than DefiLlama's default.
+ */
+const HISTORY_SERIES = [{ query: 'span=180&period=4h' }, { query: 'span=168&period=1h&searchWidth=600' }] as const;
 const HISTORY_COINS_PER_REQUEST = 2;
 const PRICE_COINS_PER_REQUEST = 40;
 
@@ -98,26 +102,26 @@ export async function fetchCryptoPrices(instruments: Instrument[], fetchImpl: ty
   return result;
 }
 
-/** About 30 days of four-hour USD prices per instrument, oldest first, for the change column of newly held tokens. */
+/** USD price history per instrument, oldest first: 30 days every four hours and the last 7 days every hour. */
 export async function fetchCryptoHistory(instruments: Instrument[], fetchImpl: typeof fetch = fetch, now = new Date()): Promise<Map<string, PricePoint[]>> {
-  const result = new Map<string, PricePoint[]>();
+  const found = new Map<string, Map<string, string>>();
   const priced = instruments.filter(instrument => instrument.provider === 'defillama' && coinKey.test(instrument.providerId ?? ''));
-  for (const batch of chunks(priced, HISTORY_COINS_PER_REQUEST)) {
-    const coins = await requestLlama(`/chart/${coinsPath(batch)}?span=${HISTORY_POINTS}&period=4h`, fetchImpl, now);
+  for (const instrument of priced) found.set(instrument.id, new Map());
+  for (const series of HISTORY_SERIES) for (const batch of chunks(priced, HISTORY_COINS_PER_REQUEST)) {
+    const coins = await requestLlama(`/chart/${coinsPath(batch)}?${series.query}`, fetchImpl, now);
     for (const instrument of batch) {
       const row = coins[instrument.providerId!] as Record<string, unknown> | undefined;
-      if (!row || typeof row !== 'object' || !Array.isArray(row.prices) || !confident(row)) { result.set(instrument.id, []); continue; }
-      const points = row.prices.flatMap((point: unknown) => {
-        if (!point || typeof point !== 'object') return [];
+      if (!row || typeof row !== 'object' || !Array.isArray(row.prices) || !confident(row)) continue;
+      for (const point of row.prices) {
+        if (!point || typeof point !== 'object') continue;
         const { timestamp, price } = point as Record<string, unknown>;
         const amount = decimalPrice(price);
-        return amount && typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp * 1000 <= now.getTime()
-          ? [{ at: new Date(timestamp * 1000).toISOString(), price: amount }] : [];
-      }).sort((left, right) => left.at.localeCompare(right.at));
-      result.set(instrument.id, points.slice(-HISTORY_POINTS));
+        if (amount && typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp * 1000 <= now.getTime())
+          found.get(instrument.id)!.set(new Date(timestamp * 1000).toISOString(), amount);
+      }
     }
   }
-  return result;
+  return new Map([...found].map(([id, points]) => [id, [...points].sort(([left], [right]) => left.localeCompare(right)).map(([at, price]) => ({ at, price }))]));
 }
 
 /**

@@ -32,13 +32,13 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     if (quotes.length || priced.instruments.length) await rpc('store_quotes', { p_quotes: quotes, p_instruments: priced.instruments });
     return { ...priced, changed: priced.converted > 0 || quotes.length > 0 };
   };
-  /** Loads about 30 days of history for a few newly held tokens per run, so their change column starts complete. */
+  /** Loads about 30 days of history for newly held tokens, so their change column starts complete. */
   const backfillPrices = async (state: StoredPortfolio) => {
     const heldIds = new Set(state.positions.filter(position => !position.closed && position.valuationMode === 'market' && position.instrumentId).map(position => position.instrumentId!));
     const candidates = state.instruments.filter(instrument => instrument.provider === 'defillama' && heldIds.has(instrument.id));
     if (!candidates.length || INVOCATION_BUDGET_MS - (Date.now() - startedAt) < 10_000) return;
     try {
-      const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: 4 }));
+      const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: 10 }));
       if (!claimed.size) return;
       const history = await fetchCryptoHistory(candidates.filter(instrument => claimed.has(instrument.id)), budgeted(transport, 15_000));
       await rpc('store_price_history', { p_points: [...history].flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: [...history.keys()] });

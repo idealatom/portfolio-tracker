@@ -76,7 +76,7 @@ describe('DefiLlama price adapter', () => {
     expect(await fetchCryptoPrices([{ ...usdc, providerId: 'ethereum:0x1,coingecko:bitcoin' }], async () => { throw new Error('no request expected'); })).toEqual(new Map());
   });
 
-  it('loads four-hour history in pairs of coins within the 500-point limit', async () => {
+  it('loads 30 days every four hours and the last week hourly, in pairs of coins within the 500-point limit', async () => {
     const tokens = ['1', '56', '999'].map(chainId => cryptoInstrument({ chainId, contractAddress: null, native: true, symbol: 'X' })!);
     const urls: string[] = [];
     const start = seconds() - 3600;
@@ -84,8 +84,10 @@ describe('DefiLlama price adapter', () => {
       urls.push(String(input));
       return llama(Object.fromEntries(String(input).split('/chart/')[1].split('?')[0].split(',').map(key => [key, { confidence: 0.99, prices: [{ timestamp: start + 1800, price: 2 }, { timestamp: start, price: 1 }, { timestamp: 'bad', price: 3 }] }])));
     });
-    expect(urls).toHaveLength(2);
+    expect(urls).toHaveLength(4);
     expect(urls[0]).toContain('span=180&period=4h');
+    expect(urls[2]).toContain('span=168&period=1h&searchWidth=600');
+    // The same timestamp from both series is stored once.
     expect(history.get(tokens[2].id)).toEqual([{ at: new Date(start * 1000).toISOString(), price: '1' }, { at: new Date((start + 1800) * 1000).toISOString(), price: '2' }]);
   });
 

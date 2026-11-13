@@ -117,11 +117,13 @@ export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days:
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
     .map(snapshot => {
       const positions = new Map<string, ValuedItem>();
-      const prices = new Map<string, InstanceType<typeof Decimal>>();
+      // One price per asset: the largest holding's, where a source's whole-dollar rounding distorts the price least.
+      const prices = new Map<string, { price: InstanceType<typeof Decimal>; weight: InstanceType<typeof Decimal> }>();
       for (const saved of snapshot.items) {
         if (saved.positionId) positions.set(saved.positionId, saved);
         const price = unitPriceUsd(saved);
-        if (price) for (const key of assetKeys(saved)) if (!prices.has(key)) prices.set(key, price);
+        const weight = new Decimal(saved.valueUsd ?? 0).abs();
+        if (price) for (const key of assetKeys(saved)) if (!prices.get(key)?.weight.gte(weight)) prices.set(key, { price, weight });
       }
       return { at: snapshot.timestamp, time: Date.parse(snapshot.timestamp), positions, prices };
     });
@@ -133,11 +135,13 @@ export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days:
     const current = price ?? new Decimal(item.valueUsd);
     const market = price ? prices?.get(item.positionId)?.filter(point => point.time < now) : undefined;
     const fromMarket = market?.some(point => point.time <= now - period / 2 && point.time >= now - period * 2);
-    // A price comes from this position when it was saved, otherwise from the same asset held elsewhere or before a resync.
+    // A quoted or synced price is the asset's, shared by every position holding it; a hand-entered price is this position's own.
     const past = fromMarket ? market! : history.flatMap(point => {
       const saved = point.positions.get(item.positionId!);
+      const own = saved && unitPriceUsd(saved);
+      const shared = keys.map(key => point.prices.get(key)?.price).find(Boolean);
       const value = price
-        ? (saved && unitPriceUsd(saved)) ?? keys.map(key => point.prices.get(key)).find(Boolean)
+        ? item.source === 'manual' ? own ?? shared : shared ?? own
         : saved?.valueUsd != null ? new Decimal(saved.valueUsd) : null;
       return value ? [{ at: point.at, time: point.time, value }] : [];
     });

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, startOfYear } from '../../src/lib/components/display';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
+import { Decimal } from '../../src/lib/domain/decimal';
 import type { ValuationGroup } from '../../src/lib/domain/types';
 
 it('defaults to 24-hour time and respects the chosen clock and timezone including DST', () => {
@@ -196,4 +197,18 @@ it('names the DeBank sync as the reason when a market-priced wallet holding has 
   expect(attentionReason(item, { stale: false, source: 'debank' }, now)).toBe('Last DeBank sync 2 days ago');
   expect(staleLabel(item, { stale: false, source: 'debank' }, now)).toBe('Sync outdated');
   expect(staleLabel({ ...item, priceObservedAt: '2026-11-12T11:00:00Z' }, { stale: false, source: 'debank' }, now)).toBe('Price outdated');
+});
+
+it('uses one price per asset from saved snapshots, so the same token changes alike in every wallet', () => {
+  const now = Date.parse('2026-11-14T12:00:00Z');
+  const item = (positionId: string, valueUsd: string, quantity: string, source: ValuedItem['source'] = 'market'): ValuedItem => ({ key: positionId, accountId: positionId, accountName: 'Wallet', accountKind: 'evm', positionId, instrumentId: 'hype', instrumentKey: 'native:999', name: 'HYPE', assetType: 'crypto', category: 'crypto', kind: 'position', direction: 'asset', chainId: '999', protocol: null, valueUsd, quantity, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD', includedInTotal: true, includedInAllocation: true, observedAt: null, priceObservedAt: null, priceKind: 'delayed', source, stale: false });
+  // DeBank valued the two holdings at different prices; the large holding's price is the asset's.
+  const saved = { timestamp: new Date(now - 86_400_000).toISOString(), detailed: true, items: [item('small', '100', '1.4', 'debank'), item('large', '7200', '100', 'debank')] } as Snapshot;
+  const current = [{ ...item('small', '102', '1.4'), unitPrice: '73' }, { ...item('large', '7300', '100'), unitPrice: '73' }];
+  const trends = positionTrends([saved], current, 1, now);
+  expect(trends.get('small')?.change).toMatchObject({ from: '72', to: '73' });
+  expect(trends.get('large')?.change).toMatchObject({ from: '72', to: '73' });
+  // A hand-entered price stays the position's own.
+  const manual = positionTrends([saved], [{ ...item('small', '105', '1.4', 'manual'), unitPrice: '75' }], 1, now).get('small')?.change;
+  expect(manual?.from).toBe(new Decimal(100).div('1.4').toFixed());
 });
