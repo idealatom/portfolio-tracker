@@ -1,10 +1,93 @@
-import { aggregatePrecision, confirmationDays, Decimal, formatMoney } from '#lib/domain/index.ts';
-import type { AssetType, Instrument, PortfolioSettings, Position, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
+import { aggregatePrecision, confirmationDays, Decimal, formatMoney, formatQuantity, isPositionLocked } from '#lib/domain/index.ts';
+import type { Account, AssetType, Instrument, PortfolioSettings, Position, Snapshot, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', private: 'Private investments', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
 export const availabilityLabels = { available: 'Available', locked: 'Locked', unknown: 'Unknown availability' };
 export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
 export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
+/** Line icons for asset types and categories, drawn in a 24×24 view box. */
+export const assetTypeIcons: Record<string, string> = {
+  cash: 'M2.5 7h19v10h-19zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 12h.01M18 12h.01',
+  deposits: 'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18',
+  equity: 'M3 17l5-5 4 4 9-9M15 7h6v6',
+  crypto: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M9.5 8h3.5a2 2 0 0 1 0 4H9.5zM9.5 12h4a2 2 0 0 1 0 4h-4zM9.5 8v8M11 6.5V8M11 16v1.5',
+  private: 'M4 20V9l8-5 8 5v11M9 20v-5h6v5M3 20h18',
+  defi: 'M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 16.5l9 5 9-5',
+  other: 'M5 12h.01M12 12h.01M19 12h.01'
+};
+
+export type Availability = keyof typeof availabilityLabels;
+
+/**
+ * Availability as the overview counts it: a recorded lock wins; otherwise a holding inside an account
+ * valued by its wallet total has unknown availability, because that total carries no lock details.
+ */
+export function positionAvailability(position: Position, account: Pick<Account, 'valuationMode'> | undefined, now = new Date().toISOString()): Availability {
+  if (isPositionLocked(position, now)) return 'locked';
+  return account?.valuationMode === 'account_total' ? 'unknown' : 'available';
+}
+
+/** Amount for lists: up to 4 decimals (2 from 1,000), or 4 significant digits below 1. */
+export function shortQuantity(value: string | null) {
+  if (value === null) return '—';
+  const amount = new Decimal(value);
+  const size = amount.abs();
+  const rounded = size.isZero() ? amount : size.gte(1000) ? amount.toDecimalPlaces(2) : size.gte(1) ? amount.toDecimalPlaces(4) : amount.toSignificantDigits(4);
+  return formatQuantity(rounded.toFixed());
+}
+
+/** Unit price for lists: cents from 1, otherwise 4 significant digits (at least 2 decimals); `$` for USD, a trailing code otherwise. */
+export function shortPrice(value: string | null, currency = 'USD') {
+  if (value === null) return '—';
+  const price = new Decimal(value);
+  if (price.abs().gte(1) || price.isZero()) return formatMoney(price.toFixed(), currency);
+  const digits = price.abs().toSignificantDigits(4);
+  const amount = digits.decimalPlaces() < 2 ? digits.toFixed(2) : digits.toFixed();
+  const sign = price.isNeg() ? '-' : '';
+  return currency === 'USD' ? `${sign}$${amount}` : `${sign}${amount} ${currency}`;
+}
+
+export interface ValueChange { changeUsd: string; percent: string | null; since: string; amountChanged: boolean }
+export interface PositionTrend { points: { at: string; value: number }[]; change: ValueChange | null }
+/** Periods offered for the change column, in days. */
+export const trendPeriods = { '1D': 1, '7D': 7, '30D': 30 } as const;
+export type TrendPeriod = keyof typeof trendPeriods;
+
+const DAY = 86_400_000;
+
+/**
+ * Value movement of each current position over a period, from saved detailed snapshots (taken daily) and the live value.
+ * The change compares against the snapshot closest to the period start that is at least half the period old.
+ */
+export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days: number, now = Date.now()): Map<string, PositionTrend> {
+  const period = days * DAY;
+  const history = snapshots.filter(snapshot => snapshot.detailed && Date.parse(snapshot.timestamp) < now)
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+    .map(snapshot => ({ at: snapshot.timestamp, time: Date.parse(snapshot.timestamp), items: new Map(snapshot.items.filter(item => item.positionId).map(item => [item.positionId!, item])) }));
+  const trends = new Map<string, PositionTrend>();
+  for (const item of items) {
+    if (!item.positionId || item.valueUsd === null) continue;
+    const past = history.flatMap(point => {
+      const saved = point.items.get(item.positionId!);
+      return saved?.valueUsd != null ? [{ at: point.at, time: point.time, item: saved }] : [];
+    });
+    const target = now - period;
+    const candidates = past.filter(point => point.time <= now - period / 2 && point.time >= now - period * 2);
+    const base = candidates.length ? candidates.reduce((best, point) => Math.abs(point.time - target) < Math.abs(best.time - target) ? point : best) : null;
+    let change: ValueChange | null = null;
+    if (base) {
+      const start = new Decimal(base.item.valueUsd!);
+      const delta = new Decimal(item.valueUsd!).minus(start);
+      change = { changeUsd: delta.toFixed(), percent: start.isZero() ? null : delta.div(start.abs()).times(100).toFixed(), since: base.at,
+        amountChanged: base.item.quantity !== null && item.quantity !== null && !new Decimal(base.item.quantity).eq(item.quantity) };
+    }
+    // The sparkline starts at the comparison point, so its shape and the figure next to it agree.
+    const from = Math.min(base?.time ?? Infinity, now - period - DAY / 2);
+    const recent = past.filter(point => point.time >= from).map(point => ({ at: point.at, value: Number(point.item.valueUsd) }));
+    trends.set(item.positionId, { points: recent.length ? [...recent, { at: new Date(now).toISOString(), value: Number(item.valueUsd) }] : [], change });
+  }
+  return trends;
+}
 
 export function assetCategory(type: AssetType | 'deposits' | 'unallocated') {
   return type === 'fund' ? 'equity' : type;

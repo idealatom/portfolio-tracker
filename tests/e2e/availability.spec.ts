@@ -97,6 +97,22 @@ test('combines lock and private-type filters and clears both', async ({ page }) 
   await expect(names).toHaveCount(4);
 });
 
+test('links unknown availability to the wallet holdings behind it', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const template = saved.state.positions[0];
+    saved.state.positions.push({ ...template, id: '00000000-0000-4000-8000-000000000016', accountId: 'wallet', name: 'Wallet token', assetType: 'crypto', quantity: null, valuationMode: 'manual_total', manualTotalValue: '40' });
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByRole('link', { name: /Show these holdings/ }).click();
+  await expect(page).toHaveURL(/\/assets\?availability=unknown$/);
+  await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Wallet token']);
+  await expect(page.getByText(/Those totals also include \$100\.00 not listed as separate holdings/)).toBeVisible();
+  await openAssetFilters(page);
+  await expect(page.getByRole('combobox', { name: 'Availability', exact: true })).toHaveValue('Unknown');
+});
+
 test('updates the availability chart, lock list and active filter when a lock expires without reloading', async ({ page }) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);

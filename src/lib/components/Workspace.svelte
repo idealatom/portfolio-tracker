@@ -64,6 +64,7 @@
     modal = 'asset';
   }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
+  function showAccount(account: Account) { selectedAccount = account; modal = 'account_detail'; }
   async function run(action: () => Promise<unknown>) {
     error = ''; portfolio.notice = '';
     try {
@@ -114,12 +115,12 @@
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
-            <Overview data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onrange={loadHistory} />
+            <Overview data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'assets'}
-            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} />
+            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'accounts'}
             <Accounts refreshRuns={portfolio.refreshRuns} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy} onadd={addAccount} onedit={editAccount}
-              onselect={(account) => { selectedAccount = account; modal = 'account_detail'; }}
+              onselect={showAccount}
               onarchive={(account) => account.archived ? mutate('save_account', { account: { ...account, archived: false } }) : mutate('archive_account', { id: account.id, version: account.version })}
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
           {:else if active.id === 'history'}
@@ -157,7 +158,7 @@
   {:else if modal === 'account_detail' && currentAccount}
     <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>
       <HistoryChart title="Account value" snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} accountId={currentAccount.id} />
-      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} />
+      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onrange={loadHistory} accountId={currentAccount.id} />
     </Modal>
   {/if}
 {/if}
