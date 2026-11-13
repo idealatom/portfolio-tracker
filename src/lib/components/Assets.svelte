@@ -165,6 +165,7 @@
   <div class="asset-filters">
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={search} placeholder="Search name or symbol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={filtersOpen} onclick={() => filtersOpen = !filtersOpen}>Filters{filterCount ? ` · ${filterCount}` : ''}</button>
+    {#if hasFilters && rows.length}<button class="button text" onclick={clearFilters}>Clear filters</button>{/if}
     <div class="asset-filter-fields" class:expanded={filtersOpen}>
     <SearchSelect label="Asset type" hideLabel bind:value={types} placeholder="All types" options={Object.entries(assetLabels).filter(([key]) => key !== 'unallocated').map(([value, label]) => ({ value, label }))} />
     {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />{/if}
@@ -178,7 +179,6 @@
     {#if protocols.length}<SearchSelect label="Protocols" bind:value={selectedProtocols} options={protocols} placeholder="All protocols" />{/if}
     <label class="check-label"><input type="checkbox" checked={hideSmall} onchange={(event) => setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
     <label class="check-label"><input type="checkbox" bind:checked={showClosed} />Include closed positions</label>
-    {#if hasFilters && rows.length}<button class="button text" onclick={clearFilters}>Clear filters</button>{/if}
   </div>
   {/if}
   {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3><p>{hasPositions ? 'Try another search or clear your filters to show assets again.' : 'Add a balance or investment, or include closed positions to review past holdings.'}</p>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>

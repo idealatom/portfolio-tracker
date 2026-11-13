@@ -22,7 +22,21 @@
 <div class="detail-summary"><AssetIcon {position} {instrument} large /><div><span class="eyebrow">{position.direction === 'liability' ? 'Liability' : position.feePercent || position.profitFeePercent ? 'Value after exit commissions' : 'Current value'}</span><strong>{estimateMoney(position.closed ? '0' : item?.valueUsd ?? null, item)}</strong><span class="muted"><AccountName account={data.accounts.find((account) => account.id === position.accountId)} /> · {position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted' : modeLabels[position.valuationMode]}</span></div></div>
 {#if position.closed}<p class="notice">Closed position. Its current quantity and value are zero; saved history remains below.</p>{/if}
 {#if data.accounts.find((account) => account.id === position.accountId)?.archived}<p class="notice">This account is archived. Its positions are excluded from the current portfolio total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Already included in the account total. This position explains part of that balance and is not added again.</p>{/if}
-<dl class="detail-grid"><div><dt>Confirmed amount</dt><dd>{formatQuantity(position.closed ? '0' : position.quantity)}</dd></div>{#if item?.unitPrice || position.valuationMode !== 'manual_total'}<div><dt>Unit price</dt><dd>{item?.unitPrice ? `${formatQuantity(new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed())} ${position.currency}` : 'Not available'}</dd></div>{/if}{#if position.currency !== 'USD' || item?.fxRate !== '1'}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{item?.fxRate ?? 'Not available'}</dd></div>{/if}<div><dt>Source</dt><dd>{sourceLabel}</dd></div><div><dt>Price observed</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div><div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>{#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}{#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}{#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}</dl>
+<dl class="detail-grid">
+  <div><dt>Confirmed amount</dt><dd>{formatQuantity(position.closed ? '0' : position.quantity)}</dd></div>
+  {#if item?.unitPrice || position.valuationMode !== 'manual_total'}<div><dt>Unit price</dt><dd>{item?.unitPrice ? `${formatQuantity(new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed())} ${position.currency}` : 'Not available'}</dd></div>{/if}
+  <div><dt>Availability</dt><dd><PositionAvailability {position} settings={data.settings} /></dd></div>
+  <div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>
+  {#if position.withdrawalRestriction}<div class="wide"><dt>Withdrawal restrictions</dt><dd>{position.withdrawalRestriction}</dd></div>{/if}
+</dl>
+<details class="form-details valuation-details"><summary>Valuation details</summary><dl class="detail-grid">
+  <div><dt>Source</dt><dd>{sourceLabel}</dd></div>
+  <div><dt>Price observed</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div>
+  {#if position.currency !== 'USD' || item?.fxRate !== '1'}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{item?.fxRate ?? 'Not available'}</dd></div>{/if}
+  {#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}
+  {#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}
+  {#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}
+</dl></details>
 {#if instrument?.contractAddress}<div class="identity-block"><h3>Token identity</h3><dl><dt>Network</dt><dd>{chain?.name ?? instrument.chainId}</dd><dt>Contract address</dt><dd><ContractAddress address={instrument.contractAddress} chainId={instrument.chainId ?? position.chainId} /></dd></dl><p class="muted">The icon is a visual aid and does not verify a token.</p></div>{:else if instrument?.native}<p class="notice">Native asset · {chain?.name ?? instrument.chainId}. This asset has no ERC-20 contract.</p>{/if}
 {#if position.kind === 'defi'}<div class="identity-block"><h3>{position.protocol ?? 'DeFi position'}</h3><p>{chain?.name ?? position.chainId ?? 'Network not specified'}{position.pool ? ` · ${position.pool}` : ''}</p>{#if position.breakdown}<dl class="detail-grid"><div><dt>Supply</dt><dd>{estimateMoney(position.breakdown.supplyUsd, item)}</dd></div><div><dt>Debt</dt><dd>{estimateMoney(position.breakdown.debtUsd, item)}</dd></div><div><dt>Rewards</dt><dd>{estimateMoney(position.breakdown.rewardsUsd, item)}</dd></div></dl><small>Components explain the net position and are not counted again.</small>{:else}<p class="muted">Supply and debt breakdown is unavailable.</p>{/if}</div>{/if}
 {#if investment && position.entryPrice !== undefined}
@@ -36,7 +50,6 @@
     <div><dt>Net profit / loss</dt><dd class="profit" class:positive={Number(investment.profit) > 0} class:negative={Number(investment.profit) < 0}>{Number(investment.profit) > 0 ? '+' : ''}{formatMoney(investment.profit, position.currency)}</dd></div>
   </dl><p class="muted">Both commissions are deducted at exit. Profit commission applies to positive gains before the general commission.</p></div>
 {/if}
-<div class="identity-block"><h3>Availability</h3><p><PositionAvailability {position} settings={data.settings} /></p>{#if position.withdrawalRestriction}<p>{position.withdrawalRestriction}</p>{/if}</div>
 {#if position.note}<div class="identity-block"><h3>Note</h3><p class="user-note">{position.note}</p></div>{/if}
 <HistoryChart title="Value history" snapshots={data.snapshots} settings={data.settings} positionId={position.id} historyStartedAt={data.settings.observationStartedAt} {onrange} />
 {#if error}<p class="form-error" role="alert">{error}</p>{/if}
@@ -46,4 +59,7 @@
 <style>
   .profit { font-weight: 600; }
   .profit.positive { color: var(--accent); }
+  .wide { grid-column: 1 / -1; }
+  .valuation-details { margin-bottom: 4px; }
+  .valuation-details .detail-grid { padding-top: 0; }
 </style>
