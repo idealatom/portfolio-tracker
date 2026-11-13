@@ -58,16 +58,17 @@ function lowContrastText(page: Page) {
 }
 
 const rootBackground = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+const light = 'rgb(246, 248, 249)', dark = 'rgb(13, 22, 27)';
 
-test('follows the system colour scheme and keeps every page readable in dark mode', async ({ page }) => {
+test('follows the system colour scheme under Auto and keeps every page readable in dark mode', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
-  expect(await rootBackground(page)).toBe('rgb(246, 248, 249)');
+  expect(await rootBackground(page)).toBe(light);
 
   await page.emulateMedia({ colorScheme: 'dark' });
-  expect(await rootBackground(page)).toBe('rgb(13, 22, 27)');
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light dark');
+  await expect.poll(() => rootBackground(page)).toBe(dark);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
 
   for (const path of ['/', '/assets', '/accounts', '/history', '/settings']) {
     await page.goto(path);
@@ -87,9 +88,41 @@ test('follows the system colour scheme and keeps every page readable in dark mod
   expect(await lowContrastText(page), 'asset form with an open menu').toEqual([]);
 });
 
-test('prints dark-mode pages with the light palette', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark', media: 'print' });
+test('a Light or Dark choice overrides the system, survives a reload and Auto hands back to the system', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/settings');
+  const settings = page.getByRole('main').getByRole('radiogroup', { name: 'Theme' });
+  const sidebar = page.locator('.sidebar').getByRole('radiogroup', { name: 'Theme' });
+  await expect(settings.getByRole('radio', { name: 'Auto' })).toBeChecked();
+
+  await settings.getByRole('radio', { name: 'Dark' }).check();
+  expect(await rootBackground(page)).toBe(dark);
+  if (await sidebar.isVisible()) await expect(sidebar.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme), 'applied before the app starts').toBe('dark');
+  await expect(settings.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  expect(await rootBackground(page)).toBe(dark);
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  // The sidebar control is hidden on narrow screens, where Settings is the only one.
+  await (await sidebar.isVisible() ? sidebar : settings).getByRole('radio', { name: 'Light' }).check();
+  expect(await rootBackground(page)).toBe(light);
+  await expect(settings.getByRole('radio', { name: 'Light' })).toBeChecked();
+  await page.reload();
+  expect(await rootBackground(page)).toBe(light);
+
+  await settings.getByRole('radio', { name: 'Auto' }).check();
+  expect(await rootBackground(page)).toBe(dark);
+  expect(await page.evaluate(() => localStorage.getItem('portfolio-theme'))).toBeNull();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => rootBackground(page)).toBe(light);
+});
+
+test('prints with the light palette even when Dark is chosen', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('portfolio-theme', 'dark'));
+  await page.emulateMedia({ media: 'print' });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeAttached();
-  expect(await rootBackground(page)).toBe('rgb(246, 248, 249)');
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
+  expect(await rootBackground(page)).toBe(light);
 });
