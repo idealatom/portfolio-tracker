@@ -37,6 +37,7 @@ describe('shared market price history', () => {
     expect(await claim(`crypto:${A}`)).toBe(true);
     expect(await claim(`crypto:${A}`)).toBe(false);
     expect(await claim(`crypto:${B}`)).toBe(true);
+    expect((await db.query<{ aligned: boolean }>("select next_allowed_at = date_trunc('hour', now() at time zone 'UTC') at time zone 'UTC' + interval '1 hour' aligned from source_refresh_slots where source=$1", [`crypto:${A}`])).rows[0].aligned).toBe(true);
     expect(await claim('fx')).toBe(true);
     await expect(claim('crypto:anything')).rejects.toThrow(/INVALID_SOURCE/);
   });
@@ -52,13 +53,18 @@ describe('shared market price history', () => {
     await expect(db.query('select store_price_history($1,$2)', [JSON.stringify({}), []])).rejects.toThrow(/INVALID_HISTORY/);
   });
 
-  it('claims each token’s history download once and retries a failed one after a day', async () => {
+  it('claims every token’s history download at once and retries a failed one in the next hour', async () => {
     await db.query('select store_quotes($1,$2)', ['[]', JSON.stringify([instrument('defillama:56:native')])]);
     const claim = async (ids: string[]) => (await db.query<{ ids: string[] }>('select claim_price_backfill($1,4) ids', [ids])).rows[0].ids;
     expect(await claim(['defillama:56:native', 'unknown'])).toEqual(['defillama:56:native']);
     expect(await claim(['defillama:56:native'])).toEqual([]);
-    await db.exec("update price_history_backfills set attempted_at=now()-interval '25 hours' where instrument_id='defillama:56:native'");
+    await db.exec("update price_history_backfills set attempted_at=now()-interval '50 minutes' where instrument_id='defillama:56:native'");
+    expect(await claim(['defillama:56:native'])).toEqual([]);
+    await db.exec("update price_history_backfills set attempted_at=now()-interval '56 minutes' where instrument_id='defillama:56:native'");
     expect(await claim(['defillama:56:native'])).toEqual(['defillama:56:native']);
+    const many = Array.from({ length: 12 }, (_, index) => `defillama:1:0x${String(index).padStart(40, '0')}`);
+    await db.query('select store_quotes($1,$2)', ['[]', JSON.stringify(many.map(instrument))]);
+    expect((await db.query<{ ids: string[] }>('select claim_price_backfill($1,$2) ids', [many, many.length])).rows[0].ids).toHaveLength(12);
     await db.query('select store_price_history($1,$2)', ['[]', ['defillama:56:native']]);
     await db.exec("update price_history_backfills set attempted_at=now()-interval '25 hours'");
     expect(await claim(['defillama:56:native'])).toEqual([]);

@@ -39,7 +39,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       || (instrument.provider === 'yahoo' && instrument.id === `yahoo:${instrument.providerId}`)));
     if (!candidates.length || INVOCATION_BUDGET_MS - (Date.now() - startedAt) < 10_000) return;
     try {
-      const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: 10 }));
+      const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: candidates.length }));
       if (!claimed.size) return;
       const limited = budgeted(transport, 15_000);
       const history = new Map<string, { at: string; price: string }[]>();
@@ -53,7 +53,17 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         catch (error) { errors.push({ source: 'equity', symbol: instrument.symbol, code: error instanceof SourceError ? error.code : 'stock_history_unavailable' }); }
       })]);
       // Tickers or tokens that failed are not marked complete, so a later run retries them after a day.
-      if (history.size) await rpc('store_price_history', { p_points: [...history].flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: [...history.keys()] });
+      // Stored in parts of at most 4,000 points, below the database's per-call limit.
+      let part: [string, { at: string; price: string }[]][] = [];
+      const store = async () => {
+        if (part.length) await rpc('store_price_history', { p_points: part.flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: part.map(([id]) => id) });
+        part = [];
+      };
+      for (const entry of history) {
+        if (part.reduce((sum, [, points]) => sum + points.length, entry[1].length) > 4_000) await store();
+        part.push(entry);
+      }
+      await store();
     } catch (error) { errors.push({ source: 'history', code: error instanceof RequestError ? error.code : 'history_unavailable' }); }
   };
   try {
@@ -67,16 +77,20 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const held = new Set(initial.positions.filter(position => !position.closed && position.valuationMode === 'market'
       && activeAccounts.has(position.accountId) && position.quantity !== null && new Decimal(position.quantity).gt(0)).map(position => position.instrumentId));
     const fetchedAt = new Map(initial.quotes.map(quote => [quote.instrumentId, Date.parse(quote.fetchedAt) || 0]));
+    // Scheduled prices refresh once per clock hour, from hh:00; a manual refresh takes everything older than a minute.
+    const hourStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    const quoteDue = (id: string) => trigger === 'manual' ? Date.now() - (fetchedAt.get(id) ?? 0) >= 60_000 : (fetchedAt.get(id) ?? 0) < hourStart;
+    // Every held ticker in one run, oldest first; only the request budget below limits it.
     const stocks = options.accountId || browserTurn ? [] : [...new Map(initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'yahoo'
       && instrument.providerId && instrument.id === `yahoo:${instrument.providerId}` && (instrument.assetType === 'equity' || instrument.assetType === 'fund')
-      && Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= (trigger === 'manual' ? 60_000 : 3_600_000))
+      && quoteDue(instrument.id))
       .map(instrument => [instrument.providerId!, instrument])).values()]
-      .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0)).slice(0, 12);
+      .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0));
     // Held DefiLlama tokens and DeBank-valued wallet tokens that may now have a market price, in one hourly request.
     const cryptoHeld = options.accountId || browserTurn ? [] : [...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
       ...walletPriceCandidates(initial)].map(instrument => [instrument.id, instrument])).values()];
     const cryptoDue = cryptoHeld.length > 0 && (trigger === 'manual'
-      ? cryptoHeld.some(instrument => Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= 60_000)
+      ? cryptoHeld.some(instrument => quoteDue(instrument.id))
       : await rpc<boolean>('claim_quote_refresh', { p_source: `crypto:${ownerId}` }));
     const fetched: { crypto?: FetchedPrices } = {};
     // Separate quote and browser invocations keep the complete scheduled request within its 70-second budget.
