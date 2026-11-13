@@ -7,7 +7,7 @@
   import HistoryChart from './HistoryChart.svelte';
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
+  import { attentionReason, availabilityLabels, classLabels, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
   let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onrange }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
@@ -19,7 +19,7 @@
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
   let starting = $derived(valuation.totalCount === 0 && !data.snapshots.some(snapshot => snapshot.totalCount > 0));
-  let allocation = $derived(combineStockGroups(groupValuation(valuation, 'category')).map(group => ({ ...group, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label })));
+  let allocation = $derived(groupValuation(valuation, 'assetClass').map(group => ({ ...group, label: classLabels[group.key as keyof typeof classLabels] ?? group.label })));
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
@@ -71,7 +71,7 @@
 
   <div class="overview-grid">
     <section class="allocation-panel">
-      <div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">By asset type · counted once</p></div></div>
+      <div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">By asset class · deposits and stablecoins count as cash</p></div></div>
       {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} />{:else}<p class="muted allocation-empty">Your allocation will appear after you add an asset.</p>{/if}
     </section>
     <section class="allocation-panel">

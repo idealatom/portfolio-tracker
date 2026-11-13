@@ -2,7 +2,10 @@ export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
 export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'other'] as const;
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
+/** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
+export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
 export type AssetType = typeof ASSET_TYPES[number];
+export type AssetClass = typeof ASSET_CLASSES[number];
 export type AccountKind = typeof ACCOUNT_KINDS[number];
 export type ValuationMode = typeof VALUATION_MODES[number];
 export type Quality = 'complete' | 'mixed' | 'partial';
@@ -123,6 +126,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   name: string;
   assetType: AssetType;
   category: AssetType | 'deposits' | 'unallocated';
+  /** Absent in snapshots saved before asset classes existed; see `itemAssetClass`. */
+  assetClass?: AssetClass;
   kind: 'position' | 'account_total' | 'unallocated';
   direction: 'asset' | 'liability';
   chainId: string | null;

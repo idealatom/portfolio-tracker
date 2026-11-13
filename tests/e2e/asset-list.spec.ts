@@ -382,7 +382,7 @@ test('tiny allocation slices retain their actual area and have interactive legen
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     saved.state.accounts[0].valuationMode = 'detailed';
-    saved.state.positions = saved.state.positions.slice(0, 4).map((p: Position, i: number) => ({ ...p, source: 'manual', currency: 'USD', assetType: ['crypto', 'cash', 'other', 'cash'][i], kind: i === 3 ? 'bank_deposit' : 'standard', manualTotalValue: ['150787', '10960.93', '4', '0.01'][i] }));
+    saved.state.positions = saved.state.positions.slice(0, 4).map((p: Position, i: number) => ({ ...p, source: 'manual', currency: 'USD', assetType: ['crypto', 'cash', 'other', 'private'][i], kind: 'standard', manualTotalValue: ['150787', '10960.93', '4', '0.01'][i] }));
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.goto('/');
@@ -399,10 +399,10 @@ test('tiny allocation slices retain their actual area and have interactive legen
     return count;
   });
   expect(purplePixels).toBeLessThan(3);
-  await panel.getByRole('button', { name: /Deposits/ }).focus();
+  await panel.getByRole('button', { name: /Private investments/ }).focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('tooltip')).toContainText('Deposits');
+  await expect(page.getByRole('tooltip')).toContainText('Private investments');
   await expect(page.getByRole('tooltip')).toContainText('$0.01');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('tooltip')).toHaveCount(0);
@@ -411,6 +411,22 @@ test('tiny allocation slices retain their actual area and have interactive legen
   await page.mouse.move(box.x + box.width * 0.86, box.y + box.height * 0.5);
   await expect(page.getByRole('tooltip')).toContainText('Crypto');
   await expect(page.getByRole('tooltip')).toContainText('93.2%');
+});
+
+test('counts wallet stablecoins as cash in the asset allocation', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.accounts[0].valuationMode = 'detailed';
+    const tokens = [['USD Coin', 'USDC', '100', '100.05', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'], ['Ether', 'ETH', '1', '2000', null]];
+    saved.state.positions = tokens.map(([name, symbol, quantity, value, contractAddress], i) => ({ ...saved.state.positions[i], name, kind: 'standard', protocol: null, chainId: '1', quantity, manualTotalValue: value,
+      privateInstrument: { id: `token-${i}`, assetType: 'crypto', name, symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: `token-${i}`, exchange: null, isin: null, chainId: '1', contractAddress, native: !contractAddress, iconUrl: null } }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.goto('/');
+  const allocation = allocationPanel(page, 'Asset allocation');
+  await expect(allocation.locator('.allocation-row')).toHaveCount(2);
+  await expect(allocation.getByRole('button', { name: /Cash & equivalents/ })).toContainText('$100');
+  await expect(allocation.getByRole('button', { name: /Crypto/ })).toContainText('$2,000');
 });
 
 test('combines protocol and network multiselects and groups by protocol with reset controls', async ({ page }, testInfo) => {
