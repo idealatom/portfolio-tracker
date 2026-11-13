@@ -2,7 +2,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
   import EntityIcon from './EntityIcon.svelte';
-  let { title, onclose, children, wide = false, website, dirty = false }: { title: string; onclose: () => void; children: Snippet<[() => void]>; wide?: boolean; website?: string | null; dirty?: boolean } = $props();
+  let { title, onclose, children, wide = false, website, dirty = false, icon }: { title: string; onclose: () => void; children: Snippet<[() => void]>; wide?: boolean; website?: string | null; dirty?: boolean; /** Replaces the website icon before the title. */ icon?: Snippet } = $props();
   let dialog: HTMLDialogElement;
   onMount(() => { dialog.showModal(); });
   function canDiscard() { return !dirty || window.confirm('Discard changes? Unsaved changes will be lost.'); }
@@ -11,6 +11,13 @@
 </script>
 
 <dialog bind:this={dialog} class:wide oncancel={(event) => { event.preventDefault(); close(); }} aria-labelledby="dialog-title">
-  <div class="dialog-heading"><h2 id="dialog-title">{#if website}<EntityIcon {website} label={title} /> {/if}{title}</h2><button class="icon-button" type="button" onclick={close} aria-label="Close dialog">×</button></div>
+  <div class="dialog-heading"><h2 id="dialog-title" class:with-icon={!!icon}>{#if icon}<span class="dialog-icon" aria-hidden="true">{@render icon()}</span><span>{title}</span>{:else}{#if website}<EntityIcon {website} label={title} /> {/if}{title}{/if}</h2><button class="icon-button" type="button" onclick={close} aria-label="Close dialog">×</button></div>
   {@render children(close)}
 </dialog>
+
+<style>
+  .with-icon { display: flex; align-items: center; gap: 12px; }
+  .with-icon > span { min-width: 0; }
+  /* The title names the dialog; its icon is decoration. */
+  .dialog-icon { display: flex; flex: none; }
+</style>

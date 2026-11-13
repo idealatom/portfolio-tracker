@@ -2,7 +2,7 @@ import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { isDecimal, isIsoDate, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
-import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
+import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, VALUATION_MODES } from './types.ts';
 import type { Instrument, PortfolioData, PortfolioExport, Position, ValidationIssue } from './types.ts';
 
 const assetTypes = ASSET_TYPES.join('|');
@@ -46,7 +46,7 @@ const schemas: Record<string, Record<string, string>> = {
   items: {
     availability: '~available|locked|unknown',
     key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text',
-    name: 'id', assetType: assetTypes, category: `${assetTypes}|deposits|unallocated`, kind: 'position|account_total|unallocated',
+    name: 'id', assetType: assetTypes, category: `${assetTypes}|deposits|unallocated`, assetClass: `~${ASSET_CLASSES.join('|')}`, kind: 'position|account_total|unallocated',
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',
     includedInTotal: 'boolean', includedInAllocation: 'boolean', observedAt: '?date', priceObservedAt: '?date',

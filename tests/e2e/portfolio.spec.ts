@@ -171,7 +171,7 @@ test('list controls survive navigation and nested dialogs return to their source
   await expect(page.getByRole('dialog').getByText('Account value', { exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('searchbox', { name: 'Search assets' }).fill('reserve');
   await page.getByRole('dialog').getByText('Context reserve', { exact: true }).filter({ visible: true }).first().click();
-  await expect(page.getByRole('dialog').getByText('Value history', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Context reserve', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Edit position', exact: true }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Context reserve', exact: true })).toBeVisible();

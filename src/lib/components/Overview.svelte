@@ -7,19 +7,20 @@
   import HistoryChart from './HistoryChart.svelte';
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
-  let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onrange }: {
+  import { attentionReason, availabilityLabels, classLabels, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
+  let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
     onselect: (position: Position) => void;
     onaddasset: () => void;
     onaddaccount: () => void;
     oneditaccount: (account: Account | undefined) => void;
+    onopenaccount?: (account: Account) => void;
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
   let starting = $derived(valuation.totalCount === 0 && !data.snapshots.some(snapshot => snapshot.totalCount > 0));
-  let allocation = $derived(combineStockGroups(groupValuation(valuation, 'category')).map(group => ({ ...group, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label })));
+  let allocation = $derived(groupValuation(valuation, 'assetClass').map(group => ({ ...group, label: classLabels[group.key as keyof typeof classLabels] ?? group.label })));
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
@@ -71,7 +72,7 @@
 
   <div class="overview-grid">
     <section class="allocation-panel">
-      <div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">By asset type · counted once</p></div></div>
+      <div class="section-heading"><div><h2>Asset allocation</h2><p class="muted">By asset class · deposits and stablecoins count as cash</p></div></div>
       {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} />{:else}<p class="muted allocation-empty">Your allocation will appear after you add an asset.</p>{/if}
     </section>
     <section class="allocation-panel">
@@ -82,11 +83,11 @@
     </section>
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><div><h2>Asset availability</h2><p class="muted">What you can withdraw today · excludes liabilities</p></div></div>
-      <AllocationChart variant="bar" label="Asset availability" colors={['var(--chart-1)', 'var(--chart-3)', 'var(--chart-neutral)']} groups={availability} />
-      {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability.</p>{/if}
+      <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: 'var(--chart-1)', locked: 'var(--chart-3)', unknown: 'var(--chart-neutral)' }} groups={availability} />
+      {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability. <a class="text-link" href="/assets?availability=unknown">Show these holdings <span aria-hidden="true">→</span></a></p>{/if}
       <LockedAssets {data} {valuation} {onselect} />
     </section>
   </div>
 
-  <Assets {data} {valuation} {onselect} onadd={onaddasset} limit={8} />
+  <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} limit={8} />
 {/if}

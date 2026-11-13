@@ -234,7 +234,7 @@ test('shows IPO share prices in currency units when the provider quotes in pence
   await page.reload();
   await page.getByText('Pence IPO', { exact: true }).filter({ visible: true }).first().click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('100 USD', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('$100.00', { exact: true })).toBeVisible();
   await expect(dialog.getByText('$920.00', { exact: true }).first()).toBeVisible();
 });
 

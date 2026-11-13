@@ -304,3 +304,43 @@ describe('observed history', () => {
     expect(next.items[0].observedAt).toBe(now);
   });
 });
+
+describe('asset classes', () => {
+  const token = (id: string, symbol: string, quantity: string, value: string, extra: Partial<Position> = {}): Position => ({ ...position, id, instrumentId: null, name: symbol, assetType: 'crypto', quantity,
+    valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: value, source: 'debank', chainId: '1',
+    privateInstrument: { ...instrument, id: `token-${id}`, assetType: 'crypto', name: symbol, symbol, provider: 'DeBank', providerId: id, exchange: null, chainId: '1', contractAddress: `0x${id.padStart(40, '0')}` }, ...extra });
+  const classes = (data: PortfolioData) => Object.fromEntries(evaluatePortfolio(data, now).items.map(item => [item.name, item.assetClass]));
+  const allocation = (valuation: ReturnType<typeof evaluatePortfolio>) => groupValuation(valuation, 'assetClass').map(group => [group.key, group.valueUsd]);
+
+  it('counts stablecoins near their peg as cash and everything else by type', () => {
+    const data = state([
+      position,
+      { ...position, id: 'fund', name: 'Fund', assetType: 'fund', instrumentId: 'f' },
+      { ...position, id: 'cash', name: 'EUR cash', assetType: 'cash', instrumentId: null, quantity: '100', valuationMode: 'fx', manualUnitPrice: null, currency: 'EUR' },
+      token('1', 'USDC', '100', '100.10'), token('2', 'USD₮0', '50', '49.95'), token('3', 'usdc.e', '10', '10'),
+      token('4', 'ETH', '1', '2000'), token('5', 'EURC', '100', '116')
+    ]);
+    data.instruments.push({ ...instrument, id: 'f', assetType: 'fund', symbol: 'FND', providerId: 'FND' });
+    data.quotes.push(fx('EUR', '1.15'));
+    expect(classes(data)).toEqual({ Stock: 'equity', Fund: 'equity', 'EUR cash': 'cash', USDC: 'cash', 'USD₮0': 'cash', 'usdc.e': 'cash', ETH: 'crypto', EURC: 'cash' });
+  });
+
+  it('keeps depegged, spoofed, unpriced and unknown-peg stablecoins in crypto', () => {
+    const data = state([token('1', 'USDC', '100', '90'), token('2', 'USDT', '1000', '0.01'), token('3', 'DAI', '0', '0'), token('4', 'EURC', '100', '116')]);
+    expect(classes(data)).toEqual({ USDC: 'crypto', USDT: 'crypto', DAI: 'crypto', EURC: 'crypto' });
+  });
+
+  it('groups allocation by class and derives the class of older snapshot items', () => {
+    const deposit: Position = { ...position, id: 'deposit', name: 'Deposit', assetType: 'cash', kind: 'bank_deposit', instrumentId: null, quantity: '200', valuationMode: 'fx', manualUnitPrice: null };
+    const valuation = evaluatePortfolio(state([position, token('1', 'USDC', '300', '300'), deposit]), now);
+    expect(allocation(valuation)).toEqual([['equity', '500'], ['cash', '500']]);
+    expect(allocation({ ...valuation, items: valuation.items.map(item => ({ ...item, assetClass: undefined })) }))
+      .toEqual([['equity', '500'], ['crypto', '300'], ['cash', '200']]);
+  });
+
+  it('classifies an EVM wallet total and its unitemized remainder as crypto', () => {
+    const data = state([token('1', 'USDC', '300', '300', { accountId: 'w', observationId: 'o' })]);
+    data.accounts = [{ ...account, id: 'w', kind: 'evm', valuationMode: 'account_total', source: 'debank', totalValueUsd: '500', totalObservedAt: now, observationId: 'o' }];
+    expect(allocation(evaluatePortfolio(data, now))).toEqual([['cash', '300'], ['crypto', '200']]);
+  });
+});

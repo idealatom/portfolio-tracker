@@ -1,7 +1,7 @@
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity } from './validation.ts';
 import { keccak256, stringToHex } from 'viem';
-import type { AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
+import type { AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
 
 function olderThan(date: string | null | undefined, now: string, days: number): boolean {
   return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
@@ -10,6 +10,35 @@ function olderThan(date: string | null | undefined, now: string, days: number): 
 /** Days before a hand-entered value asks for a fresh confirmation. Private valuations change rarely. */
 export function confirmationDays(assetType: AssetType): number {
   return assetType === 'private' ? 90 : 7;
+}
+
+// Plain fiat-pegged tokens by symbol and peg currency. Yield-bearing wrappers (sUSDe, sDAI) stay crypto.
+const stablecoins: Record<string, string> = Object.fromEntries([
+  ...'USDC USDT USDT0 DAI USDS USDE FDUSD PYUSD TUSD USDP GUSD BUSD USDBC FRAX FRXUSD LUSD BOLD GHO CRVUSD DOLA USD0 USD1 RLUSD USDG USDTB AUSD USDF FEUSD USDHL USDXL'
+    .split(' ').map(symbol => [symbol, 'USD']),
+  ...'EURC EURE EURS EURCV EURA'.split(' ').map(symbol => [symbol, 'EUR'])
+]);
+
+/** A known stablecoin symbol whose value is within 3% of its peg; depegged or spoofed tokens stay crypto. */
+export function isStablecoin(symbol: string | null | undefined, unitPriceUsd: string | null, pegUsd: (currency: string) => string | null): boolean {
+  const peg = symbol ? stablecoins[symbol.toUpperCase().replace('₮', 'T').replace(/\.E$/, '')] : undefined;
+  const rate = peg ? pegUsd(peg) : null;
+  return rate !== null && unitPriceUsd !== null && new Decimal(unitPriceUsd).div(rate).minus(1).abs().lte('0.03');
+}
+
+const typeClasses: Record<AssetType, AssetClass> = { cash: 'cash', equity: 'equity', fund: 'equity', crypto: 'crypto', private: 'private', other: 'other' };
+
+/** Class implied by the asset type alone, for positions without a current valuation (closed or archived). */
+export function assetClassOfType(type: AssetType): AssetClass {
+  return typeClasses[type];
+}
+
+/** Allocation class of a valued item, also for snapshots saved before the class was recorded. */
+export function itemAssetClass(item: Pick<ValuedItem, 'assetClass' | 'category' | 'accountKind'>): AssetClass {
+  if (item.assetClass) return item.assetClass;
+  if (item.category === 'deposits') return 'cash';
+  if (item.category === 'unallocated') return item.accountKind === 'evm' ? 'crypto' : 'other';
+  return typeClasses[item.category];
 }
 
 export function aggregatePrecision(items: readonly (Pick<ValuedItem, 'precision' | 'roundingErrorUsd'> & { source?: ValuedItem['source'] })[]): Pick<Observation, 'precision' | 'roundingErrorUsd'> {
@@ -124,16 +153,23 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
 
 export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOString()): PortfolioValuation {
   const items: ValuedItem[] = [];
+  const pegUsd = (currency: string) => currency === 'USD' ? '1' : data.quotes.filter(quote => quote.kind === 'fx' && quote.currency === currency)
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0]?.price ?? null;
   for (const account of data.accounts.filter(account => !account.archived)) {
     const accountItems: ValuedItem[] = [];
     for (const position of data.positions.filter(position => position.accountId === account.id && !position.closed)) {
       const evaluated = evaluatePosition(position, data.instruments, data.quotes, now);
       if (position.source === 'debank' && position.priceObservedAt === null) evaluated.stale = position.stale || debankObservationStale(data.observations.find(observation => observation.id === position.observationId), now);
       const { instrumentIdentity: identity, investment, ...values } = evaluated;
+      const symbol = (position.privateInstrument ?? data.instruments.find(item => item.id === position.instrumentId))?.symbol;
+      const unitPriceUsd = values.valueUsd !== null && position.quantity !== null && new Decimal(position.quantity).gt(0)
+        ? new Decimal(values.valueUsd).abs().div(position.quantity).toFixed() : null;
       accountItems.push({
         ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: position.kind === 'defi' ? null : identity, name: position.name, assetType: position.assetType,
-        category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType, kind: 'position', direction: position.direction,
+        category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType,
+        assetClass: position.assetType === 'crypto' && isStablecoin(symbol, unitPriceUsd, pegUsd) ? 'cash' : typeClasses[position.assetType],
+        kind: 'position', direction: position.direction,
         availability: isPositionLocked(position, now) ? 'locked' : 'available',
         chainId: position.chainId ?? position.privateInstrument?.chainId ?? data.instruments.find(item => item.id === position.instrumentId)?.chainId ?? null,
         protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
@@ -147,7 +183,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       const total: ValuedItem = {
         key: `account:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: null, instrumentId: null, instrumentKey: null, name: account.name, assetType: account.kind === 'evm' ? 'crypto' : 'other',
-        category: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', availability: 'unknown', chainId: null, protocol: null,
+        category: account.kind === 'evm' ? 'crypto' : 'other', assetClass: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', availability: 'unknown', chainId: null, protocol: null,
         valueUsd: account.totalValueUsd, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD',
         includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
         priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source,
@@ -178,7 +214,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     latestObservedAt: observations.at(-1) ?? null, items };
 }
 
-export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'account' | 'instrument' | 'protocol' | 'availability') {
+export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'assetClass' | 'account' | 'instrument' | 'protocol' | 'availability') {
   const groups = new Map<string, ValuationGroup & { items: ValuedItem[] }>();
   const total = by === 'availability' ? valuation.assetsUsd : valuation.valueUsd;
   for (const item of valuation.items.filter(item => by === 'availability'
@@ -187,6 +223,7 @@ export function groupValuation(valuation: PortfolioValuation, by: 'category' | '
     let key: string, label: string;
     if (by === 'availability') key = label = item.availability ?? 'unknown';
     else if (by === 'category') key = label = item.category;
+    else if (by === 'assetClass') key = label = itemAssetClass(item);
     else if (by === 'account') { key = item.accountId; label = item.accountName; }
     else if (by === 'protocol') { key = `${item.accountId}:${item.chainId ?? ''}:${item.protocol ?? item.kind}`; label = item.protocol ?? (item.kind === 'unallocated' ? item.name : 'Wallet'); }
     else { key = item.protocol || item.kind === 'unallocated' ? item.key : item.instrumentKey ?? item.key; label = item.name; }

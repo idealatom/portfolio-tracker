@@ -17,7 +17,7 @@
   --notice-bg:#f0f5f6;--notice-line:#e0e9ec;
   --group-bg:#eaf2f1;--group-ink:#285c55;--group-line:#ccddda;
   --nav:#142c35;--backdrop:#122c3b70;
-  --chart-1:#147a6e;--chart-2:#547fa1;--chart-3:#c39750;--chart-4:#7d72a3;--chart-5:#68a299;--chart-6:#bc7863;--chart-7:#47705c;--chart-8:#95a5bb;--chart-neutral:#a9b6b9;--chart-pointer:#9fb0b5;
+  --chart-1:#147a6e;--chart-2:#547fa1;--chart-3:#c39750;--chart-4:#7d72a3;--chart-5:#68a299;--chart-6:#bc7863;--chart-7:#47705c;--chart-8:#95a5bb;--chart-neutral:#a9b6b9;--chart-pointer:#9fb0b5;--trend-flat:#8c9ba3;--trend-baseline:#b9c5ca;
   --card-shadow:0 1px 2px #14303a0d;--shadow-raised:0 1px 3px #14303a24;--shadow-pop:0 8px 24px #142c3526;--shadow-dialog:0 24px 100px #102b3433;
 }
 /* Screen only, so a page printed from dark mode keeps dark text on white paper. */
@@ -38,7 +38,7 @@
     --notice-bg:#172429;--notice-line:#25363e;
     --group-bg:#172e2b;--group-ink:#a2d8cb;--group-line:#2a4642;
     --nav:#102229;--backdrop:#020709b3;
-    --chart-1:#45b8a6;--chart-2:#6e9dc4;--chart-3:#d3a960;--chart-4:#9d93cb;--chart-5:#80c4b9;--chart-6:#d89480;--chart-7:#6ea98c;--chart-8:#a7b6cc;--chart-neutral:#61737c;--chart-pointer:#5c707a;
+    --chart-1:#45b8a6;--chart-2:#6e9dc4;--chart-3:#d3a960;--chart-4:#9d93cb;--chart-5:#80c4b9;--chart-6:#d89480;--chart-7:#6ea98c;--chart-8:#a7b6cc;--chart-neutral:#61737c;--chart-pointer:#5c707a;--trend-flat:#7f929b;--trend-baseline:#465963;
     --card-shadow:0 1px 2px #00000040;--shadow-raised:0 1px 3px #00000080;--shadow-pop:0 10px 28px #00000080;--shadow-dialog:0 24px 100px #000000a6;
   }
 }
@@ -56,6 +56,8 @@ button:disabled{cursor:not-allowed;opacity:.5}
 button:not(:disabled):active{transform:translateY(1px)}
 button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--focus-input);outline-offset:1px}
+/* Checkboxes and radios show the ring for keyboard focus only, not after a click. */
+input:is([type=checkbox],[type=radio]):focus:not(:focus-visible){outline:none}
 h1,h2,h3,p{margin:0}
 h1{font-size:32px;letter-spacing:-.03em;line-height:1.25;font-weight:600}
 h2{font-size:17px;font-weight:650;letter-spacing:-.3px}
@@ -183,12 +185,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .attention-list button>span:last-child{color:var(--warning)}
 .asset-section{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 0 8px;margin-top:20px;box-shadow:var(--card-shadow)}
 .asset-section>.section-heading{padding:0 27px}
-.asset-filters{display:flex;gap:10px;padding:0 27px;margin-bottom:13px}
-.asset-filters>label,.asset-filter-fields>.search-select{min-width:125px}
-.asset-filters .search-label{flex:1;min-width:160px}
-.asset-filters input,.asset-filters select{font-size:11px;min-height:44px}
-.secondary-filters{display:flex;align-items:center;gap:16px;padding:0 27px 16px;flex-wrap:wrap}
-.secondary-filters .check-label{color:var(--muted);font-size:12px}
+/* Asset toolbar: search and view options on one line, filters in an even grid below; phones fold both behind a toggle. */
+.asset-toolbar{display:grid;grid-template-columns:minmax(220px,1fr) auto;grid-template-areas:"search view" "filters filters";gap:10px 18px;align-items:center;padding:0 27px;margin-bottom:16px}
+.asset-toolbar .search-label{grid-area:search;min-width:0}
+.asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:12px;min-height:40px}
+.filter-toggle{grid-area:toggle;display:none}
+.asset-view-options{grid-area:view;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 18px}
+.asset-view-options .check-label{color:var(--muted);font-size:12px;min-height:40px;white-space:nowrap}
+.group-by>.search-select{flex-direction:row;align-items:center;gap:8px}
+.group-by>.search-select>label{font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap}
+.group-by .select-control{width:170px}
+.asset-filter-fields{grid-area:filters;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.clear-filters{font-size:12px;min-height:40px;padding-inline:4px}
+.asset-filter-note{margin:-4px 27px 16px;font-size:12px;color:var(--muted)}
+.type-icon{width:16px;height:16px;flex:0 0 16px;color:var(--chip-ink)}
+.select-type-icon{display:inline-flex}
 .table-scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:12px}
 th{background:var(--surface-subtle);color:var(--muted);font-size:11px;font-weight:550;text-transform:uppercase;letter-spacing:.55px;padding:14px 15px;text-align:left;white-space:nowrap;border-block:1px solid var(--line-soft)}
@@ -249,25 +260,14 @@ dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
 .form-actions.split{justify-content:space-between}
 .form-details{border-block:1px solid var(--line)}
 .form-details>.form-stack{padding:8px 0 18px}
-.detail-summary{display:flex;align-items:center;gap:17px;padding:4px 0 28px}
-.detail-summary>div{min-width:0;display:flex;flex-direction:column;gap:7px}
-.detail-summary strong{overflow-wrap:anywhere;font-size:30px;letter-spacing:-1px;font-weight:500}
-.detail-summary .muted{font-size:11px}
 .detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px 25px;padding:4px 0 20px}
 .detail-grid dd{font-size:12px}
-.identity-block{padding:22px 0;border-top:1px solid var(--line)}
-.identity-block h3{margin-bottom:15px}
-.identity-block p{font-size:12px}
-.identity-block dt{margin-top:12px}
-.identity-block dd{margin-bottom:12px}
-.identity-block>.inline-actions{margin-top:14px}
-.identity-block>.muted{font-size:11px;margin-top:10px}
 .user-note{white-space:pre-wrap;overflow-wrap:anywhere}
-.detail-grid+.chart-panel{margin-top:18px}
 dialog .chart-panel{padding:18px;margin-top:15px}
 dialog .chart-wrap{height:180px}
 dialog .asset-section{border:0;padding:0}
-dialog .asset-section>.section-heading,dialog .asset-filters,dialog .secondary-filters{padding-inline:0}
+dialog .asset-section>.section-heading,dialog .asset-toolbar{padding-inline:0}
+dialog .asset-filter-note{margin-inline:0}
 dialog .asset-table{font-size:11px}
 dialog .periods button{min-width:33px;padding-inline:6px}
 .loading-screen{min-height:100dvh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;background:var(--bg)}
@@ -320,8 +320,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .chart-panel>.section-heading{align-items:flex-start}
   .periods{flex-wrap:wrap;justify-content:flex-end}
   .periods button{min-width:30px}
-  .asset-filters{flex-wrap:wrap}
-  .asset-filters>label,.asset-filter-fields>.search-select{flex:1}
+  .asset-toolbar{grid-template-columns:1fr;grid-template-areas:"search" "view" "filters"}
+  .asset-view-options{justify-content:flex-start}
   .asset-table th,.asset-table td{padding-inline:11px}
   .asset-table th:first-child,.asset-table td:first-child{padding-left:24px}
   .asset-table td:last-child,.asset-table th:last-child{padding-right:14px}
@@ -375,11 +375,14 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .asset-section h2{font-size:16px}
   .asset-section>.section-heading .muted{font-size:11px;max-width:185px}
   .asset-section>.section-heading .button{font-size:11px;padding-inline:10px}
-  .asset-filters{padding-inline:18px;gap:8px}
-  .asset-filters>label,.asset-filter-fields>.search-select{min-width:90px}
-  .asset-filters input,.asset-filters select{font-size:11px;padding-left:9px}
-  .secondary-filters{padding-inline:18px;gap:4px 12px}
-  .secondary-filters>.check-label{margin-left:0;width:100%}
+  .asset-toolbar{grid-template-columns:1fr auto;grid-template-areas:"search toggle" "filters filters" "view view";padding-inline:18px;gap:8px}
+  .filter-toggle{display:inline-flex}
+  .asset-toolbar:not(.expanded) .asset-filter-fields,.asset-toolbar:not(.expanded) .asset-view-options{display:none}
+  .asset-filter-fields{grid-template-columns:1fr}
+  .asset-view-options{flex-direction:column;align-items:stretch;gap:2px}
+  .group-by .select-control{width:auto;flex:1}
+  .clear-filters{align-self:flex-start}
+  .asset-filter-note{margin-inline:18px}
   .asset-table{display:none}
   .mobile-assets{display:flex;flex-direction:column}
   .mobile-asset{padding:17px 18px;display:flex;gap:10px;align-items:center;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);min-height:85px;text-align:left;color:var(--ink)}
@@ -457,12 +460,6 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .select-option[data-highlighted]{background:var(--accent-soft);color:var(--accent-dark);outline:none}
 .select-option[data-selected]{font-weight:600}
 .select-empty{padding:15px 10px;font-size:12px;color:var(--muted)}
-.asset-filter-fields>.search-select{flex:0 1 170px}
-.asset-filters .select-control input{font-size:11px}
-.secondary-filters{align-items:flex-end;gap:12px}
-.secondary-filters>.search-select{width:160px}
-.secondary-filters .check-label{font-size:11px}
-.secondary-filters>.button{font-size:11px}
 .entity-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 18px;width:18px;height:18px;overflow:hidden;border-radius:50%;background:var(--chip);color:var(--chip-ink);font-size:11px;vertical-align:middle}
 .entity-icon img{width:100%;height:100%;object-fit:contain}
 .entity-icon:has(img){background:var(--logo-bg)}
@@ -483,10 +480,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .table-sort{border:0;padding:0;background:transparent;color:inherit;text-transform:inherit;letter-spacing:inherit;min-height:44px;font-size:inherit;font-weight:650}
 .mobile-asset>.number small{white-space:normal}
 @media(max-width:680px){
-  .asset-filter-fields>.search-select{flex:1 1 100px}
-  .secondary-filters>.search-select{flex:1;min-width:115px}
   .select-control input{font-size:16px}
-  .asset-filters .select-control input{font-size:12px}
   .asset-location{font-size:11px}
   .asset-location .entity-icon{width:15px;height:15px;flex-basis:15px}
   .form-grid>.search-select{min-width:0}
@@ -525,15 +519,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .group-toggle{border:0;background:transparent;color:inherit;font:inherit;padding:0;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;text-align:left}
 .group-total{display:block;text-align:right}
 .mobile-asset-group{border-inline-end:0;width:100%;text-align:left}
-.filter-toggle{display:inline-flex}
-.asset-filter-fields{display:none}
-.asset-filter-fields.expanded{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;width:100%}
-.secondary-filters:not(.expanded){display:none}
-.asset-filters{flex-wrap:wrap}
-.asset-filters>.search-label{flex:1 1 240px}
 @media(max-width:680px){
-  input,select,textarea,.select-control input,.asset-filters input,.asset-filters .select-control input{font-size:16px}
-  .asset-filter-fields>.search-select,.secondary-filters>.search-select{flex:1 1 100%;width:100%}
+  input,select,textarea,.select-control input,.asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:16px}
   .page-heading .muted{font-size:13px}
   .form-stack label{font-size:13px}
   .chart-filters>*{min-width:0;flex:1 1 100%}
@@ -541,8 +528,6 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .select-reset{right:43px;width:40px}
   .select-control input{padding-right:44px}
   .select-control.has-reset input{padding-right:88px}
-  .asset-filters>.search-label{flex:1;min-width:0}
-  .asset-filter-fields.expanded{grid-template-columns:1fr;gap:12px}
 }
 /* Overview */
 .kpi-strip{display:flex;flex-wrap:wrap;gap:14px 40px;margin:18px 0 0;padding-top:18px;border-top:1px solid var(--line)}
