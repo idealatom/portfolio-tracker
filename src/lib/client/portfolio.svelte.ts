@@ -141,6 +141,12 @@ export const portfolio = new class {
     return (response.state as PortfolioData | null)?.snapshots ?? [];
   }
 
+  /** Market price points per held instrument since `from`, as [unix seconds, price]; the demo has none. */
+  async loadPriceHistory(from: string): Promise<Record<string, [number, string][]>> {
+    if (this.demo || !this.session) return {};
+    return (await this.request('price_history', { from })).prices ?? {};
+  }
+
   async searchStocks(query: string): Promise<StockSearchResult[]> {
     if (this.demo) return (this.data?.instruments ?? []).filter(item => ['equity', 'fund'].includes(item.assetType) && `${item.symbol} ${item.name}`.toLowerCase().includes(query.toLowerCase())).map(item => ({ symbol: item.providerId ?? item.symbol, name: item.name, exchange: item.exchange, assetType: item.assetType as 'equity' | 'fund' }));
     return (await this.request('search_stocks', { query })).stocks;

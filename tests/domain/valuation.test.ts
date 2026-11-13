@@ -344,3 +344,53 @@ describe('asset classes', () => {
     expect(allocation(evaluatePortfolio(data, now))).toEqual([['cash', '300'], ['crypto', '200']]);
   });
 });
+
+describe('DeBank wallets valued by their positions', () => {
+  const observedAt = '2026-10-09T00:05:00.000Z';
+  const wallet: Account = { ...account, id: 'w', name: 'Wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'detailed', totalValueUsd: '1000', observationId: 'o' };
+  const eth: Instrument = { ...instrument, id: 'defillama:1:native', assetType: 'crypto', name: 'ETH', symbol: 'ETH', provider: 'defillama', providerId: 'coingecko:ethereum', exchange: null, chainId: '1', native: true };
+  const holding: Position = { ...position, id: 'eth', accountId: 'w', instrumentId: eth.id, name: 'ETH', assetType: 'crypto', quantity: '0.5', valuationMode: 'market', manualUnitPrice: null, sourceValueUsd: '900', source: 'debank', observationId: 'o', observedAt, priceObservedAt: null, chainId: '1' };
+  const quote: Quote = { id: eth.id, instrumentId: eth.id, currency: 'USD', price: '2000', kind: 'delayed', source: 'DefiLlama', observedAt, fetchedAt: observedAt, dataDate: null, stale: false };
+  const data = (overrides: Partial<PortfolioData> = {}): PortfolioData => structuredClone({ accounts: [wallet], positions: [holding], instruments: [eth], quotes: [quote],
+    observations: [{ id: 'o', ownerId: 'u', accountId: 'w', positionId: null, source: 'debank', observedAt, fetchedAt: observedAt, sourceAge: 'just now', parserVersion: 'test', totalValueUsd: '1000', detailComplete: false, precision: 'rounded', roundingErrorUsd: '0.5' }],
+    snapshots: [], settings: { timezone: 'UTC', observationStartedAt: now }, ...overrides });
+
+  it('adds the market value of each holding and DeBank’s unexplained rest to the wallet', () => {
+    const valuation = evaluatePortfolio(data(), now);
+    expect(valuation.valueUsd).toBe('1100');
+    expect(valuation.items.find(item => item.positionId === 'eth')).toMatchObject({ valueUsd: '1000', source: 'market', unitPrice: '2000', includedInTotal: true, availability: 'available', stale: false });
+    expect(valuation.items.find(item => item.positionId === 'eth')?.precision).toBeUndefined();
+    expect(valuation.items.find(item => item.kind === 'unallocated')).toMatchObject({ name: 'Not itemized', valueUsd: '100', includedInTotal: true, availability: 'unknown', precision: 'rounded' });
+    expect(unitemizedRemainder(valuation, 'w')?.valueUsd).toBe('100');
+  });
+
+  it('keeps small dust as Other tokens and drops a negative rounding remainder', () => {
+    const dust = evaluatePortfolio(data({ accounts: [{ ...wallet, totalValueUsd: '903' }] }), now);
+    expect(dust.items.find(item => item.kind === 'unallocated')).toMatchObject({ name: 'Other tokens', valueUsd: '3', availability: 'available' });
+    expect(unitemizedRemainder(dust, 'w')).toBeNull();
+    const rounding = evaluatePortfolio(data({ accounts: [{ ...wallet, totalValueUsd: '899' }] }), now);
+    expect(rounding.items.some(item => item.kind === 'unallocated')).toBe(false);
+    expect(rounding.valueUsd).toBe('1000');
+  });
+
+  it('falls back to DeBank’s value without a quote and counts an unsynced wallet as unvalued', () => {
+    const fallback = evaluatePortfolio(data({ quotes: [] }), now);
+    expect(fallback.items.find(item => item.positionId === 'eth')).toMatchObject({ valueUsd: '900', source: 'debank', priceKind: 'delayed', precision: 'rounded' });
+    const unsynced = evaluatePortfolio(data({ accounts: [{ ...wallet, totalValueUsd: null, observationId: null }], positions: [] }), now);
+    expect(unsynced).toMatchObject({ quality: 'partial', valueUsd: '0' });
+    expect(unsynced.items.find(item => item.kind === 'unallocated')).toMatchObject({ valueUsd: null, name: 'Not itemized' });
+  });
+
+  it('marks a holding stale when either its DeBank amount or its market price is old', () => {
+    const later = '2026-10-10T00:10:00.000Z';
+    const freshQuote = { ...quote, observedAt: later, fetchedAt: later };
+    expect(evaluatePortfolio(data({ quotes: [freshQuote] }), later).items.find(item => item.positionId === 'eth')?.stale).toBe(true);
+    expect(evaluatePortfolio(data({ quotes: [{ ...quote, stale: true }] }), now).items.find(item => item.positionId === 'eth')?.stale).toBe(true);
+    expect(evaluatePortfolio(data(), now).items.find(item => item.positionId === 'eth')?.stale).toBe(false);
+  });
+
+  it('counts a DeBank lock label as locked', () => {
+    const valuation = evaluatePortfolio(data({ positions: [{ ...holding, kind: 'defi', protocol: 'Dolomite', pool: 'Locked', locked: true }] }), now);
+    expect(groupValuation(valuation, 'availability')).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'locked', valueUsd: '1000' })]));
+  });
+});

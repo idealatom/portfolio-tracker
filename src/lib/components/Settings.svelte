@@ -22,9 +22,13 @@
   let previewCounts = $derived(preview?.counts ?? (preview?.data ? { accounts: preview.data.accounts.length, positions: preview.data.positions.length, snapshots: preview.data.snapshots.length } : null));
   let browserUsage = $derived(portfolio.operatorStatus?.browser as Record<string, number | string> | undefined);
   let quotes = $derived(portfolio.data?.quotes ?? []);
+  let quoteProviders = $derived(new Set(quotes.filter(quote => quote.kind !== 'fx').map(quote => portfolio.data?.instruments.find(instrument => instrument.id === quote.instrumentId)?.provider)));
+  let stockQuotes = $derived(quoteProviders.has('yahoo'));
+  let cryptoQuotes = $derived(quoteProviders.has('defillama'));
   let sources = $derived([
     { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh', note: 'Shared USD rates. A balance without a rate stays unvalued.' },
-    { name: 'Stock prices', ready: quotes.some((quote) => quote.kind !== 'fx'), status: quotes.some((quote) => quote.kind !== 'fx') ? 'Hourly quotes' : 'Manual prices', note: 'Tickers you hold refresh hourly. Quantities never change automatically.' },
+    { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly quotes' : 'Manual prices', note: 'Tickers you hold refresh hourly from Yahoo Finance. Quantities never change automatically.' },
+    { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly quotes' : 'Not used', note: 'Wallet tokens are priced hourly by DefiLlama. A token without a market price keeps the DeBank value from its last sync.' },
     { name: 'DeBank wallets', ready: !!portfolio.data?.accounts.some((account) => account.source === 'debank'), status: portfolio.data?.accounts.some((account) => account.source === 'debank') ? 'Daily sync' : 'Not used', note: 'Public addresses, read-only. A failed or stale sync keeps the previous balance.' }
   ]);
   onMount(() => { void portfolio.loadOperatorStatus(); });

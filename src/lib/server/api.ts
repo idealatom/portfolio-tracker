@@ -120,6 +120,10 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         if (input.historyDetails === true) range.p_history_details = true;
         return reply(await envelope(ownerId, range));
       }
+      if (input.action === 'price_history') {
+        if (typeof input.from !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T.*Z)?$/.test(input.from) || !Number.isFinite(Date.parse(input.from))) throw new RequestError('INVALID_REQUEST', 'Use an ISO date for the price history start.');
+        return reply({ prices: await rpc('get_price_history', { p_owner_id: ownerId, p_from: new Date(input.from).toISOString() }) });
+      }
       if (input.action === 'operator_status') {
         if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can view project quotas.', 403);
         return reply({ quotas: await rpc('get_operator_status', { p_owner_id: ownerId }) });

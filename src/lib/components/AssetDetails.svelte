@@ -25,11 +25,18 @@
   let instrument = $derived(position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId));
   let account = $derived(data.accounts.find((account) => account.id === position.accountId));
   let chain = $derived(chainById(instrument?.chainId ?? position.chainId ?? ''));
-  let sourceLabel = $derived((item?.source ?? position.source) === 'debank' ? 'DeBank sync' : item?.source === 'market' ? `Market quote · ${item.priceKind}` : item?.priceKind === 'missing' ? 'Manual · price missing' : 'Manual entry');
+  let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? data.quotes.filter(row => row.instrumentId === position.instrumentId && row.kind !== 'fx').sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0] : undefined);
+  /** A wallet holding priced by the market whose price is current: when it is stale, the last DeBank sync is what aged. */
+  let walletAmountStale = $derived(position.source === 'debank' && item?.source === 'market' && !!quote && !quote.stale && Date.now() - Date.parse(quote.observedAt) < 86_400_000);
+  let sourceLabel = $derived(position.source === 'debank'
+    ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
+    : item?.source === 'market' ? `Market quote · ${item.priceKind}` : item?.priceKind === 'missing' ? 'Manual · price missing' : 'Manual entry');
   let profitFeePercent = $derived(Number(position.profitFeePercent ?? 0));
   let feePercent = $derived(Number(position.feePercent ?? 0));
   let valueLabel = $derived(position.direction === 'liability' ? 'Liability' : feePercent || profitFeePercent ? 'Value after exit commissions' : 'Current value');
-  let modeLabel = $derived(position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted' : modeLabels[position.valuationMode]);
+  let modeLabel = $derived(position.source === 'debank'
+    ? item?.source === 'market' ? `Market price · ${quote?.source ?? 'market quote'}` : position.valuationMode === 'market' ? 'DeBank value · no market price yet' : 'DeBank value at the last sync'
+    : position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted' : modeLabels[position.valuationMode]);
   let quantity = $derived(position.closed ? '0' : position.quantity);
   let unitPrice = $derived(item?.unitPrice ? new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed() : null);
   let quantityUnit = $derived(position.assetType === 'cash' ? position.currency : position.assetType === 'crypto' ? instrument?.symbol : undefined);
@@ -73,7 +80,7 @@
     {#if item.source === 'manual'}
       <strong>Is this value still right?</strong>
       <p>You last confirmed it {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}). Hand-entered values ask for a check after {confirmationDays(position.assetType)} days so your net worth does not drift unnoticed. If nothing changed, choose Confirm unchanged; otherwise edit the value.</p>
-    {:else if item.source === 'debank'}
+    {:else if item.source === 'debank' || walletAmountStale}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
       <p>{position.stale ? 'DeBank no longer lists this position, but the wallet rows did not add up to its total, so it is kept until a sync confirms it is gone.' : 'The last successful sync is more than a day old. Sync the wallet from Accounts.'}</p>
     {:else}

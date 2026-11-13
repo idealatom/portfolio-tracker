@@ -135,7 +135,8 @@ test('omits a matching ticker or currency from subtitles while retaining distinc
 test('shows equity and funds as one Stocks filter, group, allocation and historical category', async ({ page }) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
-    saved.state.accounts[0].valuationMode = 'detailed';
+    // A manually tracked wallet valued by its positions, without a DeBank total to reconcile.
+    Object.assign(saved.state.accounts[0], { valuationMode: 'detailed', source: 'manual' });
     saved.state.positions = saved.state.positions.slice(0, 3).map((position: Position, index: number) => ({ ...position, source: 'manual', kind: 'standard', assetType: ['equity', 'fund', 'cash'][index], name: ['Company stock', 'Index ETF', 'Cash balance'][index], manualTotalValue: ['120', '80', '40'][index] }));
     saved.state.snapshots = [0, 1].map(index => ({
       id: `snapshot-${index}`, ownerId: saved.state.accounts[0].ownerId, timestamp: new Date(Date.now() - (2 - index) * 3600000).toISOString(), reason: 'manual', idempotencyKey: `snapshot-${index}`, calculationVersion: '1', carryOnly: false, detailed: false,
@@ -420,7 +421,8 @@ test('tiny allocation slices retain their actual area and have interactive legen
 test('counts wallet stablecoins as cash in the allocation, asset subtitles and the class filter', async ({ page }) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
-    saved.state.accounts[0].valuationMode = 'detailed';
+    // The listed tokens explain DeBank's whole total, so the wallet has no remainder.
+    Object.assign(saved.state.accounts[0], { valuationMode: 'detailed', totalValueUsd: '2100.05' });
     const tokens = [['USD Coin', 'USDC', '100', '100.05', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'], ['Ether', 'ETH', '1', '2000', null]];
     saved.state.positions = tokens.map(([name, symbol, quantity, value, contractAddress], i) => ({ ...saved.state.positions[i], name, kind: 'standard', protocol: null, chainId: '1', quantity, manualTotalValue: value,
       privateInstrument: { id: `token-${i}`, assetType: 'crypto', name, symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: `token-${i}`, exchange: null, isin: null, chainId: '1', contractAddress, native: !contractAddress, iconUrl: null } }));
@@ -525,7 +527,8 @@ test('saves browser timezone and clock format for balance confirmation details',
 test('allocation charts retain debts and missing values without drawing negative slices', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
-    saved.state.accounts[0].valuationMode = 'detailed';
+    // A manually tracked wallet valued by its positions, without a DeBank total to reconcile.
+    Object.assign(saved.state.accounts[0], { valuationMode: 'detailed', source: 'manual' });
     saved.state.positions[4].assetType = 'other';
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });

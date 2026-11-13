@@ -66,7 +66,12 @@ describe('one persisted refresh coordinator', () => {
     let browserCalls = 0;
     // Reduced captured layout with synthetic balances verifies the full coordinator path.
     const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated ${age}</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}"><img src="https://static.debank.com/image/token/logo/usdc.png" />USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div><div id="eth_aave3" class="ProjectTitle_projectTitle__test"><img src="https://static.debank.com/image/project/logo/aave.png" /><div class="ProjectTitle_name__test">Aave V3</div><div class="projectTitle-number">$20.00</div></div></main>`;
-    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { browserCalls++; return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }); });
+    // DefiLlama does not price the synthetic token, so both rows keep DeBank's values.
+    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async (input) => {
+      if (String(input).startsWith('https://coins.llama.fi/')) return Response.json({ coins: {} });
+      browserCalls++;
+      return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } });
+    });
     expect(browserCalls).toBe(1);
     const commit = writes.find((write) => write.name === 'commit_portfolio');
     if (age !== '2 mins ago') {
@@ -78,7 +83,7 @@ describe('one persisted refresh coordinator', () => {
     expect(commit).toBeDefined();
     expect(commit!.params.p_snapshot).toMatchObject({ valueUsd: '190' });
     const updated = commit!.params.p_state as PortfolioData;
-    expect(updated.accounts.find((row) => row.id === account.id)).toMatchObject({ totalValueUsd: '100', detailComplete: false });
+    expect(updated.accounts.find((row) => row.id === account.id)).toMatchObject({ totalValueUsd: '100', detailComplete: false, valuationMode: 'detailed' });
     expect(updated.accounts.find((row) => row.id === account.id)?.totalObservedAt).toBeNull();
     expect(updated.positions).toHaveLength(2);
     expect(updated.positions.find((position) => position.protocol === 'Aave V3')).toMatchObject({ kind: 'defi', iconUrl: null, protocolIconUrl: 'https://static.debank.com/image/project/logo/aave.png' });
@@ -87,7 +92,7 @@ describe('one persisted refresh coordinator', () => {
     expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
   });
 
-  it.each([['$100.00', true], ['$500.00', false]] as const)('closes positions missing from a sync only when the visible rows explain the total (%s)', async (total, closes) => {
+  it.each([['$100.00', true], ['$500.00', false]] as const)('closes positions missing from a sync and keeps an unexplained total as the wallet remainder (%s)', async (total, explained) => {
     const saved = state();
     const address = `0x${'1'.repeat(40)}`;
     const account: Account = { id: crypto.randomUUID(), ownerId: owner, name: 'Wallet', kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '90', totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 };
@@ -103,11 +108,15 @@ describe('one persisted refresh coordinator', () => {
       return {} as T;
     };
     const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">${total}</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated 1 min ago</p><div class="TokenWallet_container__test"><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">100</div><div class="db-table-cell">$100.00</div></div></div></main>`;
-    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
-    const updated = writes.find((write) => write.name === 'commit_portfolio')!.params.p_state as PortfolioData;
-    expect(updated.positions.find((position) => position.id === withdrawn.id)).toMatchObject({ stale: true, closed: closes, version: 2 });
+    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async (input) => String(input).startsWith('https://coins.llama.fi/')
+      ? Response.json({ coins: {} }) : Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
+    const commit = writes.find((write) => write.name === 'commit_portfolio')!.params;
+    const updated = commit.p_state as PortfolioData;
+    // A position missing from the page is gone either way; DeBank's unexplained rest stays as the wallet remainder.
+    expect(updated.positions.find((position) => position.id === withdrawn.id)).toMatchObject({ stale: true, closed: true, version: 2 });
+    expect(commit.p_snapshot).toMatchObject({ valueUsd: explained ? '100' : '500' });
     // A breakdown that explains the total is a successful sync, not an incomplete one.
-    expect(result).toMatchObject(closes ? { status: 'complete', errors: [] } : { status: 'partial', errors: [{ source: 'debank', accountId: account.id, code: 'details_incomplete' }] });
+    expect(result).toMatchObject(explained ? { status: 'complete', errors: [] } : { status: 'partial', errors: [{ source: 'debank', accountId: account.id, code: 'details_incomplete' }] });
   });
 
   it('advances past a wallet at its frequency limit so the next wallet is not starved', async () => {

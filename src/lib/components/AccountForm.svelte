@@ -48,15 +48,18 @@
     <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
     {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
     {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['debank', 'DeBank sync']], draft.source, (value) => draft.source = value as Account['source'])}
-    {#if draft.source === 'debank'}<p class="field-note">Syncs automatically once a day. If a sync fails, the last confirmed value stays visible.</p>{/if}
-    {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
-    {#if draft.valuationMode === 'account_total' && draft.source === 'manual'}
-      <div class="form-grid">
-        <label>Net value (USD)<DecimalInput bind:value={draft.totalValueUsd} required allowNegative /></label>
-        <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
-      </div>
-      <p class="field-note">Includes debt. Positions in this wallet become a breakdown and are not added again.</p>
-    {:else if draft.valuationMode === 'account_total'}<p class="field-note">The net value comes from DeBank. Switch to Manual to enter it yourself.</p>{:else}<p class="field-note">Each position counts once. A DeBank total is only used as a reference.</p>{/if}
+    {#if draft.source === 'debank'}
+      <p class="field-note">Amounts sync from DeBank once a day; token prices update hourly from the market. Each holding counts once, and DeBank's own total stays as a reference. If a sync fails, the last confirmed amounts stay visible.</p>
+    {:else}
+      {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
+      {#if draft.valuationMode === 'account_total'}
+        <div class="form-grid">
+          <label>Net value (USD)<DecimalInput bind:value={draft.totalValueUsd} required allowNegative /></label>
+          <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
+        </div>
+        <p class="field-note">Includes debt. Positions in this wallet become a breakdown and are not added again.</p>
+      {:else}<p class="field-note">Each position counts once.</p>{/if}
+    {/if}
   {/if}
   <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />
   {#if changingMode}

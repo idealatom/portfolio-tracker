@@ -121,20 +121,24 @@ export function isCurrencyCode(code: string): boolean {
   return currencies.some(currency => currency.code === code);
 }
 
+/**
+ * Supported EVM networks. `llamaChain` is the DefiLlama coins API chain key for token contracts and `nativeCoin` the
+ * CoinGecko id DefiLlama prices the native coin under (checked 2026-11-14).
+ */
 export const chains = [
-  { id: '1', debankId: 'eth', name: 'Ethereum', tokenExplorer: 'https://etherscan.io/token/' },
-  { id: '10', debankId: 'op', name: 'Optimism', tokenExplorer: 'https://optimistic.etherscan.io/token/' },
-  { id: '25', debankId: 'cro', name: 'Cronos', tokenExplorer: 'https://explorer.cronos.com/token/' },
-  { id: '56', debankId: 'bsc', name: 'BNB Chain', tokenExplorer: 'https://bscscan.com/token/' },
-  { id: '137', debankId: 'matic', name: 'Polygon', tokenExplorer: 'https://polygonscan.com/token/' },
-  { id: '8453', debankId: 'base', name: 'Base', tokenExplorer: 'https://basescan.org/token/' },
-  { id: '42161', debankId: 'arb', name: 'Arbitrum', tokenExplorer: 'https://arbiscan.io/token/' },
-  { id: '43114', debankId: 'avax', name: 'Avalanche', tokenExplorer: 'https://snowtrace.io/token/' },
-  { id: '100', debankId: 'xdai', name: 'Gnosis', tokenExplorer: 'https://gnosisscan.io/token/' },
-  { id: '250', debankId: 'ftm', name: 'Fantom', tokenExplorer: 'https://explorer.fantom.network/assets/' },
-  { id: '59144', debankId: 'linea', name: 'Linea', tokenExplorer: 'https://lineascan.build/token/' },
-  { id: '534352', debankId: 'scrl', name: 'Scroll', tokenExplorer: 'https://scrollscan.com/token/' },
-  { id: '999', debankId: 'hyper', name: 'HyperEVM', tokenExplorer: 'https://hyperevmscan.io/token/' }
+  { id: '1', debankId: 'eth', name: 'Ethereum', llamaChain: 'ethereum', nativeCoin: 'ethereum', tokenExplorer: 'https://etherscan.io/token/' },
+  { id: '10', debankId: 'op', name: 'Optimism', llamaChain: 'optimism', nativeCoin: 'ethereum', tokenExplorer: 'https://optimistic.etherscan.io/token/' },
+  { id: '25', debankId: 'cro', name: 'Cronos', llamaChain: 'cronos', nativeCoin: 'crypto-com-chain', tokenExplorer: 'https://explorer.cronos.com/token/' },
+  { id: '56', debankId: 'bsc', name: 'BNB Chain', llamaChain: 'bsc', nativeCoin: 'binancecoin', tokenExplorer: 'https://bscscan.com/token/' },
+  { id: '137', debankId: 'matic', name: 'Polygon', llamaChain: 'polygon', nativeCoin: 'polygon-ecosystem-token', tokenExplorer: 'https://polygonscan.com/token/' },
+  { id: '8453', debankId: 'base', name: 'Base', llamaChain: 'base', nativeCoin: 'ethereum', tokenExplorer: 'https://basescan.org/token/' },
+  { id: '42161', debankId: 'arb', name: 'Arbitrum', llamaChain: 'arbitrum', nativeCoin: 'ethereum', tokenExplorer: 'https://arbiscan.io/token/' },
+  { id: '43114', debankId: 'avax', name: 'Avalanche', llamaChain: 'avax', nativeCoin: 'avalanche-2', tokenExplorer: 'https://snowtrace.io/token/' },
+  { id: '100', debankId: 'xdai', name: 'Gnosis', llamaChain: 'xdai', nativeCoin: 'xdai', tokenExplorer: 'https://gnosisscan.io/token/' },
+  { id: '250', debankId: 'ftm', name: 'Fantom', llamaChain: 'fantom', nativeCoin: 'fantom', tokenExplorer: 'https://explorer.fantom.network/assets/' },
+  { id: '59144', debankId: 'linea', name: 'Linea', llamaChain: 'linea', nativeCoin: 'ethereum', tokenExplorer: 'https://lineascan.build/token/' },
+  { id: '534352', debankId: 'scrl', name: 'Scroll', llamaChain: 'scroll', nativeCoin: 'ethereum', tokenExplorer: 'https://scrollscan.com/token/' },
+  { id: '999', debankId: 'hyper', name: 'HyperEVM', llamaChain: 'hyperliquid', nativeCoin: 'hyperliquid', tokenExplorer: 'https://hyperevmscan.io/token/' }
 ];
 
 export const chainById = (id: string | null) => chains.find(chain => chain.id === id);

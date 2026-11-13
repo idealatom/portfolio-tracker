@@ -61,6 +61,8 @@ function reconciles(total: Pick<ValuedItem, 'valueUsd' | 'roundingErrorUsd'>, re
 export function unitemizedRemainder(valuation: Pick<PortfolioValuation, 'items'>, accountId: string): ValuedItem | null {
   const total = valuation.items.find(item => item.kind === 'account_total' && item.accountId === accountId);
   const remainder = valuation.items.find(item => item.kind === 'unallocated' && item.accountId === accountId);
+  // A wallet valued by its positions names its remainder when the DeBank rows missed the DeBank total.
+  if (!total) return remainder?.name === 'Not itemized' && remainder.valueUsd !== null ? remainder : null;
   return total && remainder?.valueUsd != null && total.valueUsd !== null && !reconciles(total, remainder.valueUsd) ? remainder : null;
 }
 
@@ -103,16 +105,19 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
   const market = quotes.filter(quote => quote.kind !== 'fx' && quote.instrumentId === position.instrumentId)
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const entryFallback = position.valuationMode === 'market' && !market && position.entryPrice !== undefined;
+  // A DeBank holding keeps DeBank's value until its token has a market quote, or when the token has none.
+  const debankValue = position.source === 'debank' && (position.valuationMode === 'manual_total' || (position.valuationMode === 'market' && !market));
   const currency = position.valuationMode === 'market' && !entryFallback ? instrument?.currency ?? position.currency : position.currency;
   const fx = quotes.filter(quote => quote.kind === 'fx' && quote.currency === currency)
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const fxRate = currency === 'USD' ? '1' : fx?.price ?? null;
   const unitPrice = entryFallback ? position.entryPrice ?? null : position.valuationMode === 'fx' ? '1' : position.valuationMode === 'market' ? market?.price ?? null : position.valuationMode === 'manual_price' ? position.manualUnitPrice : null;
   const quoteUnitFactor = entryFallback || position.valuationMode === 'fx' || position.valuationMode === 'manual_total' ? '1' : instrument?.quoteUnitFactor ?? '1';
-  const priceObservedAt = position.source === 'debank' ? position.priceObservedAt : entryFallback ? position.priceObservedAt ?? position.observedAt : position.valuationMode === 'market' ? market?.observedAt ?? null : position.valuationMode === 'fx' ? (currency === 'USD' ? position.observedAt : fx?.observedAt ?? null) : position.priceObservedAt ?? position.observedAt;
+  const priceObservedAt = debankValue ? position.priceObservedAt : entryFallback ? position.priceObservedAt ?? position.observedAt : position.valuationMode === 'market' ? market?.observedAt ?? null : position.valuationMode === 'fx' ? (currency === 'USD' ? position.observedAt : fx?.observedAt ?? null) : position.priceObservedAt ?? position.observedAt;
   let value: InstanceType<typeof Decimal> | null = null;
   if (position.closed || (position.valuationMode !== 'manual_total' && position.quantity !== null && new Decimal(position.quantity).isZero())) value = new Decimal(0);
   else if (position.valuationMode === 'manual_total' && position.manualTotalValue !== null) value = new Decimal(position.manualTotalValue);
+  else if (debankValue && position.sourceValueUsd !== undefined) value = new Decimal(position.sourceValueUsd);
   else if (position.quantity !== null && unitPrice !== null) value = new Decimal(position.quantity).times(unitPrice).times(quoteUnitFactor);
   const localValue = value;
   if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
@@ -145,9 +150,41 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
   return {
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale,
-    priceKind: (position.source === 'debank' ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
-    source: (position.source === 'debank' ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
+    priceKind: (debankValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
+    source: (debankValue ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,
+  };
+}
+
+/**
+ * What a DeBank wallet's total counts beyond its listed rows at the last sync: hidden dust ("Other tokens"), or rows the
+ * page did not show ("Not itemized"). It keeps DeBank's value until the next sync, so the wallet adds up to DeBank's total
+ * at sync time and then moves with market prices.
+ */
+function walletRemainder(data: PortfolioData, account: PortfolioData['accounts'][number], now: string): ValuedItem | null {
+  if (account.source !== 'debank') return null;
+  const observation = data.observations.find(row => row.id === account.observationId);
+  const base = { key: `unallocated:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
+    positionId: null, instrumentId: null, instrumentKey: null, assetType: 'crypto', category: 'crypto', assetClass: 'crypto', kind: 'unallocated',
+    chainId: null, protocol: null, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD', includedInTotal: true,
+    includedInAllocation: true, observedAt: observation?.observedAt ?? null, priceObservedAt: account.totalObservedAt, priceKind: 'delayed', source: 'debank',
+    stale: account.stale || debankObservationStale(observation, now) } as const;
+  // Until the first sync the wallet's value is unknown, not zero.
+  if (account.totalValueUsd === null || !account.observationId) return { ...base, name: 'Not itemized', direction: 'asset', availability: 'unknown', valueUsd: null };
+  const itemized = data.positions.filter(position => position.accountId === account.id && position.source === 'debank' && !position.closed && position.observationId === account.observationId)
+    .reduce((sum, position) => {
+      const value = position.valuationMode === 'manual_total' ? position.manualTotalValue : position.sourceValueUsd ?? null;
+      return value === null ? sum : sum.plus(position.direction === 'liability' ? new Decimal(value).negated() : value);
+    }, new Decimal(0));
+  const remainder = new Decimal(account.totalValueUsd).minus(itemized);
+  const total = { valueUsd: account.totalValueUsd, roundingErrorUsd: observation?.roundingErrorUsd };
+  const explained = reconciles(total, remainder.toFixed());
+  // Within the rounding tolerance a negative remainder is display rounding, not a holding.
+  if (remainder.isZero() || (explained && remainder.isNegative())) return null;
+  return {
+    ...base, name: explained ? 'Other tokens' : 'Not itemized', direction: remainder.isNegative() ? 'liability' : 'asset',
+    availability: explained ? 'available' : 'unknown', valueUsd: remainder.toFixed(),
+    ...(observation?.precision ? { precision: observation.precision, roundingErrorUsd: observation.roundingErrorUsd } : { precision: 'rounded' as const })
   };
 }
 
@@ -159,7 +196,12 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     const accountItems: ValuedItem[] = [];
     for (const position of data.positions.filter(position => position.accountId === account.id && !position.closed)) {
       const evaluated = evaluatePosition(position, data.instruments, data.quotes, now);
-      if (position.source === 'debank' && position.priceObservedAt === null) evaluated.stale = position.stale || debankObservationStale(data.observations.find(observation => observation.id === position.observationId), now);
+      if (position.source === 'debank') {
+        // The amount is as current as the last sync; a market price adds its own age.
+        const amountStale = position.stale || debankObservationStale(data.observations.find(observation => observation.id === position.observationId), now);
+        if (evaluated.source === 'market') evaluated.stale ||= amountStale;
+        else if (position.priceObservedAt === null) evaluated.stale = amountStale;
+      }
       const { instrumentIdentity: identity, investment, ...values } = evaluated;
       const symbol = (position.privateInstrument ?? data.instruments.find(item => item.id === position.instrumentId))?.symbol;
       const unitPriceUsd = values.valueUsd !== null && position.quantity !== null && new Decimal(position.quantity).gt(0)
@@ -173,11 +215,13 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         availability: isPositionLocked(position, now) ? 'locked' : 'available',
         chainId: position.chainId ?? position.privateInstrument?.chainId ?? data.instruments.find(item => item.id === position.instrumentId)?.chainId ?? null,
         protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
-        ...(position.source === 'debank' ? { precision: 'rounded' as const } : {}),
+        ...(values.source === 'debank' ? { precision: 'rounded' as const } : {}),
         includedInTotal: account.valuationMode === 'detailed',
         includedInAllocation: account.valuationMode === 'detailed' || (account.observationId !== null && position.observationId === account.observationId),
       });
     }
+    const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, now) : null;
+    if (remainder) accountItems.push(remainder);
     if (account.valuationMode === 'account_total') {
       const observation = data.observations.find(observation => observation.id === account.observationId);
       const total: ValuedItem = {

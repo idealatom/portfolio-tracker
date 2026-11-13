@@ -82,6 +82,8 @@ export interface Position {
   closed: boolean;
   version: number;
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
+  /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
+  sourceValueUsd?: DecimalString;
 }
 
 export interface Quote {

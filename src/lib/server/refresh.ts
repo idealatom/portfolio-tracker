@@ -5,8 +5,14 @@ import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
 import { RequestError } from '../shared/operations.ts';
 import { fetchStock, stockQuoteForPortfolio } from './stocks.ts';
+import { fetchCryptoHistory, fetchCryptoPrices } from './prices.ts';
+import { lockedByLabel, priceWalletHoldings, walletInstrument, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
+
+/** Time a scheduled invocation may spend before its 70-second HTTP budget runs out. */
+const INVOCATION_BUDGET_MS = 62_000;
 
 export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | 'open', options: { accountId?: string; dailyDue?: boolean }, rpc: Rpc, config: ServerConfig, transport: typeof fetch = fetch): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
   const lease = await rpc<{ status: string; runId: string; leaseToken: string; cursor?: number; nextAvailableAt?: string }>('acquire_refresh', { p_owner_id: ownerId, p_trigger: trigger });
   if (lease.status !== 'acquired') return { status: lease.status, runId: lease.runId, nextAvailableAt: lease.nextAvailableAt };
   const errors: { source: string; code: string; accountId?: string; symbol?: string; retryAfter?: string | null }[] = [];
@@ -14,6 +20,30 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
   let changed = false;
   let nextAvailableAt: string | undefined;
   let deferred = false;
+  const budgeted = (base: typeof fetch, milliseconds: number): typeof fetch => {
+    const budget = AbortSignal.timeout(milliseconds);
+    return (input, init) => base(input, { ...init, signal: AbortSignal.any(init?.signal ? [budget, init.signal] : [budget]) });
+  };
+  /** Moves wallet holdings to fetched market prices and stores the shared instruments and quotes before the portfolio commit. */
+  const storeWalletPrices = async (state: StoredPortfolio, prices: FetchedPrices, scope: { accountId?: string; bump: boolean }) => {
+    const priced = priceWalletHoldings(state, prices, scope);
+    const known = new Set(state.instruments.map(instrument => instrument.id));
+    const quotes = priced.quotes.filter(quote => quote.instrumentId && known.has(quote.instrumentId));
+    if (quotes.length || priced.instruments.length) await rpc('store_quotes', { p_quotes: quotes, p_instruments: priced.instruments });
+    return { ...priced, changed: priced.converted > 0 || quotes.length > 0 };
+  };
+  /** Loads about 30 days of history for a few newly held tokens per run, so their change column starts complete. */
+  const backfillPrices = async (state: StoredPortfolio) => {
+    const heldIds = new Set(state.positions.filter(position => !position.closed && position.valuationMode === 'market' && position.instrumentId).map(position => position.instrumentId!));
+    const candidates = state.instruments.filter(instrument => instrument.provider === 'defillama' && heldIds.has(instrument.id));
+    if (!candidates.length || INVOCATION_BUDGET_MS - (Date.now() - startedAt) < 10_000) return;
+    try {
+      const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: 4 }));
+      if (!claimed.size) return;
+      const history = await fetchCryptoHistory(candidates.filter(instrument => claimed.has(instrument.id)), budgeted(transport, 15_000));
+      await rpc('store_price_history', { p_points: [...history].flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: [...history.keys()] });
+    } catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_history_unavailable' }); }
+  };
   try {
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
     if (options.accountId && !initial.accounts.some((account) => account.id === options.accountId && !account.archived)) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
@@ -30,9 +60,16 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       && Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= (trigger === 'manual' ? 60_000 : 3_600_000))
       .map(instrument => [instrument.providerId!, instrument])).values()]
       .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0)).slice(0, 12);
+    // Held DefiLlama tokens and DeBank-valued wallet tokens that may now have a market price, in one hourly request.
+    const cryptoHeld = options.accountId || browserTurn ? [] : [...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
+      ...walletPriceCandidates(initial)].map(instrument => [instrument.id, instrument])).values()];
+    const cryptoDue = cryptoHeld.length > 0 && (trigger === 'manual'
+      ? cryptoHeld.some(instrument => Date.now() - (fetchedAt.get(instrument.id) ?? 0) >= 60_000)
+      : await rpc<boolean>('claim_quote_refresh', { p_source: `crypto:${ownerId}` }));
+    const fetched: { crypto?: FetchedPrices } = {};
     // Separate quote and browser invocations keep the complete scheduled request within its 70-second budget.
     const fxClaimed = !options.accountId && await rpc<boolean>('claim_quote_refresh', { p_source: 'fx' });
-    if (stocks.length && accounts.length) cursor = walletIndex * 2 + 1;
+    if ((stocks.length || cryptoDue) && accounts.length) cursor = walletIndex * 2 + 1;
     await Promise.all([fxClaimed && (async () => {
       try {
         const quotes = await fetchFx(currencies.map((currency) => currency.code), transport);
@@ -57,11 +94,18 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
           }
         }));
       }
+    })(), cryptoDue && (async () => {
+      try { fetched.crypto = await fetchCryptoPrices(cryptoHeld, budgeted(transport, 20_000)); }
+      catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_unavailable', retryAfter: error instanceof SourceError ? error.retryAfter : null }); }
     })()]);
     const state = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
+    if (fetched.crypto) {
+      if ((await storeWalletPrices(state, fetched.crypto, { bump: true })).changed) changed = true;
+      await backfillPrices(state);
+    }
     const observations: Observation[] = [];
     const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts[walletIndex];
-    if (!fxClaimed && !stocks.length && account && trigger !== 'open') {
+    if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
       if (account.source === 'debank') cursor = walletIndex * 2;
       if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
       else if (!config.debankImportVerified || !config.cloudflareAccountId || !config.cloudflareApiToken) errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
@@ -84,7 +128,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
             const stale = debankObservationStale(observation, result.fetched_at);
             observations.push(observation);
             state.observations.push(observation);
-            Object.assign(current, { valuationMode: 'account_total', totalValueUsd: result.total_usd, totalObservedAt: result.source_updated_at, observationId: observation.id, detailComplete: result.detail_complete, stale, version: current.version + 1 });
+            // Positions are valued by amount and market price; the DeBank total stays as the reference the remainder is measured against.
+            Object.assign(current, { valuationMode: 'detailed', totalValueUsd: result.total_usd, totalObservedAt: result.source_updated_at, observationId: observation.id, detailComplete: result.detail_complete, stale, version: current.version + 1 });
             const ids = new Set<string>();
             for (const detail of result.positions) {
               const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${ownerId}:${account.id}:${detail.source_id}`))), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -93,7 +138,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
               const index = state.positions.findIndex((position) => position.id === id);
               const value = new Decimal(detail.value_usd);
               const identified = detail.chain_id && (detail.contract_address || detail.native);
-              const position: Position = { id, ownerId, accountId: account.id, instrumentId: null, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: index < 0 ? 1 : state.positions[index].version + 1 };
+              const position: Position = { id, ownerId, accountId: account.id, instrumentId: null, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, note: '', unlockAt: null, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool), withdrawalRestriction: '', closed: false, version: index < 0 ? 1 : state.positions[index].version + 1 };
               position.iconUrl = detail.icon_url;
               position.protocolIconUrl = detail.protocol_icon_url;
               if (identified) position.privateInstrument = { id: detail.source_id, assetType: 'crypto', name: detail.name, symbol: detail.symbol ?? '', currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: detail.source_id, exchange: null, isin: null, chainId: detail.chain_id, contractAddress: detail.contract_address, native: detail.native, iconUrl: detail.icon_url };
@@ -101,10 +146,20 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
             }
             for (const position of state.positions) {
               if (position.accountId !== account.id || position.source !== 'debank' || ids.has(position.id)) continue;
-              // When the visible rows add up to the source total, a missing position is gone, not hidden.
-              const closed = result.detail_complete || !result.reconciliation_warning ? true : position.closed;
-              if (!position.stale || position.closed !== closed) Object.assign(position, { stale: true, closed, version: position.version + 1 });
+              // A position missing from the page is gone; whatever DeBank still counts without a row stays in the wallet remainder.
+              if (!position.stale || !position.closed) Object.assign(position, { stale: true, closed: true, version: position.version + 1 });
             }
+            // Amounts come from this sync; prices from the market, checked against DeBank's own value of each holding.
+            const remaining = INVOCATION_BUDGET_MS - (Date.now() - startedAt);
+            const tokens = [...new Map(state.positions.filter(position => position.accountId === account.id && !position.closed && position.observationId === observation.id)
+              .flatMap(position => { const instrument = walletInstrument(position, state.instruments); return instrument?.provider === 'defillama' ? [[instrument.id, instrument] as const] : []; })).values()];
+            let prices: FetchedPrices = new Map();
+            if (tokens.length && remaining > 3_000) {
+              try { prices = await fetchCryptoPrices(tokens, budgeted(transport, Math.min(15_000, remaining))); }
+              catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_unavailable', retryAfter: error instanceof SourceError ? error.retryAfter : null }); }
+            }
+            const priced = await storeWalletPrices(state, prices, { accountId: account.id, bump: false });
+            for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', accountId: account.id, symbol: mismatch.symbol, code: 'price_mismatch' });
             changed = true;
             // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
             if (result.reconciliation_warning) errors.push({ source: 'debank', accountId: account.id, code: 'details_incomplete' });

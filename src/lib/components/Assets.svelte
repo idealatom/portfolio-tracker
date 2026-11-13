@@ -14,7 +14,7 @@
   import PositionAvailability from './PositionAvailability.svelte';
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
-  import { assetCategory, attentionReason, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionTrends, shortPrice, shortQuantity, signedMoney, staleLabel, trendPeriods, type TrendPeriod, type ValueChange } from './display';
+  import { assetCategory, attentionReason, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, signedMoney, staleLabel, trendPeriods, type PriceHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, onrange, accountId, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
@@ -50,6 +50,7 @@
   /** Filters are always shown on wide screens; on phones they fold behind a toggle that remembers its state. */
   let filtersOpen = $state(false);
   let history = $state<Snapshot[] | null>(null);
+  let priceHistory = $state<PriceHistory | null>(null);
   let historyLoading = $state(false);
   let loadedDays = 0;
   let period = $state<TrendPeriod>('7D');
@@ -141,8 +142,9 @@
     loadedDays = days;
     historyLoading = true;
     const now = Date.now();
-    onrange(new Date(now - days * DAY).toISOString(), new Date(now).toISOString(), true)
-      .then(snapshots => { if (days === loadedDays) history = snapshots; })
+    const prices = portfolio.loadPriceHistory(new Date(now - days * DAY).toISOString()).catch(() => null);
+    Promise.all([onrange(new Date(now - days * DAY).toISOString(), new Date(now).toISOString(), true), prices])
+      .then(([snapshots, points]) => { if (days === loadedDays) { history = snapshots; priceHistory = points; } })
       .catch(() => { history ??= []; })
       .finally(() => { if (days === loadedDays) historyLoading = false; });
   }
@@ -153,7 +155,7 @@
     loadHistory(historyDays[next]);
   }
 
-  let trends = $derived(history ? positionTrends(history, valuation.items, trendPeriods[period], Date.parse(clock.now)) : null);
+  let trends = $derived(history ? positionTrends(history, valuation.items, trendPeriods[period], Date.parse(clock.now), positionPriceSeries(data.positions, data.instruments, priceHistory)) : null);
   /** The change column appears while history loads and stays only when some position has saved history. */
   let showTrends = $derived(!!onrange && (trends === null || historyLoading || [...trends.values()].some(trend => trend.points.length > 1 || trend.change)));
   let allRows = $derived(data.positions.map((position) => {
@@ -228,7 +230,7 @@
   /** Asset class choices; class keys are also asset type keys, so each keeps its type icon. */
   const typeOptions = Object.entries(classLabels).map(([value, label]) => ({ value, label, type: value }));
   /** Wallet totals can exceed the holdings listed under them; that remainder has unknown availability too. */
-  let unlistedUnknown = $derived(valuation.items.filter(item => item.kind === 'unallocated' && item.valueUsd !== null && new Decimal(item.valueUsd).gt(0) && (!accountId || item.accountId === accountId) && (!accounts.length || accounts.includes(item.accountId))));
+  let unlistedUnknown = $derived(valuation.items.filter(item => item.kind === 'unallocated' && (item.availability ?? 'unknown') === 'unknown' && item.valueUsd !== null && new Decimal(item.valueUsd).gt(0) && (!accountId || item.accountId === accountId) && (!accounts.length || accounts.includes(item.accountId))));
 
   function setHideSmall(value: boolean) {
     hideSmall = value;

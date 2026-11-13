@@ -1,5 +1,6 @@
 import { aggregatePrecision, confirmationDays, Decimal, formatMoney, formatQuantity, isPositionLocked } from '#lib/domain/index.ts';
 import type { Account, AssetType, Instrument, PortfolioSettings, Position, Snapshot, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
+import type { DecimalString } from '#lib/domain/types.ts';
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', private: 'Private investments', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
 export const classLabels = { cash: 'Cash & equivalents', equity: 'Stocks', crypto: 'Crypto', private: 'Private investments', other: 'Other' };
@@ -76,11 +77,41 @@ function assetKeys(item: ValuedItem) {
   return [...(item.instrumentKey ? [`instrument:${item.instrumentKey}`] : []), `token:${item.chainId ?? ''}:${item.name.trim().toLowerCase()}`];
 }
 
+/** Market price points per instrument as the server sends them, oldest first: [unix seconds, price]. */
+export type PriceHistory = Record<string, [number, DecimalString][]>;
+export type PricePoint = { at: string; time: number; value: InstanceType<typeof Decimal> };
+const SPARKLINE_POINTS = 120;
+
 /**
- * Movement of each current position over a period, from saved detailed snapshots (taken daily) and the live valuation.
- * The change compares against the snapshot closest to the period start that is at least half the period old.
+ * USD price history of each position priced from a USD market quote. Other currencies keep the snapshot comparison,
+ * whose saved USD prices include the exchange rate.
  */
-export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days: number, now = Date.now()): Map<string, PositionTrend> {
+export function positionPriceSeries(positions: Position[], instruments: Instrument[], history: PriceHistory | null): Map<string, PricePoint[]> {
+  const series = new Map<string, PricePoint[]>();
+  if (!history) return series;
+  for (const position of positions) {
+    const instrument = position.valuationMode === 'market' && position.instrumentId ? instruments.find(item => item.id === position.instrumentId) : undefined;
+    const points = instrument ? history[instrument.id] : undefined;
+    if (!instrument || instrument.currency !== 'USD' || !points?.length) continue;
+    series.set(position.id, points.map(([seconds, price]) => ({ at: new Date(seconds * 1000).toISOString(), time: seconds * 1000, value: new Decimal(price).times(instrument.quoteUnitFactor) })));
+  }
+  return series;
+}
+
+/** Evenly thins a line to at most `limit` points, keeping both ends. */
+function thin<T>(points: T[], limit: number): T[] {
+  if (points.length <= limit) return points;
+  const step = (points.length - 1) / (limit - 1);
+  return Array.from({ length: limit }, (_, index) => points[Math.round(index * step)]);
+}
+
+/**
+ * Movement of each current position over a period and the live valuation. A position priced by the market compares
+ * against its market price history when that reaches back to the period start; otherwise against saved detailed
+ * snapshots (taken daily). The change compares against the point closest to the period start that is at least half
+ * the period old.
+ */
+export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days: number, now = Date.now(), prices?: Map<string, PricePoint[]>): Map<string, PositionTrend> {
   const period = days * DAY;
   const history = snapshots.filter(snapshot => snapshot.detailed && Date.parse(snapshot.timestamp) < now)
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
@@ -100,8 +131,10 @@ export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days:
     const price = unitPriceUsd(item);
     const keys = assetKeys(item);
     const current = price ?? new Decimal(item.valueUsd);
+    const market = price ? prices?.get(item.positionId)?.filter(point => point.time < now) : undefined;
+    const fromMarket = market?.some(point => point.time <= now - period / 2 && point.time >= now - period * 2);
     // A price comes from this position when it was saved, otherwise from the same asset held elsewhere or before a resync.
-    const past = history.flatMap(point => {
+    const past = fromMarket ? market! : history.flatMap(point => {
       const saved = point.positions.get(item.positionId!);
       const value = price
         ? (saved && unitPriceUsd(saved)) ?? keys.map(key => point.prices.get(key)).find(Boolean)
@@ -117,7 +150,7 @@ export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days:
     } : null;
     // The sparkline starts at the comparison point, so its shape and the figure next to it agree.
     const from = Math.min(base?.time ?? Infinity, now - period - DAY / 2);
-    const recent = past.filter(point => point.time >= from).map(point => ({ at: point.at, value: point.value.toNumber() }));
+    const recent = thin(past.filter(point => point.time >= from), SPARKLINE_POINTS).map(point => ({ at: point.at, value: point.value.toNumber() }));
     trends.set(item.positionId, { points: recent.length ? [...recent, { at: new Date(now).toISOString(), value: current.toNumber() }] : [], change });
   }
   return trends;
@@ -160,18 +193,23 @@ export function needsAttention(item: ValuedItem, now = Date.now()) {
 }
 
 /** Why an item needs attention, in plain words. */
+/** Whether a stale wallet holding priced by the market is stale because of its DeBank amount rather than its price. */
+function walletAmountStale(item: ValuedItem, position: Pick<Position, 'source'> | undefined, now: number) {
+  return position?.source === 'debank' && item.source === 'market' && !!item.priceObservedAt && now - Date.parse(item.priceObservedAt) < 86_400_000;
+}
+
 export function attentionReason(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
-  if (item.source === 'debank') return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
+  if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
   if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
 }
 
 /** Short status for a stale value in asset lists. */
-export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>) {
-  if (item.source === 'debank') return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
+export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
+  if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
   return item.source === 'manual' ? 'Needs confirmation' : 'Price outdated';
 }
 

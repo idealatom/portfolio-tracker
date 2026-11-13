@@ -2,7 +2,7 @@
 
 A private, English-only portfolio tracker built with SvelteKit, Supabase PostgreSQL/Auth/Edge Functions, and Cloudflare Pages. It tracks confirmed balances and observations. Per-position ROI is shown when an entry price is recorded; portfolio-level returns and tax accounting are not tracked.
 
-The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details. Stock and ETF quotes refresh hourly from Yahoo Finance; standalone crypto and other assets use manual prices.
+The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details. Stock and ETF quotes refresh hourly from Yahoo Finance; DeBank wallet tokens are priced hourly by DefiLlama; other assets use manual prices.
 
 Source: https://github.com/idealatom/portfolio-tracker (private). DeBank imports require a completed update with a reported source age below five minutes; stale or unknown-age responses keep the previous balances. The shared 420-second browser budget renews daily at 00:00 UTC. It is an application allowance within Cloudflare Free's 600 seconds/day, not a monthly limit.
 
@@ -48,15 +48,27 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 - Owner-isolated Google sign-in and single-use operator-issued invitations.
 - JSON backup/validated empty-portfolio restore and CSV export/selected-row append after preview.
 
-Listed stocks and ETFs use Yahoo Finance quotes; wallet tokens are valued by DeBank. A standalone crypto price feed remains disabled until a provider's free redistribution/storage rights and instrument coverage are verified. Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
+Listed stocks and ETFs use Yahoo Finance quotes. DeBank wallets report what is held (tokens, networks, contracts, amounts, DeFi breakdowns); each token is then priced from the free DefiLlama coins API by chain and contract address, so the same token has one price in every wallet. See [DeBank amounts, market prices](#debank-amounts-market-prices). Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
 
 The verified-instrument selector exposes the small, service-managed public catalog even before a user owns an instrument. There is no fabricated catalog or price-feed seed: an approved source populates public metadata through the service-only `store_quotes` RPC after its identity and usage rights are checked. Until then the selector is empty and users can enter private manual instrument metadata. Metadata availability alone does not imply an automatic quote. Restored private metadata remains visible only to its owner.
+
+## DeBank amounts, market prices
+
+A DeBank sync (daily, or **Sync DeBank**) records amounts only. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly per owner, and a sync fetches fresh prices for the wallet it reads.
+
+- **Shared instruments.** A priced token becomes the shared instrument `defillama:<chain id>:<contract | native>`. Native coins use DefiLlama's CoinGecko key (ETH on L2s as `coingecko:ethereum`, HYPE as `coingecko:hyperliquid`).
+- **Fallbacks.** A token DefiLlama does not price, prices with a confidence below 0.9, or values more than 20% away from DeBank's own value (for holdings of at least $25) keeps DeBank's value from the last sync and is labelled as such. A mismatch is reported on the wallet as `price mismatch`. Net DeFi positions without a token breakdown keep DeBank's value.
+- **Wallet total.** DeBank wallets are valued by the sum of their positions. A position missing from the latest sync is closed. What DeBank's total counts beyond its listed rows stays as the wallet remainder at DeBank's value until the next sync: **Other tokens** within the rounding tolerance, **Not itemized** (with a warning) beyond it.
+- **Availability.** Wallet tokens are available; DeFi rows that DeBank labels Locked or Vesting are locked without a date.
+- **Change column.** Every stored market quote adds an hourly point to `price_history`; about 30 days of four-hour DefiLlama history is loaded once for each newly held token. Market-priced positions with a USD quote compare against that history; other positions compare saved daily snapshots. Points older than 35 days thin to one per day.
+
+The DefiLlama terms grant a personal, non-commercial licence and prohibit republishing its data without permission. The owner accepted this for a private app shared with invited users (decision of 2026-11-14).
 
 ## Entry price, exit commissions and availability
 
 Use **Private investments** for unlisted pre-IPO, venture and other private holdings. A name and manual total value are enough when the share count and entry price are unknown. After listing, choose **Stocks** and a verified ticker to use the existing automatic quote refresh. Entry price, general commission and profit commission are optional position fields shared across manually recorded assets with a quantity. Blank commissions mean zero. Entry price and currency remain separate from the quote; each position keeps its own terms.
 
-Held Yahoo stock/ETF quotes and shared FX rates refresh hourly through the existing five-minute dispatcher. Manual stock refresh retains its one-minute minimum interval. DeBank wallets remain on a separate 24-hour automatic interval. Fetch time records a successful request; the actual market/source timestamp may be older when the market is closed or the source publishes daily rates.
+Held Yahoo stock/ETF quotes, DefiLlama crypto prices and shared FX rates refresh hourly through the existing five-minute dispatcher. Manual refresh retains its one-minute minimum interval. DeBank wallets remain on a separate 24-hour automatic interval. Fetch time records a successful request; the actual market/source timestamp may be older when the market is closed or the source publishes daily rates.
 
 Net value = current share value − invested amount × general commission − positive gross gain × profit commission. Both commissions are payable at exit; the profit commission is calculated before the general commission. Market positions without quotes use the recorded entry price; a failed refresh retains an existing quote. Missing required FX leaves the value unknown. Details show the invested amount, gross value, commissions, net proceeds and net profit/loss. The asset list shows ROI for positions with an entry price: net profit divided by invested capital, in the entry currency, after exit commissions. It excludes payouts and realized gains; missing inputs show an unavailable ROI.
 

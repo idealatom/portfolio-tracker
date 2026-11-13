@@ -107,6 +107,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (!isDecimal(position[field]) || new Decimal(position[field]).gt(100)) add(field, 'Commission must be between 0 and 100 percent');
     if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
   }
+  if (position.sourceValueUsd !== undefined && (!isDecimal(position.sourceValueUsd) || position.source !== 'debank' || position.valuationMode !== 'market')) add('sourceValueUsd', 'A source value belongs to a market-priced wallet holding');
   if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');
   if (position.manualUnitPrice !== null && !isDecimal(position.manualUnitPrice)) add('manualUnitPrice', 'Unit price must be a nonnegative decimal string');
   if (position.manualTotalValue !== null && !isDecimal(position.manualTotalValue, position.kind === 'defi' && position.direction === 'asset')) add('manualTotalValue', 'Enter a valid decimal value; debt magnitudes must be nonnegative');

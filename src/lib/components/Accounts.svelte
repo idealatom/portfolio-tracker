@@ -19,6 +19,7 @@
     source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',
     source_age_unknown: 'DeBank did not confirm how fresh its data is. Previous values and the last successful sync have been kept.',
     details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
+    price_mismatch: 'A token’s market price differs from DeBank’s value by more than 20%, so it keeps DeBank’s value until the next sync.',
     source_unverified: 'Automatic DeBank sync is not configured.'
   };
   let accountValues = $derived(groupValuation(valuation, 'account'));

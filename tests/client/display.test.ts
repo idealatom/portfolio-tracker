@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionAvailability, positionName, positionTrends, shortPrice, shortQuantity, startOfYear } from '../../src/lib/components/display';
-import type { Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, startOfYear } from '../../src/lib/components/display';
+import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import type { ValuationGroup } from '../../src/lib/domain/types';
 
@@ -168,4 +168,32 @@ it('compares the whole value of a holding without an amount, and needs a snapsho
   expect(positionTrends(snapshots, [total('35000')], 1, now).get('p')!.change).toMatchObject({ kind: 'value', percent: '0', since: '2026-11-14T00:10:00Z' });
   expect(positionTrends([snapshot('2026-11-14T12:00:00Z', [total('1')])], [total('2')], 1, now).get('p')!.change).toBeNull();
   expect(positionTrends(snapshots, [holding({ valueUsd: null })], 7, now).get('p')).toBeUndefined();
+});
+
+it('compares market-priced holdings with their market price history and others with saved snapshots', () => {
+  const now = Date.parse('2026-11-14T12:00:00Z');
+  const hour = 3_600_000;
+  const item = (positionId: string, unitPrice: string): ValuedItem => ({ key: positionId, accountId: 'a', accountName: 'Wallet', accountKind: 'evm', positionId, instrumentId: null, instrumentKey: null, name: positionId, assetType: 'crypto', category: 'crypto', kind: 'position', direction: 'asset', chainId: '1', protocol: null, valueUsd: unitPrice, quantity: '1', unitPrice, quoteUnitFactor: '1', fxRate: '1', currency: 'USD', includedInTotal: true, includedInAllocation: true, observedAt: null, priceObservedAt: null, priceKind: 'delayed', source: 'market', stale: false });
+  const position = (id: string, instrumentId: string) => ({ id, valuationMode: 'market', instrumentId }) as Position;
+  const instruments = [{ id: 'eth', currency: 'USD', quoteUnitFactor: '1' }, { id: 'cny', currency: 'CNY', quoteUnitFactor: '1' }] as Instrument[];
+  const history = { eth: Array.from({ length: 49 }, (_, index) => [Math.floor((now - (48 - index) * hour) / 1000), String(1000 + index)] as [number, string]), cny: [[Math.floor((now - 24 * hour) / 1000), '1']] as [number, string][] };
+  const series = positionPriceSeries([position('p-eth', 'eth'), position('p-cny', 'cny')], instruments, history);
+  expect(series.has('p-cny')).toBe(false);
+  const saved = { timestamp: new Date(now - 24 * hour).toISOString(), detailed: true, items: [item('p-eth', '500'), item('p-stock', '50')] } as Snapshot;
+  const trends = positionTrends([saved], [item('p-eth', '1100'), item('p-stock', '55')], 1, now, series);
+  // The market point from 24 hours ago (1024), not the rounded DeBank-era snapshot price (500).
+  expect(trends.get('p-eth')?.change).toMatchObject({ kind: 'price', from: '1024', to: '1100' });
+  expect(trends.get('p-eth')?.points.length).toBeGreaterThan(20);
+  expect(trends.get('p-stock')?.change).toMatchObject({ from: '50', to: '55', percent: '10' });
+  // History that does not reach back to the comparison window falls back to snapshots.
+  const short = positionPriceSeries([position('p-eth', 'eth')], instruments, { eth: history.eth.slice(-3) });
+  expect(positionTrends([saved], [item('p-eth', '1100')], 1, now, short).get('p-eth')?.change?.from).toBe('500');
+});
+
+it('names the DeBank sync as the reason when a market-priced wallet holding has an old amount', () => {
+  const now = Date.parse('2026-11-14T12:00:00Z');
+  const item = { valueUsd: '1', stale: true, source: 'market', observedAt: '2026-11-12T12:00:00Z', priceObservedAt: '2026-11-14T11:00:00Z' } as ValuedItem;
+  expect(attentionReason(item, { stale: false, source: 'debank' }, now)).toBe('Last DeBank sync 2 days ago');
+  expect(staleLabel(item, { stale: false, source: 'debank' }, now)).toBe('Sync outdated');
+  expect(staleLabel({ ...item, priceObservedAt: '2026-11-12T11:00:00Z' }, { stale: false, source: 'debank' }, now)).toBe('Price outdated');
 });

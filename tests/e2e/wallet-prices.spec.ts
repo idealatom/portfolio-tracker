@@ -1,0 +1,52 @@
+import { test, expect } from '@playwright/test';
+import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
+
+const ownerId = '00000000-0000-4000-8000-000000000001';
+const HYPE = 'defillama:999:native';
+
+test.beforeEach(async ({ page }) => {
+  const now = new Date().toISOString();
+  const wallet = (id: string, name: string, total: string): Account => ({ id, ownerId, name, kind: 'evm', address: `0x${id.slice(-1).repeat(40)}`, valuationMode: 'detailed', source: 'debank', totalValueUsd: total, totalObservedAt: null, observationId: `observation-${id}`, detailComplete: false, stale: false, archived: false, version: 2 });
+  const accounts = [wallet('00000000-0000-4000-8000-00000000000a', 'Main wallet', '42000'), wallet('00000000-0000-4000-8000-00000000000b', 'Second wallet', '100.68')];
+  const holding = (id: string, account: Account, quantity: string, sourceValueUsd: string): Position => ({
+    id, ownerId, accountId: account.id, instrumentId: HYPE, name: 'HYPE', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity, valuationMode: 'market', currency: 'USD',
+    manualUnitPrice: null, manualTotalValue: null, sourceValueUsd, chainId: '999', protocol: null, pool: null, observedAt: now, priceObservedAt: null, observationId: account.observationId,
+    source: 'debank', stale: false, note: '', unlockAt: null, locked: false, withdrawalRestriction: '', closed: false, version: 1
+  });
+  const data: PortfolioData = {
+    accounts,
+    positions: [holding('00000000-0000-4000-8000-000000000021', accounts[0], '572.0123', '41405.11'), holding('00000000-0000-4000-8000-000000000022', accounts[1], '1.3758', '100.68')],
+    instruments: [{ id: HYPE, assetType: 'crypto', name: 'HYPE', symbol: 'HYPE', currency: 'USD', quoteUnitFactor: '1', provider: 'defillama', providerId: 'coingecko:hyperliquid', exchange: null, isin: null, chainId: '999', contractAddress: null, native: true, iconUrl: null }],
+    quotes: [{ id: HYPE, instrumentId: HYPE, currency: 'USD', price: '72.9', kind: 'delayed', source: 'DefiLlama', observedAt: now, fetchedAt: now, dataDate: null, stale: false }],
+    observations: accounts.map(account => ({ id: account.observationId!, ownerId, accountId: account.id, positionId: null, source: 'debank', observedAt: now, fetchedAt: now, sourceAge: 'just now', parserVersion: 'fixture', totalValueUsd: account.totalValueUsd, detailComplete: false, precision: 'rounded', roundingErrorUsd: '0.005' })),
+    snapshots: [], settings: { timezone: 'UTC', observationStartedAt: now }
+  };
+  await page.goto('/assets');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+});
+
+test('prices the same token in two wallets at one market price and keeps DeBank’s unlisted rest in the wallet total', async ({ page }) => {
+  // Both wallets show HYPE at the shared quote, not at DeBank's value ÷ amount from two different syncs.
+  await expect(page.getByText('$72.90', { exact: true }).filter({ visible: true })).toHaveCount(2);
+  await page.goto('/accounts');
+  // 572.0123 × 72.9 = 41,699.70 plus $594.89 DeBank counted beyond its listed rows at the sync.
+  await expect(page.locator('.accounts-table tbody').filter({ hasText: 'Main wallet' }).locator('.value-cell strong')).toHaveText('$42,294.59');
+  await page.getByRole('button', { name: 'Details for Main wallet', exact: true }).click();
+  await expect(page.getByText('$594.89 of the account total is not broken down into positions.', { exact: true })).toBeVisible();
+  // A small rest is hidden dust and needs no warning.
+  await page.getByRole('button', { name: 'Details for Second wallet', exact: true }).click();
+  await expect(page.getByText('of the account total is not broken down into positions.', { exact: false })).toHaveCount(1);
+});
+
+test('names the market price source in the asset details and Settings', async ({ page }) => {
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Market price · DefiLlama', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Available', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto('/settings');
+  const crypto = page.getByText('Crypto prices', { exact: true });
+  await expect(crypto).toBeVisible();
+  await expect(page.getByText('Wallet tokens are priced hourly by DefiLlama.', { exact: false })).toBeVisible();
+});
