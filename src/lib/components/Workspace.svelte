@@ -22,6 +22,7 @@
     { id: 'settings', label: 'Settings', href: '/settings', subtitle: 'Preferences, backups and data sources.', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' }
   ];
   let modal = $state<'account' | 'asset' | 'detail' | 'account_detail' | null>(null);
+  let formDirty = $state(false);
   let editingAccount = $state<Account | undefined>();
   let editingPosition = $state<Position | undefined>();
   let selectedAccount = $state<Account | undefined>();
@@ -51,7 +52,7 @@
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   });
 
-  function addAccount() { editingAccount = undefined; modal = 'account'; }
+  function addAccount() { editingAccount = undefined; selectedAccount = undefined; selectedPosition = undefined; modal = 'account'; }
   function editAccount(account: Account | undefined) { editingAccount = account; modal = 'account'; }
   function addAsset() {
     if (!portfolio.data?.accounts.some((account) => !account.archived && account.source !== 'debank')) {
@@ -65,6 +66,9 @@
   }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
   function showAccount(account: Account) { selectedAccount = account; modal = 'account_detail'; }
+  // Leaving an asset returns to the account it was opened from; canceling an edit returns to the asset.
+  function closePosition() { selectedPosition = undefined; modal = currentAccount ? 'account_detail' : null; }
+  function cancelAsset() { modal = editingPosition ? 'detail' : currentAccount ? 'account_detail' : null; }
   async function run(action: () => Promise<unknown>) {
     error = ''; portfolio.notice = '';
     try {
@@ -75,7 +79,7 @@
   async function mutate(action: string, payload: Record<string, unknown>) {
     if (!await portfolio.mutate(action, payload)) throw new Error(portfolio.error || 'The change could not be saved.');
   }
-  async function done(action: string, payload: Record<string, unknown>, notice: string) { await mutate(action, payload); modal = null; portfolio.notice = notice; }
+  async function done(action: string, payload: Record<string, unknown>, notice: string, next = () => { modal = null; }) { await mutate(action, payload); next(); portfolio.notice = notice; }
   const loadHistory = (from: string, to: string, details: boolean) => portfolio.loadHistory(from, to, details);
 </script>
 
@@ -140,20 +144,20 @@
 
 {#if portfolio.data && portfolio.valuation}
   {#if modal === 'account'}
-    <Modal title={editingAccount ? 'Edit account' : 'Add account'} onclose={() => modal = null}>
-      <AccountForm account={editingAccount} data={portfolio.data} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account) => done('save_account', { account }, 'Account saved.')} oncancel={() => modal = null} />
+    <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={() => modal = null}>
+      {#snippet children(close)}<AccountForm account={editingAccount} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account) => done('save_account', { account }, 'Account saved.')} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'asset'}
-    <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} onclose={() => modal = null}>
-      <AssetForm position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.')} oncancel={() => modal = null} />
+    <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
+      {#snippet children(close)}<AssetForm position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}
-    <Modal title={positionName(position, position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId))} wide onclose={() => modal = null}>
+    <Modal title={positionName(position, position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId))} wide onclose={closePosition}>
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
-        onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.')}
-        onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.')} />
+        onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.', closePosition)}
+        onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.', closePosition)} />
     </Modal>
   {:else if modal === 'account_detail' && currentAccount}
     <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>

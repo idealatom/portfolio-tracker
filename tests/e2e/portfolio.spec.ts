@@ -49,6 +49,181 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
 
+test('metadata edits preserve balance freshness while amount changes and explicit confirmation update it', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Old reserve', '100');
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    Object.assign(saved.state.positions[0], { observedAt: '2020-01-02T03:04:05.678Z', priceObservedAt: '2020-01-01T01:02:03.456Z', stale: true });
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByText('Old reserve', { exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Renamed reserve');
+  await dialog.locator('summary').filter({ hasText: 'More options' }).click();
+  await dialog.getByLabel('Note', { exact: true }).fill('Metadata only');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0])).toMatchObject({ observedAt: '2020-01-02T03:04:05.678Z', priceObservedAt: '2020-01-01T01:02:03.456Z', stale: true });
+  await page.getByText('Renamed reserve', { exact: true }).filter({ visible: true }).first().click();
+  await dialog.getByRole('button', { name: 'Confirm unchanged', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const confirmed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0]);
+  expect(Date.parse(confirmed.observedAt)).toBeGreaterThan(Date.now() - 60_000);
+  expect(confirmed.stale).toBe(false);
+  await page.getByText('Renamed reserve', { exact: true }).filter({ visible: true }).first().click();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByLabel('Balance', { exact: false }).fill('250');
+  // A changed amount resets the confirmation day to today; an explicit earlier day still wins.
+  await expect(dialog.getByLabel('Checked on', { exact: false })).toHaveValue(await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }));
+  await dialog.getByLabel('Checked on', { exact: false }).fill('2021-02-03');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const edited = await page.evaluate(() => { const position = JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0]; const d = new Date(position.observedAt); return { quantity: position.quantity, day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }; });
+  expect(edited).toEqual({ quantity: '250', day: '2021-02-03' });
+});
+
+for (const quoteDate of ['2020-01-01T01:02:03.456Z', null]) test(`changing quantity preserves ${quoteDate ? 'an explicit' : 'an implicit'} manual quote date until its price is updated`, async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Manual investment', '5');
+  await page.evaluate(quoteDate => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    Object.assign(saved.state.positions[0], { assetType: 'other', valuationMode: 'manual_price', manualUnitPrice: '2', observedAt: '2020-01-02T03:04:05.678Z', priceObservedAt: quoteDate, stale: true });
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  }, quoteDate);
+  await page.reload();
+  await page.getByText('Manual investment', { exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByLabel('Quantity', { exact: true }).fill('10');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const quantityUpdate = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0]);
+  expect(Date.parse(quantityUpdate.observedAt)).toBeGreaterThan(Date.now() - 60_000);
+  expect(quantityUpdate.priceObservedAt).toBe(quoteDate ?? '2020-01-02T03:04:05.678Z');
+  await page.getByText('Manual investment', { exact: true }).filter({ visible: true }).first().click();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await dialog.getByLabel('Unit price (USD)', { exact: true }).fill('3');
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const priceUpdate = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0]);
+  expect(priceUpdate.manualUnitPrice).toBe('3');
+  expect(Date.parse(priceUpdate.priceObservedAt)).toBeGreaterThan(Date.now() - 60_000);
+});
+
+test('changed account and asset forms protect drafts on dismissal and navigation', async ({ page }) => {
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  await page.getByLabel('Account name', { exact: true }).fill('Draft account');
+  const accountPrompt = page.waitForEvent('dialog');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByLabel('Account name', { exact: true }).press('Escape');
+  const accountConfirmation = await accountPrompt;
+  expect(accountConfirmation.message()).toContain('Unsaved changes');
+  await expect(page.getByLabel('Account name', { exact: true })).toHaveValue('Draft account');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Assets', exact: true }).click();
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  await page.getByLabel('Asset name', { exact: true }).fill('Unfinished reserve');
+  await page.getByLabel('Balance', { exact: false }).fill('125');
+  const assetPrompt = page.waitForEvent('dialog');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await assetPrompt;
+  await expect(page.getByLabel('Asset name', { exact: true })).toHaveValue('Unfinished reserve');
+  await expect(page.getByLabel('Balance', { exact: false })).toHaveValue('125');
+  const navigationPrompt = page.waitForEvent('dialog');
+  page.once('dialog', dialog => dialog.dismiss());
+  const back = page.goBack();
+  await navigationPrompt;
+  await back;
+  await expect(page.getByRole('dialog', { name: 'Add asset', exact: true })).toBeVisible();
+  const discardPrompt = page.waitForEvent('dialog');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await discardPrompt;
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  await expect(page.getByLabel('Asset name', { exact: true })).toHaveValue('');
+});
+
+test('list controls survive navigation and nested dialogs return to their source', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Context reserve', '100');
+  await page.getByRole('searchbox', { name: 'Search assets' }).fill('Context');
+  await openAssetFilters(page);
+  await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('Account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  await page.getByRole('link', { name: 'Accounts', exact: true }).click();
+  await expect(page).toHaveURL(/\/accounts$/);
+  await page.goBack();
+  await expect(page.getByRole('searchbox', { name: 'Search assets' })).toHaveValue('Context');
+  await openAssetFilters(page);
+  await expect(page.getByRole('combobox', { name: 'Group by', exact: true })).toHaveValue('Account');
+  await page.getByRole('link', { name: 'Accounts', exact: true }).click();
+  await page.getByRole('button', { name: 'Everyday bank', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Account value', { exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('searchbox', { name: 'Search assets' }).fill('reserve');
+  await page.getByRole('dialog').getByText('Context reserve', { exact: true }).filter({ visible: true }).first().click();
+  await expect(page.getByRole('dialog').getByText('Value history', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Context reserve', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Everyday bank', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('searchbox', { name: 'Search assets' })).toHaveValue('reserve');
+});
+
+test('decimal errors explain the accepted format beside the focused field and recover after correction', async ({ page }, testInfo) => {
+  await addAccount(page);
+  await page.goto('/assets');
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Decimal reserve');
+  const balance = dialog.getByLabel('Balance', { exact: false });
+  await balance.fill('1,5');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(balance).toBeFocused();
+  await expect(balance).toHaveAttribute('aria-invalid', 'true');
+  await expect(balance.locator('..').getByRole('alert')).toContainText('1.50');
+  await page.screenshot({ path: testInfo.outputPath('decimal-error.png'), fullPage: true });
+  await balance.fill('1.50');
+  await expect(balance).not.toHaveAttribute('aria-invalid', 'true');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0].quantity)).toBe('1.50');
+});
+
+test('optional decimal errors reveal collapsed fields and clear when their requirement is removed', async ({ page }) => {
+  await addAccount(page);
+  await page.goto('/assets');
+  await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: 'Other', exact: true }).check();
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Optional commissions');
+  await dialog.getByLabel('Quantity', { exact: true }).fill('1');
+  await dialog.getByLabel('Unit price (USD)', { exact: true }).fill('100');
+  const terms = dialog.locator('summary').filter({ hasText: 'More options' });
+  await terms.click();
+  await dialog.getByLabel('General commission (%)').fill('5');
+  await terms.click();
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  const entry = dialog.getByLabel('Entry price per unit');
+  await expect(entry).toBeVisible();
+  await expect(entry).toBeFocused();
+  await expect(entry.locator('..').getByRole('alert')).toContainText('required');
+  await dialog.getByLabel('General commission (%)').fill('');
+  await expect(entry).not.toHaveAttribute('aria-invalid', 'true');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
+
 test('empty overview leads directly to the first account', async ({ page }, testInfo) => {
   await page.goto('/');
   await expect(page.getByText('Complete valuation', { exact: true })).toHaveCount(0);
@@ -222,8 +397,9 @@ test('canceling a DeFi breakdown edit does not alter the saved position', async 
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
   await dialog.getByText('Optional USD breakdown', { exact: true }).click();
   await dialog.getByLabel('Supply (USD)', { exact: true }).fill('999');
+  page.once('dialog', confirmation => confirmation.accept());
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByText('Lending position', { exact: true }).filter({ visible: true }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Lending position', exact: true })).toBeVisible();
   await expect(dialog.getByText('$100.00', { exact: true })).toBeVisible();
   await expect(dialog.getByText('$999.00', { exact: true })).toHaveCount(0);
 });

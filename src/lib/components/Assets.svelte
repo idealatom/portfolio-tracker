@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { aggregatePrecision, Decimal, evaluatePosition, formatMoney, formatQuantity, instrumentIdentity } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot, ValuedItem } from '#lib/domain/types.ts';
@@ -49,6 +51,8 @@
   let historyLoading = $state(false);
   let loadedDays = 0;
   let period = $state<TrendPeriod>('7D');
+  let viewKey = $state('');
+  const captureView = () => ({ search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen });
   let filterCount = $derived(types.length + accounts.length + selectedNetworks.length + selectedProtocols.length + qualities.length + availabilities.length);
   let hasFilters = $derived(!!search.trim() || filterCount > 0);
   onMount(() => {
@@ -58,10 +62,28 @@
       const saved = localStorage.getItem('portfolio-change-period');
       if (saved && saved in trendPeriods) period = saved as TrendPeriod;
     } catch {}
+    // The full list restores its filters, sorting and grouping within the browser session; the compact overview list does not.
     if (compact) return;
+    const key = `portfolio-asset-view:${portfolio.profile?.id}:${page.url.pathname}:${accountId ?? 'all'}`;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key) ?? '{}');
+      const defaults = captureView();
+      const fields = Object.fromEntries(Object.entries(saved).filter(([key, value]) => {
+        const expected = defaults[key as keyof typeof defaults];
+        return Array.isArray(expected) ? Array.isArray(value) && value.every(item => typeof item === 'string') : expected !== undefined && typeof value === typeof expected;
+      }));
+      ({ search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = { ...defaults, ...fields });
+      if (!(sortColumn in columnLabels)) sortColumn = 'valueUsd';
+    } catch {}
+    viewKey = key;
+    // A link such as the overview's "Show these holdings" wins over the remembered view.
     const requested = accountId ? null : new URLSearchParams(window.location.search).get('availability');
     if (requested && requested in availabilityLabels) { availabilities = [requested]; filtersOpen = true; }
     loadHistory(historyDays[period]);
+  });
+  $effect(() => {
+    const view = captureView();
+    if (viewKey) { try { sessionStorage.setItem(viewKey, JSON.stringify(view)); } catch {} }
   });
 
   /** Loads detailed snapshots once for the longest period chosen so far; shorter periods reuse them. */
