@@ -4,6 +4,7 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { dateTime } from './display';
   import SearchSelect from './SearchSelect.svelte';
+  import ThemeSwitch from './ThemeSwitch.svelte';
   let timezone = $state(portfolio.data?.settings.timezone ?? 'UTC');
   let timeFormat = $state<NonNullable<PortfolioSettings['timeFormat']>>(portfolio.data?.settings.timeFormat ?? '24h');
   const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -62,6 +63,7 @@
       </fieldset>
       <button class="button primary" disabled={portfolio.busy || !portfolio.online}>Save preferences</button>
     </form>
+    <div class="theme-setting"><ThemeSwitch variant="settings" /><p class="muted">Applies right away and is remembered on this device.</p></div>
   </section>
 
   <section class="settings-panel">
@@ -132,6 +134,9 @@
 
 <style>
   .settings-inline-form :global(.segmented-field) { flex: 0 0 auto; }
+  .theme-setting { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .theme-setting > p { font-size: 12px; padding-bottom: 8px; }
+  @media (max-width: 680px) { .theme-setting > :global(.segmented-field) { flex: 1 1 100%; } }
   .settings-privacy { font-size: 12px; max-width: 760px; }
   .refresh-log :global(.refresh-entry) { margin-top: 6px; border-radius: 6px; }
 </style>

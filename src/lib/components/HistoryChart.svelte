@@ -5,6 +5,7 @@
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
   import { assetLabels, combineStockGroups, dateTime, estimateMoney, signedMoney, startOfYear } from './display';
   import SearchSelect from './SearchSelect.svelte';
+  import { theme } from '#lib/client/theme.svelte.ts';
   let { snapshots, settings, detailed = false, positionId, accountId, historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, meta, footer }: {
     snapshots: Snapshot[];
     settings: PortfolioSettings;
@@ -24,7 +25,6 @@
   } = $props();
   let container: HTMLDivElement;
   let chart = $state<ECharts | null>(null);
-  let darkScheme = $state(false);
   let period = $state('30D');
   let category = $state('all');
   let from = $state('');
@@ -86,11 +86,6 @@
   onMount(() => {
     let disposed = false;
     let observer: ResizeObserver;
-    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the colour scheme changes.
-    const scheme = matchMedia('(prefers-color-scheme: dark)');
-    const syncScheme = () => { darkScheme = scheme.matches; };
-    syncScheme();
-    scheme.addEventListener('change', syncScheme);
     Promise.all([
       import('echarts/core'),
       import('echarts/charts').then(({ LineChart }) => LineChart),
@@ -102,7 +97,7 @@
       chart = echarts.init(container, undefined, { renderer: 'canvas' });
       observer = new ResizeObserver(() => chart?.resize()); observer.observe(container);
     }).catch(() => { if (!disposed) historyError = 'Could not load the chart. Reload the page to try again.'; });
-    return () => { disposed = true; scheme.removeEventListener('change', syncScheme); observer?.disconnect(); chart?.dispose(); };
+    return () => { disposed = true; observer?.disconnect(); chart?.dispose(); };
   });
 
   function qualityNote(point: HistoryPoint) {
@@ -115,7 +110,8 @@
 
   $effect(() => {
     if (!chart) return;
-    void darkScheme; // the tokens below resolve to the other palette after a scheme change
+    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the theme changes.
+    void theme.dark;
     const style = getComputedStyle(container);
     const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
     const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');

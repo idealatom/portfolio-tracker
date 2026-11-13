@@ -1,7 +1,8 @@
 /* Colour tokens. Components use these instead of literal colours; the dark theme below overrides them.
+   <html data-theme> picks the palette: the person's choice, or the system setting under Auto (src/lib/client/theme.svelte.ts).
    The sidebar and the sign-in story stay on the dark --nav panel in both themes, so their colours are literal. */
 :root{
-  color-scheme:light dark;
+  color-scheme:light;
   --bg:#f6f8f9;--surface:#fff;--surface-subtle:#f7f9fa;--surface-raised:#fff;--field:#fff;
   --row-hover:#f7faf9;--hover:#f0f4f5;--fill:#eef2f3;--fill-strong:#e4ebed;--control-active:#fff;
   --chip:#edf2f3;--chip-ink:#637e83;--logo-bg:#edf2f3;
@@ -21,8 +22,9 @@
   --card-shadow:0 1px 2px #14303a0d;--shadow-raised:0 1px 3px #14303a24;--shadow-pop:0 8px 24px #142c3526;--shadow-dialog:0 24px 100px #102b3433;
 }
 /* Screen only, so a page printed from dark mode keeps dark text on white paper. */
-@media screen and (prefers-color-scheme:dark){
-  :root{
+@media screen{
+  :root[data-theme=dark]{
+    color-scheme:dark;
     --bg:#0d161b;--surface:#141f26;--surface-subtle:#18242b;--surface-raised:#1b2830;--field:#10191f;
     --row-hover:#1a272e;--hover:#23323a;--fill:#1f2d35;--fill-strong:#2a3a43;--control-active:#2e3f48;
     --chip:#22323a;--chip-ink:#a3b7bd;--logo-bg:#dde5e8;

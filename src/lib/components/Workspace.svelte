@@ -12,6 +12,7 @@
   import Overview from './Overview.svelte';
   import Settings from './Settings.svelte';
   import SignIn from './SignIn.svelte';
+  import ThemeSwitch from './ThemeSwitch.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import { positionName } from './display';
   let { section = 'overview' }: { section?: string } = $props();
@@ -99,6 +100,7 @@
       </nav>
       <div class="sidebar-bottom">
         <div class="privacy-note" role="status"><span class="privacy-dot" class:offline></span>{offline ? 'Offline' : portfolio.demo ? 'Local demo' : 'Online'}<small>{offline ? 'Saved data only' : portfolio.demo ? 'Changes stay in this browser' : 'Private workspace · synced'}</small></div>
+        <ThemeSwitch />
         <a class="profile-link" href="/settings"><span class="avatar">{(portfolio.profile?.email ?? 'You').slice(0, 1).toUpperCase()}</span><span>My portfolio<small>{portfolio.demo ? 'Demo mode' : portfolio.profile?.email ?? 'Personal account'}</small></span><span aria-hidden="true">↗</span></a>
       </div>
     </aside>
