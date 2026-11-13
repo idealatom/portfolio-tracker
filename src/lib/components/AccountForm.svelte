@@ -4,13 +4,16 @@
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
-  let { account, data, ownerId, busy, offline = false, onsave, oncancel }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void } = $props();
+  import DecimalInput from './DecimalInput.svelte';
+  let { account, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   let confirmed = $state(false);
   let error = $state('');
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', other: 'e.g. AngelList' };
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn]));
+  $effect(() => { dirty = JSON.stringify([draft, checkedOn]) !== initialFields; });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
   let proposed = $derived.by(() => {
@@ -49,7 +52,7 @@
     {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
     {#if draft.valuationMode === 'account_total' && draft.source === 'manual'}
       <div class="form-grid">
-        <label>Net value (USD)<input inputmode="decimal" value={draft.totalValueUsd ?? ''} oninput={(event) => draft.totalValueUsd = event.currentTarget.value || null} required placeholder="0.00" /></label>
+        <label>Net value (USD)<DecimalInput bind:value={draft.totalValueUsd} required allowNegative /></label>
         <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
       </div>
       <p class="field-note">Includes debt. Positions in this wallet become a breakdown and are not added again.</p>

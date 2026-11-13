@@ -8,13 +8,14 @@
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import { assetLabels, attentionReason, availabilityLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
-  let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onrange }: {
+  let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
     onselect: (position: Position) => void;
     onaddasset: () => void;
     onaddaccount: () => void;
     oneditaccount: (account: Account | undefined) => void;
+    onopenaccount?: (account: Account) => void;
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
@@ -82,11 +83,11 @@
     </section>
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><div><h2>Asset availability</h2><p class="muted">What you can withdraw today · excludes liabilities</p></div></div>
-      <AllocationChart variant="bar" label="Asset availability" colors={['#147a6e', '#c39750', '#a9b6b9']} groups={availability} />
-      {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability.</p>{/if}
+      <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: '#147a6e', locked: '#c39750', unknown: '#a9b6b9' }} groups={availability} />
+      {#if availability.some(group => group.key === 'unknown')}<p class="muted allocation-note">Wallet totals without recorded lock details have unknown availability. <a class="text-link" href="/assets?availability=unknown">Show these holdings <span aria-hidden="true">→</span></a></p>{/if}
       <LockedAssets {data} {valuation} {onselect} />
     </section>
   </div>
 
-  <Assets {data} {valuation} {onselect} onadd={onaddasset} limit={8} />
+  <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} limit={8} />
 {/if}

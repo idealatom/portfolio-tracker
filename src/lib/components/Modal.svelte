@@ -1,14 +1,18 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
+  import { beforeNavigate } from '$app/navigation';
   import EntityIcon from './EntityIcon.svelte';
-  let { title, onclose, children, wide = false, website, icon }: { title: string; onclose: () => void; children: Snippet; wide?: boolean; website?: string | null; /** Replaces the website icon before the title. */ icon?: Snippet } = $props();
+  let { title, onclose, children, wide = false, website, dirty = false, icon }: { title: string; onclose: () => void; children: Snippet<[() => void]>; wide?: boolean; website?: string | null; dirty?: boolean; /** Replaces the website icon before the title. */ icon?: Snippet } = $props();
   let dialog: HTMLDialogElement;
   onMount(() => { dialog.showModal(); });
+  function canDiscard() { return !dirty || window.confirm('Discard changes? Unsaved changes will be lost.'); }
+  function close() { if (canDiscard()) onclose(); }
+  beforeNavigate(({ cancel, willUnload }) => { if (dirty && (willUnload || !canDiscard())) cancel(); });
 </script>
 
-<dialog bind:this={dialog} class:wide oncancel={(event) => { event.preventDefault(); onclose(); }} aria-labelledby="dialog-title">
-  <div class="dialog-heading"><h2 id="dialog-title" class:with-icon={!!icon}>{#if icon}{@render icon()}<span>{title}</span>{:else}{#if website}<EntityIcon {website} label={title} /> {/if}{title}{/if}</h2><button class="icon-button" type="button" onclick={onclose} aria-label="Close dialog">×</button></div>
-  {@render children()}
+<dialog bind:this={dialog} class:wide oncancel={(event) => { event.preventDefault(); close(); }} aria-labelledby="dialog-title">
+  <div class="dialog-heading"><h2 id="dialog-title" class:with-icon={!!icon}>{#if icon}{@render icon()}<span>{title}</span>{:else}{#if website}<EntityIcon {website} label={title} /> {/if}{title}{/if}</h2><button class="icon-button" type="button" onclick={close} aria-label="Close dialog">×</button></div>
+  {@render children(close)}
 </dialog>
 
 <style>

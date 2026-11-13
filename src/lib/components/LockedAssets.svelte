@@ -31,7 +31,7 @@
   .locked-assets { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; min-width: 0; }
   h3 { font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 4px; }
   h3 small { font-weight: 400; color: var(--muted); font-size: 12px; }
-  .locked-holdings { list-style: none; margin: 0 -8px; padding: 0; max-height: 264px; overflow-y: auto; }
+  .locked-holdings { list-style: none; margin: 0 -8px; padding: 0; }
   li + li { border-top: 1px solid #f0f3f4; }
   button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; border: 0; border-radius: 8px; padding: 8px; background: transparent; color: var(--ink); text-align: left; }
   button:hover { background: #f5f8f8; }
