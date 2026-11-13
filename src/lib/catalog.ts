@@ -113,6 +113,7 @@ const currencyEntries: [code: string, name: string, withdrawnAt?: string][] = [
   ["ZWL","Zimbabwe Dollar","2024-09"], ["ZWN","Zimbabwe Dollar (new)","2006-09"], ["ZWR","Zimbabwe Dollar","2009-06"],
 ];
 
+/** Withdrawn codes stay valid for existing positions, backups and history; forms offer only current ones. */
 export const currencies = currencyEntries.map(([code, name, withdrawnAt]) => ({
   code, name: withdrawnAt ? `${name} (historical)` : name, withdrawnAt
 }));

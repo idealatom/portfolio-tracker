@@ -174,7 +174,7 @@
 </script>
 
 {#snippet currencySelect()}
-  <SearchSelect label="Currency" bind:value={draft.currency} resetValue={automaticStock ? selectedInstrument?.currency ?? 'USD' : 'USD'} required options={currencies.map(currency => ({ value: currency.code, label: `${currency.code} · ${currency.name}`, currency: currency.code }))} />
+  <SearchSelect label="Currency" bind:value={draft.currency} resetValue={automaticStock ? selectedInstrument?.currency ?? 'USD' : 'USD'} required options={currencies.filter(currency => !currency.withdrawnAt || currency.code === initial.position?.currency).map(currency => ({ value: currency.code, label: `${currency.code} · ${currency.name}`, currency: currency.code }))} />
 {/snippet}
 {#snippet nameField(optional: boolean)}
   <label>Asset name<input bind:value={draft.name} required={!optional} maxlength="160" placeholder={optional && !cash ? 'Optional' : cash ? draft.kind === 'bank_deposit' ? `Optional — e.g. 6-month ${draft.currency.toUpperCase()} deposit` : 'Optional — e.g. Checking account' : stock ? 'Company or holding name' : typeValue === 'private' ? 'Company, fund or deal name' : typeValue === 'defi' ? 'e.g. USDC lending' : 'Asset name'} /></label>
