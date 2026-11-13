@@ -165,8 +165,12 @@
 <section class="chart-panel" class:hero>
   <div class="chart-head">
     <div class="chart-headline">
-      {#if scope}{@render scope()}{:else}<span class="eyebrow">{title}</span>{/if}
-      {#if headline}<div class="chart-value">{estimateMoney(headline.valueUsd, headline)}</div>{/if}
+      {#if scope}
+        <div class="chart-value-row">{#if headline}<div class="chart-value">{estimateMoney(headline.valueUsd, headline)}</div>{/if}{@render scope()}</div>
+      {:else}
+        <span class="eyebrow">{title}</span>
+        {#if headline}<div class="chart-value">{estimateMoney(headline.valueUsd, headline)}</div>{/if}
+      {/if}
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
           <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {signedMoney(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
@@ -186,9 +190,12 @@
 
 <style>
   .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
-  .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .chart-value { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }
   .hero .chart-value { font-size: 40px; letter-spacing: -.035em; line-height: 1.15; margin-top: 2px; }
+  /* The value comes first; the picker for what it measures sits beside it and wraps below on narrow screens. */
+  .chart-value-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
+  .chart-value-row .chart-value { margin-top: 0; }
   .chart-change { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; min-height: 22px; }
   .chart-change strong { font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
   .chart-change.up strong { color: var(--accent); }

@@ -85,7 +85,7 @@ dd{margin:0;font-size:13px;line-height:1.6}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .muted{color:var(--muted);font-size:13px}
 .eyebrow{color:var(--muted);font-size:11px;letter-spacing:1.2px;font-weight:650;text-transform:uppercase}
-.chart-scope{width:min(260px,100%)}
+.chart-scope{flex:0 0 220px;max-width:100%}
 .chart-scope .select-control input{min-height:34px;font-weight:600}
 .number{text-align:right;white-space:nowrap}
 .negative{color:var(--red)}
