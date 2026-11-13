@@ -115,6 +115,8 @@ export function compactMoney(value: string | null) {
 
 export function englishValidation(event: Event) {
   const field = event.target;
+  // DecimalInput owns numeric validity and its inline error message.
+  if (field instanceof HTMLInputElement && field.inputMode === 'decimal') return;
   if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) {
     field.setCustomValidity(event.type !== 'invalid' ? '' : field.validity.valueMissing ? 'This field is required.' : field.validity.patternMismatch ? 'Enter a value in the required format.' : 'Enter a valid value.');
   }

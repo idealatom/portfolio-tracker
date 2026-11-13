@@ -9,10 +9,12 @@
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
-  let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void } = $props();
+  import DecimalInput from './DecimalInput.svelte';
+  let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
-  let checkedOn = $state(localDay());
+  // Editing keeps the day the value was last confirmed until a value-defining field changes.
+  let checkedOn = $state(localDay(initial.position?.observedAt));
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
   let unlock = $state(initialUnlockDate);
   let availability = $state(initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
@@ -23,6 +25,19 @@
   let contract = $state(initial.position?.privateInstrument?.contractAddress ?? '');
   let providerId = $state(initial.position?.privateInstrument?.providerId ?? '');
   let quoteUnitFactor = $state(initial.position?.privateInstrument?.quoteUnitFactor ?? '1');
+  let identityKey = $derived(JSON.stringify([draft.instrumentId, privateIdentity, symbol, exchange, contract, providerId, quoteUnitFactor, draft.chainId]));
+  let observationFields = $derived(JSON.stringify([draft.quantity, draft.manualUnitPrice, draft.manualTotalValue, draft.currency, draft.valuationMode, draft.assetType, draft.direction, draft.valuationMode === 'market' && !draft.instrumentId ? draft.entryPrice : null, identityKey]));
+  const initialObservation = untrack(() => observationFields);
+  const initialIdentity = untrack(() => identityKey);
+  let previousObservation = initialObservation;
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, unlock, availability, identityKey]));
+  $effect(() => { dirty = JSON.stringify([draft, checkedOn, unlock, availability, identityKey]) !== initialFields; });
+  $effect(() => {
+    if (observationFields !== previousObservation) {
+      previousObservation = observationFields;
+      checkedOn = localDay();
+    }
+  });
   const breakdownFields = [{ key: 'supplyUsd', label: 'Supply' }, { key: 'debtUsd', label: 'Debt' }, { key: 'rewardsUsd', label: 'Rewards' }] as const;
   const typeOptions = [
     { value: 'cash', label: 'Cash', icon: 'M2.5 7h19v10h-19zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 12h.01M18 12h.01' },
@@ -163,10 +178,14 @@
     if (automaticStock && loadingQuote) { error = 'Wait for the ticker price to load.'; return; }
     const unlockAt = availability === 'dated' && unlock ? unlock === initialUnlockDate && initial.position?.unlockAt ? initial.position.unlockAt : new Date(unlock + 'T00:00:00Z').toISOString() : null;
     const name = draft.name.trim() || fallbackName();
-    const observedAt = checkedAt(checkedOn);
+    // An edit that leaves the value and its confirmation day alone keeps the original observation and freshness.
+    const unchangedObservation = !!initial.position && observationFields === initialObservation && checkedOn === localDay(initial.position.observedAt);
+    const observedAt = unchangedObservation ? initial.position!.observedAt : checkedAt(checkedOn);
+    const priceChanged = !initial.position || identityKey !== initialIdentity || (['manualUnitPrice', 'manualTotalValue', 'currency', 'valuationMode'] as const).some(key => draft[key] !== initial.position![key]) || automaticStock && !draft.instrumentId && draft.entryPrice !== initial.position.entryPrice;
+    const priceObservedAt = priceChanged ? observedAt : initial.position!.priceObservedAt ?? (unchangedObservation ? null : initial.position!.observedAt);
     // A manually valued stock records an exchange identity only when one is entered.
     const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
-    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), observedAt, priceObservedAt: observedAt, locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
+    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), observedAt, priceObservedAt, locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: unchangedObservation ? draft.stale : false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The position could not be saved.'; }
@@ -213,7 +232,7 @@
       <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={accountOptions} />
       {@render currencySelect()}
     </div>
-    <label>Balance<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0.00" class="amount-input" /><small>{draft.kind === 'bank_deposit' ? 'The confirmed deposit balance. Future interest is not added automatically.' : 'Converted to USD with the shared exchange rate.'}</small></label>
+    <label>Balance<DecimalInput bind:value={draft.quantity} required class="amount-input" /><small>{draft.kind === 'bank_deposit' ? 'The confirmed deposit balance. Future interest is not added automatically.' : 'Converted to USD with the shared exchange rate.'}</small></label>
     {@render nameField(true)}
   {:else}
     <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={accountOptions} />
@@ -230,8 +249,8 @@
       {@render nameField(false)}
     {/if}
     <div class="form-grid">
-      <label>Shares<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" class="amount-input" /></label>
-      <label>Entry price per unit<input value={draft.entryPrice ?? ''} oninput={(event) => draft.entryPrice = event.currentTarget.value || undefined} required={!selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} inputmode="decimal" placeholder={selectedInstrument ? 'Optional' : '0.00'} /><small>In {draft.currency}{selectedInstrument ? ' · enables ROI' : ' · values it until listed'}</small></label>
+      <label>Shares<DecimalInput bind:value={draft.quantity} required placeholder="0" class="amount-input" /></label>
+      <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} placeholder={selectedInstrument ? 'Optional' : '0.00'} /><small>In {draft.currency}{selectedInstrument ? ' · enables ROI' : ' · values it until listed'}</small></label>
     </div>
   {:else if isCrypto}
     <SearchSelect label="Coin" value={coin} sort={false} required placeholder="Search coin, e.g. Bitcoin" options={coinOptions} onchange={selectCoin} />
@@ -248,9 +267,9 @@
     {#if selectedInstrument && !data.quotes.some((quote) => quote.instrumentId === selectedInstrument?.id && quote.kind !== 'fx')}<p class="field-hint">No market quote is available for this instrument yet. Enter a manual price.</p>{/if}
     {#if valuationModes.length > 1}{@render valuationControl()}{/if}
     <div class="form-grid">
-      {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Quantity<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" class="amount-input" /></label>{/if}
-      {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<input bind:value={draft.manualUnitPrice} required inputmode="decimal" placeholder="0.00" /></label>{/if}
-      {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<input bind:value={draft.manualTotalValue} required inputmode="decimal" placeholder="0.00" /></label>{/if}
+      {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Quantity<DecimalInput bind:value={draft.quantity} required placeholder="0" class="amount-input" /></label>{/if}
+      {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<DecimalInput bind:value={draft.manualUnitPrice} required /></label>{/if}
+      {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<DecimalInput bind:value={draft.manualTotalValue} required /></label>{/if}
     </div>
   {:else if !cash}
     {#if draft.kind === 'defi'}
@@ -269,13 +288,13 @@
     {/if}
     {#if draft.kind !== 'defi'}{@render valuationControl()}{/if}
     <div class="form-grid">
-      {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Quantity<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" class="amount-input" /></label>{/if}
-      {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<input bind:value={draft.manualUnitPrice} required inputmode="decimal" placeholder="0.00" /></label>{/if}
-      {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<input bind:value={draft.manualTotalValue} required inputmode="decimal" placeholder="0.00" class="amount-input" /></label>{/if}
+      {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Quantity<DecimalInput bind:value={draft.quantity} required placeholder="0" class="amount-input" /></label>{/if}
+      {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<DecimalInput bind:value={draft.manualUnitPrice} required /></label>{/if}
+      {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<DecimalInput bind:value={draft.manualTotalValue} required allowNegative={draft.kind === 'defi' && draft.direction === 'asset'} class="amount-input" /></label>{/if}
       {@render currencySelect()}
     </div>
     {#if draft.kind === 'defi'}
-      <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<input value={draft.breakdown?.[field.key] ?? ''} inputmode="decimal" placeholder="Not provided" oninput={(event) => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = event.currentTarget.value || null; }} /></label>{/each}<p class="muted">These values explain the net position and are not added to it.</p></div></details>
+      <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<DecimalInput bind:value={() => draft.breakdown?.[field.key] ?? '', value => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = value || null; }} placeholder="Not provided" /></label>{/each}<p class="muted">These values explain the net position and are not added to it.</p></div></details>
     {/if}
   {/if}
 
@@ -292,18 +311,18 @@
           <legend>{automaticStock ? 'Exit commissions' : 'Entry price & exit commissions'}</legend>
           {#if !automaticStock}
             <div class="form-grid">
-              <label>Entry price per unit<input value={draft.entryPrice ?? ''} oninput={(event) => draft.entryPrice = event.currentTarget.value || undefined} required={!!draft.feePercent || !!draft.profitFeePercent} inputmode="decimal" placeholder="Optional" /><small>In {draft.currency}. Enables invested amount and ROI.</small></label>
-              {#if draft.valuationMode === 'manual_total' && draft.entryPrice && !isCrypto}<label>Units held<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" /></label>{/if}
+              <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!!draft.feePercent || !!draft.profitFeePercent} placeholder="Optional" /><small>In {draft.currency}. Enables invested amount and ROI.</small></label>
+              {#if draft.valuationMode === 'manual_total' && draft.entryPrice && !isCrypto}<label>Units held<DecimalInput bind:value={draft.quantity} required placeholder="0" /></label>{/if}
             </div>
           {/if}
           <div class="form-grid">
-            <label>General commission (%)<input value={draft.feePercent ?? ''} oninput={(event) => draft.feePercent = event.currentTarget.value || undefined} inputmode="decimal" placeholder="None" /><small>Of the invested amount, at exit.</small></label>
-            <label>Profit commission (%)<input value={draft.profitFeePercent ?? ''} oninput={(event) => draft.profitFeePercent = event.currentTarget.value || undefined} inputmode="decimal" placeholder="None" /><small>Of positive gains, before the general fee.</small></label>
+            <label>General commission (%)<DecimalInput bind:value={() => draft.feePercent ?? '', value => draft.feePercent = value || undefined} placeholder="None" /><small>Of the invested amount, at exit.</small></label>
+            <label>Profit commission (%)<DecimalInput bind:value={() => draft.profitFeePercent ?? '', value => draft.profitFeePercent = value || undefined} placeholder="None" /><small>Of positive gains, before the general fee.</small></label>
           </div>
         </fieldset>
       {/if}
       {#if draft.kind === 'defi'}<label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>{/if}
-      {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
+      {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<DecimalInput bind:value={quoteUnitFactor} required placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
       {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /><small>The day this value was last confirmed. Defaults to today.</small></label>{/if}
       {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
@@ -326,7 +345,7 @@
   .type-tile svg { width: 22px; height: 22px; }
   .type-tile input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; min-height: 0; cursor: pointer; }
   .type-tile:has(input:focus-visible) { outline: 3px solid #42a99b; outline-offset: 2px; }
-  .amount-input { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
+  :global(.amount-input) { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
   .field-hint { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: -6px; }
   .field-hint .text-link { min-height: 0; display: inline; }
   .field-status { font-size: 12px; margin-top: -6px; }
