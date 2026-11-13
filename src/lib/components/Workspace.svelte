@@ -7,6 +7,7 @@
   import AssetForm from './AssetForm.svelte';
   import Assets from './Assets.svelte';
   import AssetDetails from './AssetDetails.svelte';
+  import AssetIcon from './AssetIcon.svelte';
   import Accounts from './Accounts.svelte';
   import Overview from './Overview.svelte';
   import Settings from './Settings.svelte';
@@ -65,6 +66,7 @@
     modal = 'asset';
   }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
+  function showAccount(account: Account) { selectedAccount = account; modal = 'account_detail'; }
   // Leaving an asset returns to the account it was opened from; canceling an edit returns to the asset.
   function closePosition() { selectedPosition = undefined; modal = currentAccount ? 'account_detail' : null; }
   function cancelAsset() { modal = editingPosition ? 'detail' : currentAccount ? 'account_detail' : null; }
@@ -118,12 +120,12 @@
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
-            <Overview data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onrange={loadHistory} />
+            <Overview data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'assets'}
-            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} />
+            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'accounts'}
             <Accounts refreshRuns={portfolio.refreshRuns} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy} onadd={addAccount} onedit={editAccount}
-              onselect={(account) => { selectedAccount = account; modal = 'account_detail'; }}
+              onselect={showAccount}
               onarchive={(account) => account.archived ? mutate('save_account', { account: { ...account, archived: false } }) : mutate('archive_account', { id: account.id, version: account.version })}
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
           {:else if active.id === 'history'}
@@ -152,8 +154,11 @@
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}
-    <Modal title={positionName(position, position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId))} wide onclose={closePosition}>
+    {@const instrument = position.privateInstrument ?? portfolio.data.instruments.find(item => item.id === position.instrumentId)}
+    <Modal title={positionName(position, instrument)} wide onclose={closePosition}>
+      {#snippet icon()}<AssetIcon {position} {instrument} />{/snippet}
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
+        onaccount={showAccount}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.', closePosition)}
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed. Your history is preserved.', closePosition)} />
@@ -161,7 +166,7 @@
   {:else if modal === 'account_detail' && currentAccount}
     <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>
       <HistoryChart title="Account value" snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} accountId={currentAccount.id} />
-      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} />
+      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onrange={loadHistory} accountId={currentAccount.id} />
     </Modal>
   {/if}
 {/if}

@@ -41,8 +41,19 @@ test('shows an honest availability split and sorted locks that open the existing
   await chart.screenshot({ path: `/private/tmp/portfolio-availability-chart-${testInfo.project.name}.png` });
   await locks.screenshot({ path: `/private/tmp/portfolio-availability-locks-${testInfo.project.name}.png` });
   await locks.getByRole('button').first().click();
-  await expect(page.getByRole('dialog')).toContainText('Invested amount');
+  await expect(page.getByRole('dialog')).toContainText('Invested');
   await expect(page.getByRole('dialog')).toContainText('$100.00');
+});
+
+test('asset details break exit commissions down step by step and open the owning account', async ({ page }) => {
+  await page.goto('/assets');
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'Listed locked stock' }).click();
+  const dialog = page.getByRole('dialog');
+  const rows = dialog.getByRole('region', { name: 'Investment', exact: true }).locator('dl > div');
+  await expect(rows).toHaveText([/^Value before commissions\s*\$200\.00$/, /^Profit commission\s*20% of gain\s*−\$20\.00$/, /^General commission\s*1% of invested\s*−\$1\.00$/, /^Net proceeds\s*\$179\.00$/, /^Invested\s*10 × \$10\.00 entry price\s*−\$100\.00$/, /^Net profit \/ loss\s*\+\$79\.00\s*\+79%$/]);
+  await dialog.getByRole('button', { name: 'Open account Broker', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Broker', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText('Account value');
 });
 
 test('creates a private allocation without a ticker and persists it after reload', async ({ page }) => {
@@ -95,6 +106,22 @@ test('combines lock and private-type filters and clears both', async ({ page }) 
   await expect(page.locator('.position-availability:visible svg')).toHaveCount(1);
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
   await expect(names).toHaveCount(4);
+});
+
+test('links unknown availability to the wallet holdings behind it', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const template = saved.state.positions[0];
+    saved.state.positions.push({ ...template, id: '00000000-0000-4000-8000-000000000016', accountId: 'wallet', name: 'Wallet token', assetType: 'crypto', quantity: null, valuationMode: 'manual_total', manualTotalValue: '40' });
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.getByRole('link', { name: /Show these holdings/ }).click();
+  await expect(page).toHaveURL(/\/assets\?availability=unknown$/);
+  await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Wallet token']);
+  await expect(page.getByText(/Those totals also include \$100\.00 not listed as separate holdings/)).toBeVisible();
+  await openAssetFilters(page);
+  await expect(page.getByRole('combobox', { name: 'Availability', exact: true })).toHaveValue('Unknown');
 });
 
 test('updates the availability chart, lock list and active filter when a lock expires without reloading', async ({ page }) => {

@@ -4,7 +4,11 @@
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
   import { compactMoney, estimateMoney } from './display';
-  let { groups, label, children, variant = 'donut', colors = ['#147a6e', '#547fa1', '#c39750', '#7d72a3', '#68a299', '#bc7863', '#47705c', '#95a5bb'] }: { groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[] } = $props();
+  let { groups, label, children, variant = 'donut', colors = ['#147a6e', '#547fa1', '#c39750', '#7d72a3', '#68a299', '#bc7863', '#47705c', '#95a5bb'], colorByKey }: {
+    groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[];
+    /** Fixed colours for known keys, so a meaning keeps its colour whatever the value order. */
+    colorByKey?: Record<string, string>;
+  } = $props();
   let rows = $derived([...groups].sort((a, b) => new Decimal(b.valueUsd).cmp(a.valueUsd)));
   let total = $derived(rows.reduce((sum, group) => sum.plus(Decimal.max(0, group.valueUsd)), new Decimal(0)));
   let segments = $derived.by(() => {
@@ -18,7 +22,7 @@
       const middle = offset + Math.max(0, share) / 2, end = offset + Math.max(0, share);
       const path = `M ${point(72, offset)} A 72 72 0 0 1 ${point(72, middle)} A 72 72 0 0 1 ${point(72, end)} L ${point(54, end)} A 54 54 0 0 0 ${point(54, middle)} A 54 54 0 0 0 ${point(54, offset)} Z`;
       const percent = new Decimal(group.valueUsd).lt(0) || !total.gt(0) ? '—' : `${share > 0 && share < 0.1 ? '<0.1' : share.toFixed(1)}%`;
-      const segment = { group, share: Math.max(0, share), offset, percent, path, color: colors[index % colors.length] };
+      const segment = { group, share: Math.max(0, share), offset, percent, path, color: colorByKey?.[group.key] ?? colors[index % colors.length] };
       offset += segment.share;
       return segment;
     });

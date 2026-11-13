@@ -9,6 +9,7 @@
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
+  import TypeIcon from './TypeIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source !== 'debank')?.id ?? '' }));
@@ -40,13 +41,8 @@
   });
   const breakdownFields = [{ key: 'supplyUsd', label: 'Supply' }, { key: 'debtUsd', label: 'Debt' }, { key: 'rewardsUsd', label: 'Rewards' }] as const;
   const typeOptions = [
-    { value: 'cash', label: 'Cash', icon: 'M2.5 7h19v10h-19zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 12h.01M18 12h.01' },
-    { value: 'deposits', label: 'Deposit', icon: 'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18' },
-    { value: 'equity', label: 'Stocks', icon: 'M3 17l5-5 4 4 9-9M15 7h6v6' },
-    { value: 'crypto', label: 'Crypto', icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M9.5 8h3.5a2 2 0 0 1 0 4H9.5zM9.5 12h4a2 2 0 0 1 0 4h-4zM9.5 8v8M11 6.5V8M11 16v1.5' },
-    { value: 'private', label: 'Private', icon: 'M4 20V9l8-5 8 5v11M9 20v-5h6v5M3 20h18' },
-    { value: 'defi', label: 'DeFi', icon: 'M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 16.5l9 5 9-5' },
-    { value: 'other', label: 'Other', icon: 'M5 12h.01M12 12h.01M19 12h.01' }
+    { value: 'cash', label: 'Cash' }, { value: 'deposits', label: 'Deposit' }, { value: 'equity', label: 'Stocks' }, { value: 'crypto', label: 'Crypto' },
+    { value: 'private', label: 'Private' }, { value: 'defi', label: 'DeFi' }, { value: 'other', label: 'Other' }
   ];
   const coinInstrument = (coin: typeof popularCoins[number]): Instrument => ({ id: `coingecko:${coin.id}`, assetType: 'crypto', name: coin.name, symbol: coin.symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'coingecko', providerId: coin.id, exchange: null, isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null });
   let coin = $state(initial.position?.instrumentId ? `instrument:${initial.position.instrumentId}` : popularCoins.some(item => item.id === initial.position?.privateInstrument?.providerId) && initial.position?.privateInstrument?.provider === 'coingecko' ? initial.position!.privateInstrument!.providerId! : initial.position ? 'custom' : '');
@@ -221,7 +217,7 @@
     {#each typeOptions as option}
       <label class="type-tile" class:selected={typeValue === option.value}>
         <input type="radio" name="asset-type" value={option.value} checked={typeValue === option.value} onchange={() => setType(option.value)} />
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={option.value === 'other' ? 3 : 1.6} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={option.icon} /></svg>
+        <TypeIcon type={option.value} />
         <span>{option.label}</span>
       </label>
     {/each}
@@ -342,7 +338,7 @@
   .type-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 66px; padding: 8px 4px; border: 1px solid #dfe7e9; border-radius: 10px; background: #fff; color: #536570; font-size: 12px; font-weight: 550; text-align: center; line-height: 1.25; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
   .type-tile:hover { border-color: #b9cdca; color: var(--ink); }
   .type-tile.selected { border-color: var(--accent); background: #eef7f4; color: var(--accent-dark); box-shadow: inset 0 0 0 1px var(--accent); }
-  .type-tile svg { width: 22px; height: 22px; }
+  .type-tile :global(.type-icon) { width: 22px; height: 22px; }
   .type-tile input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; min-height: 0; cursor: pointer; }
   .type-tile:has(input:focus-visible) { outline: 3px solid #42a99b; outline-offset: 2px; }
   :global(.amount-input) { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }

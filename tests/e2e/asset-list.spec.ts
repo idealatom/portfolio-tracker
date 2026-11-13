@@ -34,7 +34,8 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
 });
 
-test('clears all asset filters from an empty search and keeps small balances visible after reload', async ({ page }) => {
+test('clears search and filters from an empty result while keeping the small-balance preference after reload', async ({ page }) => {
+  await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toHaveCount(0);
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await openAssetFilters(page);
@@ -45,10 +46,12 @@ test('clears all asset filters from an empty search and keeps small balances vis
   await page.getByRole('searchbox', { name: 'Search assets' }).fill('not-a-holding');
   await expect(page.getByText('No matching assets', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
-  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(6);
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(5);
   await expect(page.getByRole('searchbox', { name: 'Search assets' })).toHaveValue('');
+  await expect(types).toHaveValue('');
   await page.reload();
-  await expect(page.getByLabel('Hide values below $1', { exact: true })).not.toBeChecked();
+  await openAssetFilters(page);
+  await expect(page.getByLabel('Hide values below $1', { exact: true })).toBeChecked();
 });
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
@@ -306,7 +309,7 @@ test('defaults to hiding dust and remembers both checkbox values across reloads 
   await expect(names).not.toContainText(['Alpha dust']);
 });
 
-test('sorts amount and USD unit price numerically with unavailable values last', async ({ page }) => {
+test('sorts amount and USD unit price numerically with unavailable values last', async ({ page, isMobile }) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     const fixtures = [
@@ -335,7 +338,8 @@ test('sorts amount and USD unit price numerically with unavailable values last',
   await sort('Price (USD)');
   await expect(names).toHaveText(['Imported token', 'Quoted equity', 'FX deposit', 'Tiny price', 'Unknown value']);
   const prices = page.locator('.asset-price:visible');
-  await expect(prices).toHaveText(['$3.50', '$2.50', '$1.10', '$0.00000012', '—']);
+  // Phone cards show "amount × price" only for positions with an amount; the table keeps a dash.
+  await expect(prices).toHaveText(['$3.50', '$2.50', '$1.10', '$0.00000012', ...(isMobile ? [] : ['—'])]);
   await sort('Price (USD)');
   await expect(names).toHaveText(['Tiny price', 'FX deposit', 'Quoted equity', 'Imported token', 'Unknown value']);
 });
@@ -446,7 +450,7 @@ test('combines protocol and network multiselects and groups by protocol with res
   });
   await page.reload();
   await openAssetFilters(page);
-  const protocols = page.getByRole('combobox', { name: 'Protocols', exact: true });
+  const protocols = page.getByRole('combobox', { name: 'DeFi protocols', exact: true });
   await protocols.fill('comp');
   await expect(page.getByRole('option', { name: 'Compound' }).locator('img')).toBeVisible();
   await page.getByRole('option', { name: 'Compound' }).click();
@@ -463,16 +467,16 @@ test('combines protocol and network multiselects and groups by protocol with res
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(names).toHaveText(['Zeta largest', 'Unknown value']);
   await page.getByRole('button', { name: 'Reset networks', exact: true }).click();
-  await page.getByRole('button', { name: 'Reset protocols', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset defi protocols', exact: true }).click();
   const group = page.getByRole('combobox', { name: 'Group by', exact: true });
   await group.fill('Protocol');
-  await page.getByRole('option', { name: 'Protocol', exact: true }).click();
+  await page.getByRole('option', { name: 'DeFi protocol', exact: true }).click();
   const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
   await expect(headings).toHaveCount(3);
   await expect(headings.nth(0)).toContainText('Compound');
   await expect(headings.nth(0).locator('.number')).toHaveText('$100');
   await expect(headings.nth(1)).toContainText('Aave');
-  await expect(headings.nth(2)).toContainText('No protocol');
+  await expect(headings.nth(2)).toContainText('Not in DeFi');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('protocol-groups.png'), fullPage: true });
   await page.getByRole('button', { name: 'Reset group by', exact: true }).click();
@@ -489,7 +493,7 @@ test('saves browser timezone and clock format for balance confirmation details',
   await expect(page.locator('.asset-table time, .mobile-assets time')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Updated', exact: true })).toHaveCount(0);
   await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').first().click();
-  const confirmed = page.getByRole('dialog').locator('.detail-grid > div').filter({ has: page.getByText('Balance confirmed', { exact: true }) }).locator('dd');
+  const confirmed = page.getByRole('dialog').locator('dl > div').filter({ has: page.getByText('Balance confirmed', { exact: true }) }).locator('dd');
   await expect(confirmed).toHaveText(/\d{2}:\d{2}$/);
   await page.goto('/settings');
   const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });
