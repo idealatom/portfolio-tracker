@@ -2,11 +2,12 @@
   import { Combobox } from 'bits-ui';
   import EntityIcon from './EntityIcon.svelte';
   import CurrencyFlags from './CurrencyFlags.svelte';
+  import type { Instrument } from '#lib/domain/types.ts';
 
-  let { label, value = $bindable(), options, onchange, onquery, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue }: {
+  let { label, value = $bindable(), options, onchange, onquery, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue, sort = true }: {
     label: string;
     value: T;
-    options: { value: string; label: string; iconUrl?: string | null; chainId?: string; currency?: string }[];
+    options: { value: string; label: string; iconUrl?: string | null; chainId?: string; currency?: string; instrument?: Instrument }[];
     onchange?: (value: T) => void;
     onquery?: (query: string) => void;
     disabled?: boolean;
@@ -14,13 +15,15 @@
     placeholder?: string;
     hideLabel?: boolean;
     resetValue?: T;
+    /** Keep the given option order instead of sorting alphabetically. */
+    sort?: boolean;
   } = $props();
   const id = $props.id();
   let query = $state('');
   let open = $state(false);
   let input = $state<HTMLInputElement | null>(null);
   let multiple = $derived(Array.isArray(value));
-  let sorted = $derived([...options].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base', numeric: true })));
+  let sorted = $derived(!sort ? options : [...options].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base', numeric: true })));
   let filtered = $derived(onquery ? sorted : sorted.filter((option) => option.label.toLowerCase().includes(query.toLowerCase().trim())));
   let selected = $derived(sorted.filter((option) => Array.isArray(value) ? value.includes(option.value) : option.value === value));
   let neutral = $derived(resetValue ?? (multiple ? [] : options.find(option => ['', 'all', 'none'].includes(option.value))?.value));
@@ -36,14 +39,14 @@
 
 {#snippet optionIcon(option: typeof options[number])}
   {#if option.currency}<span class="select-currency-icon"><CurrencyFlags currency={option.currency} /></span>
-  {:else if option.iconUrl !== undefined || option.chainId}<EntityIcon url={option.iconUrl} chainId={option.chainId} label={option.label} />{/if}
+  {:else if option.iconUrl !== undefined || option.chainId || option.instrument}<EntityIcon url={option.iconUrl} chainId={option.chainId} instrument={option.instrument} label={option.instrument?.symbol || option.label} />{/if}
 {/snippet}
 
 <div class="search-select">
   <label for={id} class:sr-only={hideLabel}>{label}</label>
   <Combobox.Root {...rootProps} items={sorted} {disabled} allowDeselect={multiple} bind:open
     onOpenChange={(next) => { if (!next) query = ''; }}>
-    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency)} class:has-reset={canReset}>
+    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency || !!selectedIcon.instrument)} class:has-reset={canReset}>
       {#if selectedIcon}<span class="select-leading-icon">{@render optionIcon(selectedIcon)}</span>{/if}
       <Combobox.Input {id} bind:ref={input} {placeholder} aria-label={label} {required} autocomplete="off"
         onclick={() => open = true} oninput={(event) => { query = event.currentTarget.value; onquery?.(query); open = true; }}>

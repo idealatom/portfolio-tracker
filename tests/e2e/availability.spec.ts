@@ -49,8 +49,7 @@ test('creates a private allocation without a ticker and persists it after reload
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Private investments');
-  await page.getByRole('option', { name: 'Private investments', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Private', exact: true }).check();
   await dialog.getByLabel('Asset name', { exact: true }).fill('New venture allocation');
   await dialog.getByLabel('Total value (USD)', { exact: false }).fill('3500');
   await expect(dialog.getByRole('combobox', { name: 'Ticker or company', exact: true })).toHaveCount(0);
@@ -108,6 +107,7 @@ test('updates the availability chart, lock list and active filter when a lock ex
   const locks = page.getByRole('region', { name: 'Locked assets', exact: true });
   await expect(locks.getByRole('button').first()).toContainText('Unknown-date venture');
   await expect(locks.getByRole('button').first()).toContainText('1 day left');
+  await page.goto('/assets');
   await openAssetFilters(page);
   const availability = page.getByRole('combobox', { name: 'Availability', exact: true });
   await availability.fill('Locked');
@@ -115,9 +115,10 @@ test('updates the availability chart, lock list and active filter when a lock ex
   await availability.press('Escape');
   await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(2);
   await page.clock.fastForward(61_000);
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Overview' }).click();
   await expect(locks.getByRole('button')).toHaveCount(1);
   await expect(locks).not.toContainText('Unknown-date venture');
-  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(1);
   const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
   await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$35,600.00');
 });

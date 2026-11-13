@@ -41,6 +41,18 @@ export function estimateMoney(value: string | null, evidence?: Pick<ValuedItem, 
   return `${evidence.precision === 'less_than' ? 'Less than ' : ''}${formatMoney(value, 'USD', decimals)}`;
 }
 
+/** Money with an explicit sign for changes: +$1.00, -$1.00, $0.00. */
+export function signedMoney(value: string, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
+  const formatted = estimateMoney(value, evidence);
+  return new Decimal(value).gt(0) ? `+${formatted}` : formatted;
+}
+
+/** Short currency amount for compact labels such as chart centres: $646.8K. */
+export function compactMoney(value: string | null) {
+  if (value === null) return '—';
+  return new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 }).format(Number(value));
+}
+
 export function englishValidation(event: Event) {
   const field = event.target;
   if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) {

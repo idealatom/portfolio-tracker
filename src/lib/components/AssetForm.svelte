@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { Decimal, evaluatePosition, formatMoney, validatePosition } from '#lib/domain/index.ts';
-  import type { Position, PortfolioData, AssetType } from '#lib/domain/types.ts';
-  import { chains, currencies } from '#lib/catalog.ts';
-  import { assetCategory, assetLabels, dateInput, modeLabels, englishValidation } from './display';
+  import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
+  import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
+  import { assetCategory, dateInput, englishValidation } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
@@ -24,11 +24,37 @@
   let providerId = $state(initial.position?.privateInstrument?.providerId ?? '');
   let quoteUnitFactor = $state(initial.position?.privateInstrument?.quoteUnitFactor ?? '1');
   const breakdownFields = [{ key: 'supplyUsd', label: 'Supply' }, { key: 'debtUsd', label: 'Debt' }, { key: 'rewardsUsd', label: 'Rewards' }] as const;
+  const typeOptions = [
+    { value: 'cash', label: 'Cash', icon: 'M2.5 7h19v10h-19zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 12h.01M18 12h.01' },
+    { value: 'deposits', label: 'Deposit', icon: 'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18' },
+    { value: 'equity', label: 'Stocks', icon: 'M3 17l5-5 4 4 9-9M15 7h6v6' },
+    { value: 'crypto', label: 'Crypto', icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M9.5 8h3.5a2 2 0 0 1 0 4H9.5zM9.5 12h4a2 2 0 0 1 0 4h-4zM9.5 8v8M11 6.5V8M11 16v1.5' },
+    { value: 'private', label: 'Private', icon: 'M4 20V9l8-5 8 5v11M9 20v-5h6v5M3 20h18' },
+    { value: 'defi', label: 'DeFi', icon: 'M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 16.5l9 5 9-5' },
+    { value: 'other', label: 'Other', icon: 'M5 12h.01M12 12h.01M19 12h.01' }
+  ];
+  const coinInstrument = (coin: typeof popularCoins[number]): Instrument => ({ id: `coingecko:${coin.id}`, assetType: 'crypto', name: coin.name, symbol: coin.symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'coingecko', providerId: coin.id, exchange: null, isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null });
+  let coin = $state(initial.position?.instrumentId ? `instrument:${initial.position.instrumentId}` : popularCoins.some(item => item.id === initial.position?.privateInstrument?.providerId) && initial.position?.privateInstrument?.provider === 'coingecko' ? initial.position!.privateInstrument!.providerId! : initial.position ? 'custom' : '');
+  const startedLocked = !!initial.position && (!!initial.position.unlockAt || !!initial.position.locked);
+  const started = initial.position;
+  let typeValue = $derived(draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : assetCategory(draft.assetType));
   let cash = $derived(draft.assetType === 'cash' || draft.kind === 'bank_deposit');
+  let isCrypto = $derived(draft.assetType === 'crypto' && draft.kind === 'standard');
   let instruments = $derived(data.instruments.filter((item) => item.assetType === draft.assetType));
   let selectedInstrument = $derived(data.instruments.find((item) => item.id === draft.instrumentId));
   let stock = $derived(assetCategory(draft.assetType) === 'equity');
   let automaticStock = $derived(stock && draft.valuationMode === 'market');
+  let knownCoin = $derived(popularCoins.find(item => item.id === coin));
+  let coinOptions = $derived([
+    ...instruments.filter(() => isCrypto).map(item => ({ value: `instrument:${item.id}`, label: `${item.name} · ${item.symbol} · ${chainById(item.chainId)?.name ?? item.provider ?? 'Verified'}`, instrument: item })),
+    ...popularCoins.map(item => ({ value: item.id, label: `${item.name} · ${item.symbol}`, instrument: coinInstrument(item) })),
+    { value: 'custom', label: 'Other token — enter details' }
+  ]);
+  /** The name follows a selected ticker or coin; it can still be changed under More options. */
+  let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
+  let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
+  let showsTerms = $derived(!cash || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent);
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -41,6 +67,8 @@
     ...stockResults.map(item => ({ value: item.symbol, label: `${item.symbol} · ${item.name} · ${item.exchange ?? 'Exchange unavailable'}` }))
   ]);
   let stockPrice = $derived(automaticStock && selectedInstrument ? evaluatePosition({ ...draft, entryPrice: undefined, feePercent: undefined, profitFeePercent: undefined, quantity: '1' }, data.instruments, data.quotes) : null);
+  let valuationModes = $derived((['manual_price', 'manual_total', ...(selectedInstrument?.provider && selectedInstrument?.providerId ? ['market'] as const : [])] as const));
+  const modeNames = { manual_price: 'Price per unit', manual_total: 'Total value', market: 'Market price', fx: 'Exchange rate' };
   onDestroy(() => { clearTimeout(searchTimer); searchRequest++; quoteRequest++; });
 
   function searchStocks(query: string) {
@@ -75,10 +103,38 @@
     finally { if (request === quoteRequest) loadingQuote = false; }
   }
 
+  function coinName(value: string) {
+    return value.startsWith('instrument:') ? data.instruments.find(item => item.id === value.slice(11))?.name : popularCoins.find(item => item.id === value)?.name;
+  }
+
+  function selectCoin(value: string) {
+    const previousName = coinName(coin);
+    coin = value;
+    if (value.startsWith('instrument:')) {
+      const item = data.instruments.find(item => item.id === value.slice(11));
+      draft.instrumentId = item?.id ?? null;
+      draft.privateInstrument = undefined;
+      if (item) { if (!draft.entryPrice) draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name || draft.name === previousName) draft.name = item.name; }
+      return;
+    }
+    draft.instrumentId = null;
+    if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price';
+    const known = popularCoins.find(item => item.id === value);
+    if (known) {
+      privateIdentity = 'provider'; symbol = known.symbol; providerId = known.id;
+      if (!draft.name || draft.name === previousName) draft.name = known.name;
+    } else if (value === 'custom') {
+      if (popularCoins.some(item => item.id === providerId)) { symbol = ''; providerId = ''; }
+      if (draft.name === previousName) draft.name = '';
+    }
+  }
+
   function setType(value: string) {
     const recordedTotal = draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null;
     quoteRequest++; searchRequest++; clearTimeout(searchTimer);
     stockResults = []; stockError = ''; searching = false; loadingQuote = false;
+    if (draft.name === coinName(coin)) draft.name = '';
+    coin = '';
     draft.kind = value === 'deposits' ? 'bank_deposit' : value === 'defi' ? 'defi' : 'standard';
     draft.assetType = value === 'deposits' ? 'cash' : value === 'defi' ? 'crypto' : value as AssetType;
     draft.instrumentId = null;
@@ -90,11 +146,25 @@
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
   }
 
+  function fallbackName() {
+    if (cash) return `${draft.currency.toUpperCase().trim()} ${draft.kind === 'bank_deposit' ? 'deposit' : 'cash'}`;
+    return selectedInstrument?.name ?? knownCoin?.name ?? '';
+  }
+
+  function revealInvalid(event: Event) {
+    englishValidation(event);
+    const details = (event.target as HTMLElement).closest('details');
+    if (details && !details.open) details.open = true;
+  }
+
   async function submit(event: SubmitEvent) {
     event.preventDefault(); error = '';
     if (automaticStock && loadingQuote) { error = 'Wait for the ticker price to load.'; return; }
     const unlockAt = availability === 'dated' && unlock ? unlock === initialUnlockDate && initial.position?.unlockAt ? initial.position.unlockAt : new Date(unlock + 'T00:00:00Z').toISOString() : null;
-    const next: Position = { ...draft, currency: draft.currency.toUpperCase().trim(), observedAt: new Date(observed + 'Z').toISOString(), priceObservedAt: new Date(observed + 'Z').toISOString(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && privateIdentity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name: draft.name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: privateIdentity === 'provider' ? 'coingecko' : null, providerId: privateIdentity === 'provider' ? providerId.trim() : null, exchange: privateIdentity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(privateIdentity) ? draft.chainId : null, contractAddress: privateIdentity === 'erc20' ? contract.trim() : null, native: privateIdentity === 'native', iconUrl: null } : undefined };
+    const name = draft.name.trim() || fallbackName();
+    // A manually valued stock records an exchange identity only when one is entered.
+    const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
+    const next: Position = { ...draft, name, currency: draft.currency.toUpperCase().trim(), observedAt: new Date(observed + 'Z').toISOString(), priceObservedAt: new Date(observed + 'Z').toISOString(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The position could not be saved.'; }
@@ -104,81 +174,182 @@
 {#snippet currencySelect()}
   <SearchSelect label="Currency" bind:value={draft.currency} resetValue={automaticStock ? selectedInstrument?.currency ?? 'USD' : 'USD'} required options={currencies.map(currency => ({ value: currency.code, label: `${currency.code} · ${currency.name}`, currency: currency.code }))} />
 {/snippet}
-{#snippet directionSelect()}
-  <SearchSelect label="Direction" bind:value={draft.direction} options={[{ value: 'asset', label: 'Asset' }, { value: 'liability', label: 'Liability / debt' }]} />
+{#snippet nameField(optional: boolean)}
+  <label>Asset name<input bind:value={draft.name} required={!optional} maxlength="160" placeholder={optional && !cash ? 'Optional' : cash ? draft.kind === 'bank_deposit' ? `Optional — e.g. 6-month ${draft.currency.toUpperCase()} deposit` : 'Optional — e.g. Checking account' : stock ? 'Company or holding name' : typeValue === 'private' ? 'Company, fund or deal name' : typeValue === 'defi' ? 'e.g. USDC lending' : 'Asset name'} /></label>
+{/snippet}
+{#snippet availabilityControl()}
+  <fieldset class="segmented-field">
+    <legend>Availability</legend>
+    <div class="segmented" role="radiogroup" aria-label="Availability">
+      {#each [['available', 'Available'], ['dated', 'Locked until a date'], ['unknown', 'Locked — date unknown']] as [value, label]}<label><input type="radio" name="availability" {value} bind:group={availability} /><span>{label}</span></label>{/each}
+    </div>
+  </fieldset>
+  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date (UTC)' : 'Unlock date (UTC)'}<input type="date" bind:value={unlock} required /><small>Unlocks at 00:00 UTC. Still counted in your net worth while locked.</small></label>{/if}
+{/snippet}
+{#snippet valuationControl()}
+  <fieldset class="segmented-field">
+    <legend class="sr-only">Valuation method</legend>
+    <div class="segmented small" role="radiogroup" aria-label="Valuation method">
+      {#each valuationModes as value}<label><input type="radio" name="valuation-mode" {value} bind:group={draft.valuationMode} /><span>{modeNames[value]}</span></label>{/each}
+    </div>
+  </fieldset>
 {/snippet}
 
-<form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
-  <div class="form-grid">
-    <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
-    <SearchSelect label="Asset type" value={draft.kind === 'bank_deposit' ? 'deposits' : draft.kind === 'defi' ? 'defi' : assetCategory(draft.assetType)} onchange={setType} options={[...Object.entries(assetLabels).filter(([value]) => value !== 'unallocated').map(([value, label]) => ({ value, label })), { value: 'defi', label: 'DeFi position' }]} />
+<form onsubmit={submit} oninvalidcapture={revealInvalid} oninput={englishValidation} class="form-stack asset-form">
+  <div class="type-picker" role="radiogroup" aria-label="Asset type">
+    {#each typeOptions as option}
+      <label class="type-tile" class:selected={typeValue === option.value}>
+        <input type="radio" name="asset-type" value={option.value} checked={typeValue === option.value} onchange={() => setType(option.value)} />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={option.value === 'other' ? 3 : 1.6} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={option.icon} /></svg>
+        <span>{option.label}</span>
+      </label>
+    {/each}
   </div>
-  <label>Asset name<input bind:value={draft.name} required maxlength="160" placeholder={cash ? 'Checking balance' : stock ? 'Company or holding name' : 'Asset or strategy name'} /></label>
-  {#if draft.assetType === 'private'}<p class="muted">Unlisted pre-IPO, venture and other private investments. Record a manual value and add entry terms when known. Choose Stocks after listing.</p>{/if}
-  {#if automaticStock}
-    {#if draft.direction === 'liability' || position?.direction === 'liability'}{@render directionSelect()}{/if}
-    <SearchSelect label="Ticker or company" value={selectedInstrument?.providerId ?? selectedInstrument?.symbol ?? ''} options={stockOptions} onquery={searchStocks} onchange={selectStock} disabled={offline} placeholder="Optional — search ticker or company name" />
-    {#if selectedInstrument && draft.entryPrice}<button type="button" class="text-link" onclick={() => selectStock('')}>Use entry price instead</button>{/if}
-    {#if searching || loadingQuote}<p class="muted" role="status">{loadingQuote ? 'Loading the latest price…' : 'Searching…'}</p>{/if}
-    {#if stockError}<p class="form-error" role="alert">{stockError}</p>{/if}
+
+  {#if cash}
     <div class="form-grid">
-      <label>Amount<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" /></label>
+      <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
       {@render currencySelect()}
     </div>
-    {#if selectedInstrument}<div class="notice"><strong>Price: {stockPrice?.unitPrice != null ? formatMoney(new Decimal(stockPrice.unitPrice).times(stockPrice.quoteUnitFactor).toFixed(), draft.currency) : 'Unavailable'}</strong><p>Latest available market quote. Prices may be delayed.{#if stockPrice?.stale} The quote is older than one day.{/if}</p></div>{/if}
+    <label>Balance<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0.00" class="amount-input" /><small>{draft.kind === 'bank_deposit' ? 'The confirmed deposit balance. Future interest is not added automatically.' : 'Converted to USD with the shared exchange rate.'}</small></label>
+    {@render nameField(true)}
   {:else}
-  {#if stock}<p class="notice">This holding uses a manual valuation. <button type="button" class="text-link" onclick={() => { draft.valuationMode = 'market'; draft.instrumentId = null; }}>Choose a ticker for automatic prices</button></p>{/if}
-  {#if !cash && draft.kind !== 'defi' && draft.assetType !== 'private'}
-    <SearchSelect label="Instrument" value={draft.instrumentId ?? ''} onchange={(value) => { draft.instrumentId = value || null; if (!draft.instrumentId) { if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price'; privateIdentity = draft.assetType === 'crypto' ? 'provider' : ['equity', 'fund'].includes(draft.assetType) ? 'equity' : 'generic'; } const item = data.instruments.find((i) => i.id === draft.instrumentId); if (item) { if (!draft.entryPrice) draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name) draft.name = item.name; } }} options={[{ value: '', label: 'Private manually valued asset' }, ...instruments.map((item) => ({ value: item.id, label: `${item.name} · ${item.symbol} · ${item.exchange ?? item.chainId ?? item.provider ?? 'Recorded metadata'} · ${item.currency}` }))]} />
-    <small class="muted">Choose the exact exchange, currency and network. A symbol alone does not identify an asset. Metadata does not guarantee a live price feed.</small>
-    {#if selectedInstrument && !data.quotes.some((quote) => quote.instrumentId === selectedInstrument?.id && quote.kind !== 'fx')}<p class="notice">No current market quote is available for this instrument. Manual valuation remains available.</p>{/if}
-    {#if selectedInstrument?.contractAddress}<div class="notice"><strong>Contract address</strong><ContractAddress address={selectedInstrument.contractAddress} chainId={selectedInstrument.chainId} /><small>Network: {selectedInstrument.chainId}</small></div>{/if}
-    {#if !draft.instrumentId}
-      <SearchSelect label="Instrument identity" bind:value={privateIdentity} options={draft.assetType === 'other' ? [{ value: 'generic', label: 'Private asset name only' }] : draft.assetType === 'crypto' ? [{ value: 'erc20', label: 'ERC-20 token — network & contract' }, { value: 'native', label: 'Native network asset' }, { value: 'provider', label: 'Crypto provider ID' }] : [{ value: 'equity', label: 'Listed security — exchange & symbol' }]} />
-      {#if privateIdentity !== 'generic'}<label>Symbol<input bind:value={symbol} required maxlength="32" placeholder={privateIdentity === 'equity' ? 'AAPL' : 'ETH'} /></label>{/if}
-      {#if privateIdentity === 'erc20' || privateIdentity === 'native'}<label>Network / chain ID<input bind:value={draft.chainId} list="evm-networks" required pattern="[0-9]+" placeholder="1" /></label><datalist id="evm-networks">{#each chains as chain}<option value={chain.id}>{chain.name}</option>{/each}</datalist>{/if}
-      {#if privateIdentity === 'erc20'}<label>Full contract address<input bind:value={contract} required pattern={'0x[a-fA-F0-9]{40}'} class="monospace" placeholder="0x…" spellcheck="false" /></label>{#if /^0x[\da-fA-F]{40}$/.test(contract)}<ContractAddress address={contract} chainId={draft.chainId} />{/if}{:else if privateIdentity === 'native'}<p class="notice">Native asset. No ERC-20 contract address is used.</p>{/if}
-      {#if privateIdentity === 'equity'}<div class="form-grid"><label>Exchange / MIC<input bind:value={exchange} required maxlength="20" placeholder="XNAS" list="exchanges" /></label><label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label></div><datalist id="exchanges"><option value="XNAS">Nasdaq</option><option value="XNYS">NYSE</option><option value="XHKG">Hong Kong</option><option value="XSHG">Shanghai / STAR</option><option value="XSHE">Shenzhen</option></datalist>{/if}
-      {#if privateIdentity === 'provider'}<label>Exact CoinGecko ID<input bind:value={providerId} required placeholder="bitcoin" /><small>This records identity only. A private manual asset keeps its manual price.</small></label>{/if}
+    <SearchSelect label="Account" bind:value={draft.accountId} required placeholder="Select an account" options={data.accounts.filter((item) => !item.archived && item.source !== 'debank').map((item) => ({ value: item.id, label: item.name, iconUrl: accountIconUrl(item.websiteUrl) }))} />
+  {/if}
+
+  {#if automaticStock}
+    <SearchSelect label="Ticker or company" value={selectedInstrument?.providerId ?? selectedInstrument?.symbol ?? ''} options={stockOptions} onquery={searchStocks} onchange={selectStock} disabled={offline} placeholder="Search ticker or company, e.g. AAPL" />
+    {#if searching || loadingQuote}<p class="muted field-status" role="status">{loadingQuote ? 'Loading the latest price…' : 'Searching…'}</p>{/if}
+    {#if stockError}<p class="form-error" role="alert">{stockError}</p>{/if}
+    {#if selectedInstrument}
+      <div class="quote-card"><strong>Price: {stockPrice?.unitPrice != null ? formatMoney(new Decimal(stockPrice.unitPrice).times(stockPrice.quoteUnitFactor).toFixed(), draft.currency) : 'Unavailable'}</strong><span>Latest market quote · may be delayed{#if stockPrice?.stale} · older than one day{/if}</span>{#if draft.entryPrice}<button type="button" class="text-link" onclick={() => selectStock('')}>Use entry price instead</button>{/if}</div>
+    {:else}
+      <p class="field-hint">Not listed yet? Enter a name and an entry price instead.</p>
+      {@render nameField(false)}
+    {/if}
+    <div class="form-grid">
+      <label>Shares<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" class="amount-input" /></label>
+      <label>Entry price per unit<input value={draft.entryPrice ?? ''} oninput={(event) => draft.entryPrice = event.currentTarget.value || undefined} required={!selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} inputmode="decimal" placeholder={selectedInstrument ? 'Optional' : '0.00'} /><small>In {draft.currency}{selectedInstrument ? ' · enables ROI' : ' · values it until listed'}</small></label>
+    </div>
+  {:else if isCrypto}
+    <SearchSelect label="Coin" value={coin} sort={false} required placeholder="Search coin, e.g. Bitcoin" options={coinOptions} onchange={selectCoin} />
+    {#if coin === 'custom'}
+      {@render nameField(false)}
+      <SearchSelect label="Instrument identity" bind:value={privateIdentity} options={[{ value: 'erc20', label: 'ERC-20 token — network & contract' }, { value: 'native', label: 'Native network asset' }, { value: 'provider', label: 'Crypto provider ID' }]} />
+      <div class="form-grid">
+        <label>Symbol<input bind:value={symbol} required maxlength="32" placeholder="ETH" /></label>
+        {#if privateIdentity === 'erc20' || privateIdentity === 'native'}<label>Network / chain ID<input bind:value={draft.chainId} list="evm-networks" required pattern="[0-9]+" placeholder="1" /></label><datalist id="evm-networks">{#each chains as chain}<option value={chain.id}>{chain.name}</option>{/each}</datalist>{/if}
+        {#if privateIdentity === 'provider'}<label>Exact CoinGecko ID<input bind:value={providerId} required placeholder="bitcoin" /></label>{/if}
+      </div>
+      {#if privateIdentity === 'erc20'}<label>Full contract address<input bind:value={contract} required pattern={'0x[a-fA-F0-9]{40}'} class="monospace" placeholder="0x…" spellcheck="false" /></label>{#if /^0x[\da-fA-F]{40}$/.test(contract)}<ContractAddress address={contract} chainId={draft.chainId} />{/if}{:else if privateIdentity === 'native'}<p class="field-hint">Native asset. No ERC-20 contract address is used.</p>{/if}
+    {/if}
+    {#if selectedInstrument && !data.quotes.some((quote) => quote.instrumentId === selectedInstrument?.id && quote.kind !== 'fx')}<p class="field-hint">No market quote is available for this instrument yet. Enter a manual price.</p>{/if}
+    {#if valuationModes.length > 1}{@render valuationControl()}{/if}
+    <div class="form-grid">
+      {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Quantity<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" class="amount-input" /></label>{/if}
+      {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<input bind:value={draft.manualUnitPrice} required inputmode="decimal" placeholder="0.00" /></label>{/if}
+      {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<input bind:value={draft.manualTotalValue} required inputmode="decimal" placeholder="0.00" /></label>{/if}
+    </div>
+  {:else if !cash}
+    {#if draft.kind === 'defi'}
+      <div class="form-grid"><label>Protocol<input bind:value={draft.protocol} required placeholder="Aave" /></label><label>Network / chain ID<input bind:value={draft.chainId} list="evm-networks" placeholder="1" /></label></div>
+      <datalist id="evm-networks">{#each chains as chain}<option value={chain.id}>{chain.name}</option>{/each}</datalist>
+    {/if}
+    {@render nameField(false)}
+    {#if typeValue === 'private'}<p class="field-hint">Pre-IPO, venture and other unlisted holdings. Switch to Stocks once it lists.</p>{/if}
+    {#if stock}<p class="field-hint">Valued manually. <button type="button" class="text-link" onclick={() => { draft.valuationMode = 'market'; draft.instrumentId = null; }}>Choose a ticker for automatic prices</button></p>{/if}
+    {#if instruments.length && draft.kind !== 'defi' && typeValue !== 'private'}
+      <SearchSelect label="Instrument" value={draft.instrumentId ?? ''} onchange={(value) => { draft.instrumentId = value || null; if (!draft.instrumentId) { if (draft.valuationMode === 'market') draft.valuationMode = 'manual_price'; privateIdentity = ['equity', 'fund'].includes(draft.assetType) ? 'equity' : 'generic'; } const item = data.instruments.find((i) => i.id === draft.instrumentId); if (item) { if (!draft.entryPrice) draft.currency = item.currency; draft.chainId = item.chainId; if (!draft.name) draft.name = item.name; } }} options={[{ value: '', label: 'Private manually valued asset' }, ...instruments.map((item) => ({ value: item.id, label: `${item.name} · ${item.symbol} · ${item.exchange ?? item.chainId ?? item.provider ?? 'Recorded metadata'} · ${item.currency}` }))]} />
+    {/if}
+    {#if stock && !draft.instrumentId}
+      <div class="form-grid"><label>Symbol<input bind:value={symbol} required={!draft.entryPrice} maxlength="32" placeholder="AAPL" /></label><label>Exchange / MIC<input bind:value={exchange} required={!draft.entryPrice} maxlength="20" placeholder="XNAS" list="exchanges" /></label></div>
+      <datalist id="exchanges"><option value="XNAS">Nasdaq</option><option value="XNYS">NYSE</option><option value="XHKG">Hong Kong</option><option value="XSHG">Shanghai / STAR</option><option value="XSHE">Shenzhen</option></datalist>
+    {/if}
+    {#if draft.kind !== 'defi'}{@render valuationControl()}{/if}
+    <div class="form-grid">
+      {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Quantity<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" class="amount-input" /></label>{/if}
+      {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<input bind:value={draft.manualUnitPrice} required inputmode="decimal" placeholder="0.00" /></label>{/if}
+      {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<input bind:value={draft.manualTotalValue} required inputmode="decimal" placeholder="0.00" class="amount-input" /></label>{/if}
+      {@render currencySelect()}
+    </div>
+    {#if draft.kind === 'defi'}
+      <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<input value={draft.breakdown?.[field.key] ?? ''} inputmode="decimal" placeholder="Not provided" oninput={(event) => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = event.currentTarget.value || null; }} /></label>{/each}<p class="muted">These values explain the net position and are not added to it.</p></div></details>
     {/if}
   {/if}
-  <div class="form-grid">
-    {@render directionSelect()}
-    {@render currencySelect()}
-  </div>
-  {#if cash}
-    <label>Confirmed balance<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0.00" /><small>Converted using the shared FX rate. A missing rate leaves this balance unvalued.</small></label>
-  {:else}
-    <SearchSelect label="Valuation method" bind:value={draft.valuationMode} options={(['manual_price', 'manual_total', ...(selectedInstrument?.provider && selectedInstrument?.providerId ? ['market'] as const : [])] as const).map((value) => ({ value, label: modeLabels[value] }))} />
-    {#if draft.valuationMode !== 'manual_total' || draft.entryPrice}<label>Confirmed quantity<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" /></label>{/if}
-    {#if draft.valuationMode === 'manual_price'}<label>Unit price ({draft.currency.toUpperCase()})<input bind:value={draft.manualUnitPrice} required inputmode="decimal" placeholder="0.00" /></label>{/if}
-    {#if draft.valuationMode === 'manual_total'}<label>Total value ({draft.currency.toUpperCase()})<input bind:value={draft.manualTotalValue} required inputmode="decimal" placeholder="0.00" /><small>Enter the total, not a unit price. Debt is entered as a positive amount.</small></label>{/if}
-  {/if}
-  {/if}
-  {#if draft.direction === 'asset' || draft.entryPrice || draft.feePercent || draft.profitFeePercent}
-    <details class="form-details" open={automaticStock && !selectedInstrument || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent}>
-      <summary>Entry price & exit commissions</summary>
-      <div class="form-stack">
-        <label>Entry price per unit<input value={draft.entryPrice ?? ''} oninput={(event) => draft.entryPrice = event.currentTarget.value || undefined} required={automaticStock && !selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} inputmode="decimal" placeholder="Optional" /><small>In {draft.currency}. Used to calculate invested capital and as the price before a market quote is available.</small></label>
-        <div class="form-grid">
-          <label>General commission (%)<input value={draft.feePercent ?? ''} oninput={(event) => draft.feePercent = event.currentTarget.value || undefined} inputmode="decimal" placeholder="None" /><small>Of the invested amount, deducted at exit.</small></label>
-          <label>Profit commission (%)<input value={draft.profitFeePercent ?? ''} oninput={(event) => draft.profitFeePercent = event.currentTarget.value || undefined} inputmode="decimal" placeholder="None" /><small>Of positive gains, before the general commission.</small></label>
-        </div>
-        <p class="muted">Leave commissions blank when there are none. Portfolio value includes any exit commissions.</p>
-      </div>
-    </details>
-  {/if}
-  {#if draft.kind === 'defi'}
-    <div class="form-grid"><label>Network / chain ID<input bind:value={draft.chainId} placeholder="1" /></label><label>Protocol<input bind:value={draft.protocol} required placeholder="Aave" /></label></div>
-    <label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>
-    <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<input value={draft.breakdown?.[field.key] ?? ''} inputmode="decimal" placeholder="Not provided" oninput={(event) => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = event.currentTarget.value || null; }} /></label>{/each}<p class="muted">These values explain the net position and are not added to it.</p></div></details>
-  {/if}
-  {#if !automaticStock}<label>Balance confirmed at (UTC)<input type="datetime-local" bind:value={observed} required /></label>{/if}
-  {#if draft.kind === 'bank_deposit'}<p class="notice">Enter the confirmed deposit balance. Future or unpaid interest is not added automatically.</p>{/if}
-  <SearchSelect label="Availability" bind:value={availability} options={[{ value: 'available', label: 'Available' }, { value: 'dated', label: 'Locked until a date' }, { value: 'unknown', label: 'Locked — date unknown' }]} />
-  {#if availability === 'dated'}<label>{draft.kind === 'bank_deposit' ? 'Maturity date (UTC)' : 'Unlock date (UTC)'}<input type="date" bind:value={unlock} required /><small>New dates unlock at 00:00 UTC. An unchanged date keeps its original unlock time. Included in portfolio value while locked.</small></label>{/if}
-  <details class="form-details"><summary>Notes & withdrawal information</summary><div class="form-stack"><label>Note<textarea bind:value={draft.note} rows="3" maxlength="4000" placeholder="Optional context for this observation"></textarea></label><label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label></div></details>
+
+  {#if inlineAvailability}{@render availabilityControl()}{/if}
+
+  <details class="form-details more-options" bind:open={moreOpen}>
+    <summary>More options</summary>
+    <div class="form-stack">
+      {#if nameInMore}{@render nameField(true)}{/if}
+      {#if automaticStock || isCrypto}{@render currencySelect()}{/if}
+      {#if !automaticStock || draft.direction === 'liability'}<label class="check-label"><input type="checkbox" checked={draft.direction === 'liability'} onchange={(event) => draft.direction = event.currentTarget.checked ? 'liability' : 'asset'} />This is a debt or liability<small>Enter the amount owed as a positive number.</small></label>{/if}
+      {#if showsTerms && (draft.direction === 'asset' || draft.entryPrice || draft.feePercent || draft.profitFeePercent)}
+        <fieldset class="terms-group">
+          <legend>{automaticStock ? 'Exit commissions' : 'Entry price & exit commissions'}</legend>
+          {#if !automaticStock}
+            <div class="form-grid">
+              <label>Entry price per unit<input value={draft.entryPrice ?? ''} oninput={(event) => draft.entryPrice = event.currentTarget.value || undefined} required={!!draft.feePercent || !!draft.profitFeePercent} inputmode="decimal" placeholder="Optional" /><small>In {draft.currency}. Enables invested amount and ROI.</small></label>
+              {#if draft.valuationMode === 'manual_total' && draft.entryPrice && !isCrypto}<label>Units held<input bind:value={draft.quantity} required inputmode="decimal" placeholder="0" /></label>{/if}
+            </div>
+          {/if}
+          <div class="form-grid">
+            <label>General commission (%)<input value={draft.feePercent ?? ''} oninput={(event) => draft.feePercent = event.currentTarget.value || undefined} inputmode="decimal" placeholder="None" /><small>Of the invested amount, at exit.</small></label>
+            <label>Profit commission (%)<input value={draft.profitFeePercent ?? ''} oninput={(event) => draft.profitFeePercent = event.currentTarget.value || undefined} inputmode="decimal" placeholder="None" /><small>Of positive gains, before the general fee.</small></label>
+          </div>
+        </fieldset>
+      {/if}
+      {#if draft.kind === 'defi'}<label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>{/if}
+      {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<input bind:value={quoteUnitFactor} required inputmode="decimal" placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
+      {#if !inlineAvailability}{@render availabilityControl()}{/if}
+      {#if !automaticStock}<label>Confirmed at (UTC)<input type="datetime-local" bind:value={observed} required /><small>When this value was last checked. Defaults to now.</small></label>{/if}
+      <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional context for this observation"></textarea></label>
+      <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
+    </div>
+  </details>
+
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || loadingQuote || (automaticStock && !draft.instrumentId && !draft.entryPrice)}>{busy ? 'Saving…' : position ? 'Save changes' : 'Add asset'}</button></div>
 </form>
+
+<style>
+  .asset-form { gap: 16px; }
+  .type-picker { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .type-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 66px; padding: 8px 4px; border: 1px solid #dfe7e9; border-radius: 10px; background: #fff; color: #536570; font-size: 12px; font-weight: 550; text-align: center; line-height: 1.25; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+  .type-tile:hover { border-color: #b9cdca; color: var(--ink); }
+  .type-tile.selected { border-color: var(--accent); background: #eef7f4; color: var(--accent-dark); box-shadow: inset 0 0 0 1px var(--accent); }
+  .type-tile svg { width: 22px; height: 22px; }
+  .type-tile input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; min-height: 0; cursor: pointer; }
+  .type-tile:has(input:focus-visible) { outline: 3px solid #42a99b; outline-offset: 2px; }
+  .segmented-field { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+  .segmented-field legend { font-size: 13px; font-weight: 550; color: #435560; padding: 0; margin-bottom: 7px; }
+  .segmented { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 10px; background: #eef2f3; width: fit-content; max-width: 100%; }
+  .segmented label { position: relative; flex-direction: row; gap: 0; font-weight: 550; color: var(--muted); }
+  .segmented input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; cursor: pointer; }
+  .segmented span { display: inline-flex; align-items: center; min-height: 34px; padding: 6px 12px; border-radius: 7px; font-size: 12px; white-space: nowrap; }
+  .segmented label:has(input:checked) span { background: #fff; color: var(--ink); box-shadow: 0 1px 3px #14303a24; }
+  .segmented label:has(input:focus-visible) span { outline: 2px solid #42a99b; }
+  .segmented.small span { min-height: 30px; padding: 4px 11px; }
+  .amount-input { font-size: 16px; font-weight: 550; font-variant-numeric: tabular-nums; }
+  .field-hint { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: -6px; }
+  .field-hint .text-link { min-height: 0; display: inline; }
+  .field-status { font-size: 12px; margin-top: -6px; }
+  .quote-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 11px 14px; border-radius: 9px; background: #f2f8f6; border: 1px solid #d9ebe5; }
+  .quote-card strong { font-size: 14px; color: var(--accent-dark); }
+  .quote-card span { font-size: 12px; color: var(--muted); }
+  .quote-card .text-link { margin-left: auto; min-height: 0; }
+  .more-options > summary { font-size: 13px; color: #435560; }
+  .terms-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .terms-group legend { font-size: 12px; font-weight: 650; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 0; margin-bottom: 10px; }
+  .check-label small { display: block; width: 100%; color: var(--muted); }
+  .check-label:has(small) { flex-wrap: wrap; row-gap: 0; }
+  @media (max-width: 680px) {
+    .type-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .type-tile { min-height: 60px; font-size: 11px; }
+    .segmented { width: 100%; }
+    .segmented label { flex: 1 1 auto; }
+    .segmented span { justify-content: center; width: 100%; padding-inline: 8px; }
+  }
+</style>

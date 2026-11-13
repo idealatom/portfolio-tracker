@@ -43,7 +43,7 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await dialog.getByLabel('Asset name', { exact: true }).fill(name);
   await dialog.getByLabel('Currency', { exact: true }).fill(currency);
   await page.getByRole('option', { name: new RegExp(`^${currency} ·`) }).click();
-  await dialog.getByLabel('Confirmed balance', { exact: false }).fill(amount);
+  await dialog.getByLabel('Balance', { exact: false }).fill(amount);
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
@@ -111,7 +111,7 @@ test('offline mutation does not falsely report a successful save', async ({ page
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Asset name', { exact: true }).fill('Unsaved balance');
-  await dialog.getByLabel('Confirmed balance', { exact: false }).fill('12');
+  await dialog.getByLabel('Balance', { exact: false }).fill('12');
   await context.setOffline(true);
   await expect(dialog.getByRole('button', { name: 'Add asset', exact: true })).toBeDisabled();
   await expect(dialog).toBeVisible();
@@ -140,7 +140,7 @@ test('editing and closing a balance preserves its recorded history', async ({ pa
   await page.getByText('Emergency fund', { exact: true }).filter({ visible: true }).first().click();
   let dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
-  await dialog.getByLabel('Confirmed balance', { exact: false }).fill('250');
+  await dialog.getByLabel('Balance', { exact: false }).fill('250');
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByText('Emergency fund', { exact: true }).filter({ visible: true }).first().click();
@@ -209,8 +209,7 @@ test('canceling a DeFi breakdown edit does not alter the saved position', async 
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('DeFi');
-  await page.getByRole('option', { name: 'DeFi position', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'DeFi', exact: true }).check();
   await dialog.getByLabel('Asset name', { exact: true }).fill('Lending position');
   await dialog.getByLabel('Total value (USD)', { exact: false }).fill('70');
   await dialog.getByLabel('Protocol', { exact: true }).fill('Aave');
@@ -256,8 +255,9 @@ test('a manually valued ERC-20 keeps its full contract and network identity', as
   await page.goto('/assets');
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Crypto');
-  await page.getByRole('option', { name: 'Crypto', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Crypto', exact: true }).check();
+  await dialog.getByRole('combobox', { name: 'Coin', exact: true }).fill('Other');
+  await page.getByRole('option', { name: 'Other token — enter details', exact: true }).click();
   await dialog.getByLabel('Asset name', { exact: true }).fill('Test stablecoin');
   await dialog.getByRole('combobox', { name: 'Instrument identity', exact: true }).fill('ERC-20');
   await page.getByRole('option', { name: 'ERC-20 token — network & contract', exact: true }).click();
@@ -276,7 +276,7 @@ test('a manually valued ERC-20 keeps its full contract and network identity', as
   await dialog.getByLabel('Full contract address', { exact: true }).fill('0x2222222222222222222222222222222222222222');
   await expect(dialog.getByRole('button', { name: 'Copy contract address', exact: true })).toBeVisible();
   await dialog.getByLabel('Full contract address', { exact: true }).fill('0x1111111111111111111111111111111111111111');
-  await dialog.getByLabel('Confirmed quantity', { exact: true }).fill('1000');
+  await dialog.getByLabel('Quantity', { exact: true }).fill('1000');
   await dialog.getByLabel('Unit price (USD)', { exact: true }).fill('0.97');
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();

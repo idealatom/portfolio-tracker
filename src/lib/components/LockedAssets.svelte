@@ -12,8 +12,8 @@
   }).sort((a, b) => (a.position.unlockAt ? Date.parse(a.position.unlockAt) : Infinity) - (b.position.unlockAt ? Date.parse(b.position.unlockAt) : Infinity) || a.position.name.localeCompare(b.position.name, 'en')));
 </script>
 
-<section class="allocation-panel locked-panel" aria-label="Locked assets">
-  <div class="section-heading"><div><h2>Locked assets</h2><p class="muted">{rows.length} {rows.length === 1 ? 'position' : 'positions'} · Soonest unlock first</p></div></div>
+<div class="locked-assets" role="region" aria-label="Locked assets">
+  <h3>Locked assets <small>{rows.length ? `${rows.length} · soonest unlock first` : ''}</small></h3>
   {#if rows.length}
     <ul class="locked-holdings">{#each rows as { position, item } (position.id)}
       <li><button onclick={() => onselect(position)}>
@@ -23,20 +23,22 @@
       </button></li>
     {/each}</ul>
   {:else}
-    <div class="locked-empty"><strong>No locked positions</strong><p class="muted">Holdings with a recorded lock will appear here.</p></div>
+    <p class="muted locked-empty">No locked positions. Holdings with a recorded lock appear here.</p>
   {/if}
-</section>
+</div>
 
 <style>
-  .locked-panel { min-width: 0; }
-  .locked-holdings { list-style: none; margin: 0; padding: 0; max-height: 336px; overflow-y: auto; }
-  li + li { border-top: 1px solid var(--line); }
-  button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 76px; border: 0; padding: 12px 0; background: transparent; color: var(--ink); text-align: left; }
-  button:hover { background: #f7f9fa; }
+  .locked-assets { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; min-width: 0; }
+  h3 { font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  h3 small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .locked-holdings { list-style: none; margin: 0 -8px; padding: 0; max-height: 264px; overflow-y: auto; }
+  li + li { border-top: 1px solid #f0f3f4; }
+  button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; border: 0; border-radius: 8px; padding: 8px; background: transparent; color: var(--ink); text-align: left; }
+  button:hover { background: #f5f8f8; }
+  button :global(.asset-icon) { width: 30px; min-width: 30px; height: 30px; }
   .locked-name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-  strong { font-size: 12px; font-weight: 550; }
-  small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
-  .locked-value { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 48%; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
-  .locked-empty { padding: 28px 0; }
-  .locked-empty p { margin-top: 7px; font-size: 12px; }
+  strong { font-size: 13px; font-weight: 550; }
+  small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+  .locked-value { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 48%; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .locked-empty { padding: 6px 0 2px; font-size: 13px; }
 </style>

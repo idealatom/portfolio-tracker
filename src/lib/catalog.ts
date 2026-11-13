@@ -137,3 +137,20 @@ export const chains = [
 ];
 
 export const chainById = (id: string | null) => chains.find(chain => chain.id === id);
+
+/** Frequently held coins. Selecting one records its exact CoinGecko identity; prices stay manual. */
+export const popularCoins = [
+  { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' }, { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+  { id: 'tether', symbol: 'USDT', name: 'Tether' }, { id: 'usd-coin', symbol: 'USDC', name: 'USD Coin' },
+  { id: 'solana', symbol: 'SOL', name: 'Solana' }, { id: 'binancecoin', symbol: 'BNB', name: 'BNB' },
+  { id: 'ripple', symbol: 'XRP', name: 'XRP' }, { id: 'the-open-network', symbol: 'TON', name: 'Toncoin' },
+  { id: 'tron', symbol: 'TRX', name: 'TRON' }, { id: 'dogecoin', symbol: 'DOGE', name: 'Dogecoin' },
+  { id: 'cardano', symbol: 'ADA', name: 'Cardano' }, { id: 'chainlink', symbol: 'LINK', name: 'Chainlink' },
+  { id: 'polkadot', symbol: 'DOT', name: 'Polkadot' }, { id: 'litecoin', symbol: 'LTC', name: 'Litecoin' },
+  { id: 'sui', symbol: 'SUI', name: 'Sui' }, { id: 'near', symbol: 'NEAR', name: 'NEAR Protocol' },
+  { id: 'cosmos', symbol: 'ATOM', name: 'Cosmos Hub' }, { id: 'bittensor', symbol: 'TAO', name: 'Bittensor' },
+  { id: 'arbitrum', symbol: 'ARB', name: 'Arbitrum' }, { id: 'optimism', symbol: 'OP', name: 'Optimism' },
+  { id: 'uniswap', symbol: 'UNI', name: 'Uniswap' }, { id: 'aave', symbol: 'AAVE', name: 'Aave' },
+  { id: 'dai', symbol: 'DAI', name: 'Dai' }, { id: 'avalanche-2', symbol: 'AVAX', name: 'Avalanche' },
+  { id: 'hyperliquid', symbol: 'HYPE', name: 'Hyperliquid' }
+] as const;

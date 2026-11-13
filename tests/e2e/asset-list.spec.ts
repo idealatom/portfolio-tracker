@@ -300,6 +300,8 @@ test('defaults to hiding dust and remembers both checkbox values across reloads 
   await openAssetFilters(page);
   await hide.check();
   await page.goto('/');
+  await page.getByRole('link', { name: 'View all assets' }).click();
+  await openAssetFilters(page);
   await expect(hide).toBeChecked();
   await expect(names).not.toContainText(['Alpha dust']);
 });

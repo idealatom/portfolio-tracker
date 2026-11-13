@@ -3,9 +3,8 @@
   import { Tooltip } from 'bits-ui';
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
-  import { estimateMoney } from './display';
-  let { groups, label, children }: { groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]> } = $props();
-  const colors = ['#147a6e', '#547fa1', '#c39750', '#7d72a3', '#68a299', '#bc7863', '#47705c', '#95a5bb'];
+  import { compactMoney, estimateMoney } from './display';
+  let { groups, label, children, variant = 'donut', colors = ['#147a6e', '#547fa1', '#c39750', '#7d72a3', '#68a299', '#bc7863', '#47705c', '#95a5bb'] }: { groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[] } = $props();
   let rows = $derived([...groups].sort((a, b) => new Decimal(b.valueUsd).cmp(a.valueUsd)));
   let total = $derived(rows.reduce((sum, group) => sum.plus(Decimal.max(0, group.valueUsd)), new Decimal(0)));
   let segments = $derived.by(() => {
@@ -17,9 +16,9 @@
         return `${80 + radius * Math.cos(angle)} ${80 + radius * Math.sin(angle)}`;
       };
       const middle = offset + Math.max(0, share) / 2, end = offset + Math.max(0, share);
-      const path = `M ${point(71, offset)} A 71 71 0 0 1 ${point(71, middle)} A 71 71 0 0 1 ${point(71, end)} L ${point(49, end)} A 49 49 0 0 0 ${point(49, middle)} A 49 49 0 0 0 ${point(49, offset)} Z`;
+      const path = `M ${point(72, offset)} A 72 72 0 0 1 ${point(72, middle)} A 72 72 0 0 1 ${point(72, end)} L ${point(54, end)} A 54 54 0 0 0 ${point(54, middle)} A 54 54 0 0 0 ${point(54, offset)} Z`;
       const percent = new Decimal(group.valueUsd).lt(0) || !total.gt(0) ? '—' : `${share > 0 && share < 0.1 ? '<0.1' : share.toFixed(1)}%`;
-      const segment = { group, share: Math.max(0, share), percent, path, color: colors[index % colors.length] };
+      const segment = { group, share: Math.max(0, share), offset, percent, path, color: colors[index % colors.length] };
       offset += segment.share;
       return segment;
     });
@@ -35,20 +34,35 @@
 {/snippet}
 
 <Tooltip.Provider delayDuration={0}>
-<div class="allocation-chart">
-  <svg viewBox="0 0 160 160" role="img" aria-label={`${label}: ${total.gt(0) ? 'share of positive balances' : 'no positive balances'}`}>
-    <circle cx="80" cy="80" r="60" fill="none" stroke="#edf2f1" stroke-width="22" />
+{#if variant === 'bar'}
+  <div class="allocation-bar" role="img" aria-label={`${label}: ${total.gt(0) ? 'share of positive balances' : 'no positive balances'}`}>
     {#each segments as segment (segment.group.key)}{#if segment.share > 0}
       <Tooltip.Root><Tooltip.Trigger>
-        {#snippet child({ props })}<path {...props} class="allocation-segment" d={segment.path} fill={segment.color} aria-label={segment.group.label} />{/snippet}
+        {#snippet child({ props })}<span {...props} class="allocation-segment" style:width={`${segment.share}%`} style:background={segment.color} aria-label={segment.group.label}></span>{/snippet}
       </Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
     {/if}{/each}
-    <text x="80" y="78" text-anchor="middle" class="allocation-chart-label">{total.gt(0) ? 'Allocation' : 'No positive'}</text><text x="80" y="95" text-anchor="middle" class="allocation-chart-unit">{total.gt(0) ? 'USD' : 'balances'}</text>
-  </svg>
-</div>
+  </div>
+{:else}
+  <div class="allocation-chart">
+    <svg viewBox="0 0 160 160" role="img" aria-label={`${label}: ${total.gt(0) ? 'share of positive balances' : 'no positive balances'}`}>
+      <circle cx="80" cy="80" r="63" fill="none" stroke="#edf2f1" stroke-width="18" />
+      {#each segments as segment (segment.group.key)}{#if segment.share > 0}
+        <Tooltip.Root><Tooltip.Trigger>
+          {#snippet child({ props })}<path {...props} class="allocation-segment" d={segment.path} fill={segment.color} aria-label={segment.group.label} />{/snippet}
+        </Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
+      {/if}{/each}
+      <text x="80" y="80" text-anchor="middle" class="allocation-chart-label">{total.gt(0) ? compactMoney(total.toFixed()) : 'No positive'}</text><text x="80" y="97" text-anchor="middle" class="allocation-chart-unit">{total.gt(0) ? `${rows.length} ${rows.length === 1 ? 'group' : 'groups'}` : 'balances'}</text>
+    </svg>
+  </div>
+{/if}
 <div class="allocation-list">{#each segments as segment (segment.group.key)}
   {@const { group, color } = segment}
   <Tooltip.Root><Tooltip.Trigger class="allocation-row"><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{estimateMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
 {/each}</div>
 </Tooltip.Provider>
 {#if rows.some(group => new Decimal(group.valueUsd).lt(0) || group.missingCount)}<p class="muted allocation-note">The chart shows positive balances. Debts and unvalued positions remain listed above.</p>{/if}
+
+<style>
+  .allocation-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: #edf2f1; gap: 2px; margin: 4px 0 14px; }
+  .allocation-bar :global(.allocation-segment) { display: block; height: 100%; min-width: 3px; }
+</style>

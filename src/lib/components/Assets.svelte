@@ -12,7 +12,8 @@
   import { accountIconUrl } from '#lib/shared/icon-origins.ts';
   import { assetCategory, assetLabels, availabilityLabels, estimateMoney } from './display';
 
-  let { data, valuation, onselect, onadd, accountId }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string } = $props();
+  let { data, valuation, onselect, onadd, accountId, limit }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void; accountId?: string; /** Compact overview list: top holdings by value, without filters. */ limit?: number } = $props();
+  let compact = $derived(limit !== undefined);
   let search = $state('');
   let types = $state<string[]>([]);
   let accounts = $state<string[]>([]);
@@ -48,7 +49,7 @@
       roiPercent: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, data.quotes).investment?.roiPercent : null,
       subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, category === 'deposits' ? 'Deposit' : assetLabels[category]].filter(Boolean).join(' · '),
       status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : value.stale ? 'Stale value' : '',
-      group: grouping === 'none' ? null : groupFor(position),
+      group: grouping === 'none' || compact ? null : groupFor(position),
       account: data.accounts.find((item) => item.id === position.accountId),
       chainId: position.chainId ?? instrument?.chainId ?? null
     };
@@ -58,6 +59,7 @@
     const { position, instrument, value } = row;
     const matchesQuality = !qualities.length || qualities.some(quality => quality === 'missing' ? !position.closed && value?.valueUsd == null : quality === 'stale' ? value?.stale : value?.valueUsd != null && !value.stale);
     const amount = position.closed ? '0' : value?.valueUsd;
+    if (compact) return !position.closed && !row.account?.archived && (!accountId || position.accountId === accountId);
     return (showClosed || !position.closed && !row.account?.archived)
       && (!accountId || position.accountId === accountId)
       && (!accounts.length || accounts.includes(position.accountId))
@@ -81,7 +83,7 @@
     return result;
   });
   const compareValue = (a: string | null | undefined, b: string | null | undefined, desc = descending) => a == null ? b == null ? 0 : 1 : b == null ? -1 : new Decimal(a).cmp(b) * (desc ? -1 : 1);
-  let rows = $derived([...filteredRows].sort((a, b) => {
+  let sortedRows = $derived([...filteredRows].sort((a, b) => {
     if (a.group && b.group && a.group.key !== b.group.key) {
       const left = groups.get(a.group.key)!, right = groups.get(b.group.key)!;
       return compareValue(left.known ? left.value.toFixed() : null, right.known ? right.value.toFixed() : null, sortColumn === 'valueUsd' ? descending : true) || left.label.localeCompare(right.label, 'en') || a.group.key.localeCompare(b.group.key);
@@ -89,6 +91,8 @@
     return compareValue(a[sortColumn], b[sortColumn])
       || a.position.name.localeCompare(b.position.name, 'en');
   }));
+  let rows = $derived(compact ? sortedRows.slice(0, limit) : sortedRows);
+  let largestShare = $derived(Math.max(1e-9, ...rows.map(row => row.valueUsd != null && row.position.direction === 'asset' && Number(valuation.assetsUsd) > 0 ? Number(row.valueUsd) / Number(valuation.assetsUsd) * 100 : 0)));
   let networks = $derived([...new Set(allRows.filter((row) => !accountId || row.position.accountId === accountId).map((row) => row.chainId).filter((id): id is string => !!id))]
     .map((id) => ({ value: id, label: chainById(id)?.name ?? `Chain ${id}`, chainId: id })));
   let protocols = $derived([...new Set(allRows.filter(row => !accountId || row.position.accountId === accountId).map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
@@ -140,6 +144,12 @@
   <span class="asset-price">{price === null ? '—' : new Decimal(price).abs().gte(0.01) || new Decimal(price).isZero() ? estimateMoney(price) : `$${formatQuantity(new Decimal(price).toSignificantDigits(4).toFixed())}`}</span>
 {/snippet}
 
+{#snippet share(value: string | null, position: Position)}
+  {@const total = new Decimal(valuation.assetsUsd)}
+  {@const percent = value !== null && position.direction === 'asset' && total.gt(0) ? new Decimal(value).div(total).times(100) : null}
+  {#if percent === null}<span class="muted">—</span>{:else}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, percent.toNumber() / largestShare * 100))}%`}></span></span>{percent.lt(0.1) && percent.gt(0) ? '<0.1' : percent.toFixed(1)}%</span>{/if}
+{/snippet}
+
 {#snippet positionReturn(position: Position, roiPercent: string | null | undefined)}
   {#if position.entryPrice !== undefined && !position.closed}
     {@const roi = roiPercent == null ? null : new Decimal(roiPercent).toDecimalPlaces(2)}
@@ -147,8 +157,11 @@
   {/if}
 {/snippet}
 
-<section class="asset-section">
-  <div class="section-heading"><div><h2>{accountId ? 'Account positions' : 'Your assets'}</h2><p class="muted">{rows.length} visible positions · Filters never change net worth</p></div><button class="button primary" onclick={onadd}>+ Add asset</button></div>
+<section class="asset-section" class:compact>
+  {#if compact}
+    <div class="section-heading"><div><h2>Top holdings</h2><p class="muted">{rows.length} of {filteredRows.length} positions · by value</p></div><a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div>
+  {:else}
+  <div class="section-heading"><div><h2>{accountId ? 'Account positions' : 'Your assets'}</h2><p class="muted">{rows.length} visible {rows.length === 1 ? 'position' : 'positions'} · Filters never change net worth</p></div><button class="button primary" onclick={onadd}>+ Add asset</button></div>
   <div class="asset-filters">
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={search} placeholder="Search name or symbol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={filtersOpen} onclick={() => filtersOpen = !filtersOpen}>Filters{filterCount ? ` · ${filterCount}` : ''}</button>
@@ -167,26 +180,31 @@
     <label class="check-label"><input type="checkbox" bind:checked={showClosed} />Include closed positions</label>
     {#if hasFilters && rows.length}<button class="button text" onclick={clearFilters}>Clear filters</button>{/if}
   </div>
+  {/if}
   {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3><p>{hasPositions ? 'Try another search or clear your filters to show assets again.' : 'Add a balance or investment, or include closed positions to review past holdings.'}</p>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
-    <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th><th>Location</th>{#each Object.entries(sortColumns) as [column, label]}<th class="number" aria-sort={sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{@render sortHeading(column as SortColumn, label)}</th>{/each}<th><span class="sr-only">Details</span></th></tr></thead><tbody>
+    <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th><th>Account</th>{#if compact}<th class="number">Value (USD)</th><th class="number share-heading">Share</th>{:else}{#each Object.entries(sortColumns) as [column, label]}<th class="number" aria-sort={sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{@render sortHeading(column as SortColumn, label)}</th>{/each}{/if}</tr></thead><tbody>
     {#each rows as row, index (row.position.id)}
-      {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan="4"><button class="group-toggle" aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</button></th><td class="number"><button class="group-toggle group-total" aria-label={`Toggle ${groups.get(row.group.key)!.label} group`} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}>{@render groupValue(row.group.key)}</button></td><td></td></tr>{/if}
+      {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan="4"><button class="group-toggle" aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</button></th><td class="number"><button class="group-toggle group-total" aria-label={`Toggle ${groups.get(row.group.key)!.label} group`} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}>{@render groupValue(row.group.key)}</button></td></tr>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
-      <tr class:closed-row={row.position.closed}>
+      <tr class="asset-row" class:closed-row={row.position.closed} onclick={(event) => { if (!(event.target as HTMLElement).closest('button, a')) onselect(row.position); }}>
         <td><button class="asset-name-button" onclick={() => onselect(row.position)}><AssetIcon position={row.position} instrument={row.instrument} /><span><strong>{row.name}</strong><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /></span></button></td>
-        <td><strong class="table-label"><AccountName account={row.account} /></strong><div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
+        <td><span class="table-label"><AccountName account={row.account} /></span><div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
+        {#if compact}
+          <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</td>
+          <td class="number share-cell">{@render share(row.valueUsd ?? null, row.position)}</td>
+        {:else}
         <td class="number">{formatQuantity(row.quantity)}{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
         <td class="number">{@render priceAmount(row.price)}</td>
         <td class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</td>
-        <td><button class="icon-button" aria-label={`View ${row.name}`} onclick={() => onselect(row.position)}>↗</button></td>
+        {/if}
       </tr>
       {/if}
     {/each}</tbody></table></div>
-    <div class="mobile-assets"><div class="mobile-asset-heading" aria-label="Sort assets">{#each Object.entries(sortColumns) as [column, label]}{@render sortHeading(column as SortColumn, label)}{/each}</div>{#each rows as row, index (row.position.id)}
+    <div class="mobile-assets">{#if !compact}<div class="mobile-asset-heading" aria-label="Sort assets">{#each Object.entries(sortColumns) as [column, label]}{@render sortHeading(column as SortColumn, label)}{/each}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /><small><AccountName account={row.account} /></small><span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}<small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small>{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</span></div>
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact /><small><AccountName account={row.account} /></small>{#if !compact}<span class="asset-locations">{@render location(row.chainId, row.position)}</span>{/if}</span><span class="number"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render positionReturn(row.position, row.roiPercent)}{#if compact}<small>{@render share(row.valueUsd ?? null, row.position)}</small>{:else}<small>{formatQuantity(row.quantity)}</small><small>Price {@render priceAmount(row.price)}</small>{/if}{#if row.status}<small class:warning={row.value?.stale}>{row.status}</small>{/if}</span></div>
       {/if}
     {/each}</div>
   {/if}
@@ -196,4 +214,11 @@
   .position-roi { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
   .position-roi.positive { color: var(--accent-dark); }
   .position-roi.negative { color: var(--red); }
+  .asset-row { cursor: pointer; }
+  .share { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 12px; color: var(--muted); }
+  .share-bar { display: inline-block; width: 56px; height: 4px; border-radius: 999px; background: #edf2f1; overflow: hidden; }
+  .share-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+  .share-heading, .share-cell { width: 130px; }
+  .compact .asset-table td { padding-block: 10px; }
+  @media (max-width: 680px) { .share-bar { width: 36px; } }
 </style>

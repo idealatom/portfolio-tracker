@@ -25,8 +25,7 @@ test.beforeEach(async ({ page }) => {
 async function openStockForm(page: Page) {
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Stocks');
-  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Stocks', exact: true }).check();
   return dialog;
 }
 
@@ -111,15 +110,14 @@ test('tracks an IPO before listing, links a ticker and preserves per-deal fees a
   await page.reload();
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Stocks');
-  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Stocks', exact: true }).check();
   await dialog.getByLabel('Asset name', { exact: true }).fill('Example IPO');
-  await dialog.getByLabel('Amount', { exact: true }).fill('10');
+  await dialog.getByLabel('Shares', { exact: true }).fill('10');
   await dialog.getByLabel('Entry price per unit').fill('80');
+  await dialog.getByText('More options', { exact: true }).click();
   await dialog.getByLabel('General commission (%)').fill('5');
   await dialog.getByLabel('Profit commission (%)').fill('20');
-  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked');
-  await page.getByRole('option', { name: 'Locked — date unknown', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Locked — date unknown', exact: true }).check();
   await page.screenshot({ path: testInfo.outputPath('ipo-form.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -140,8 +138,7 @@ test('tracks an IPO before listing, links a ticker and preserves per-deal fees a
   await expect(dialog.getByText('$920.00', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('ipo-details.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked until');
-  await page.getByRole('option', { name: 'Locked until a date', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Locked until a date', exact: true }).check();
   await dialog.getByLabel('Unlock date (UTC)').fill('2099-01-01');
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -159,9 +156,9 @@ test('preserves the ticker after a failed replacement and clears optional exit c
   const dialog = await openStockForm(page);
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('AAPL');
   await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
-  await dialog.getByLabel('Amount', { exact: true }).fill('10');
-  await dialog.locator('summary').filter({ hasText: 'Entry price & exit commissions' }).click();
+  await dialog.getByLabel('Shares', { exact: true }).fill('10');
   await dialog.getByLabel('Entry price per unit').fill('80');
+  await dialog.getByText('More options', { exact: true }).click();
   await dialog.getByLabel('General commission (%)').fill('5');
   await dialog.getByLabel('Profit commission (%)').fill('20');
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
@@ -196,8 +193,8 @@ test('preserves entry currency when assigning a non-stock instrument', async ({ 
   await page.getByText('Private crypto', { exact: true }).filter({ visible: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Instrument', exact: true }).fill('Bitcoin');
-  await page.getByRole('option', { name: 'Bitcoin · BTC · coingecko · USD', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Coin', exact: true }).fill('Bitcoin');
+  await page.getByRole('option', { name: 'Bitcoin · BTC · coingecko', exact: true }).click();
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
@@ -209,16 +206,15 @@ test('supports unknown-date locks and clearing availability on an ordinary cash 
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Asset name', { exact: true }).fill('Restricted cash');
-  await dialog.getByLabel('Confirmed balance').fill('500');
-  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Locked');
-  await page.getByRole('option', { name: 'Locked — date unknown', exact: true }).click();
+  await dialog.getByLabel('Balance').fill('500');
+  await dialog.getByText('More options', { exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Locked — date unknown', exact: true }).check();
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByText('Restricted cash', { exact: true }).filter({ visible: true }).first().click();
   await expect(dialog.getByText('Locked — date unknown', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Availability', exact: true }).fill('Available');
-  await page.getByRole('option', { name: 'Available', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Available', exact: true }).check();
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
@@ -245,13 +241,12 @@ test('shows IPO share prices in currency units when the provider quotes in pence
 test('switching a new liability form to Stocks creates a positive holding', async ({ page }) => {
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Direction', exact: true }).fill('Liability');
-  await page.getByRole('option', { name: 'Liability / debt', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Asset type', exact: true }).fill('Stocks');
-  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
+  await dialog.getByText('More options', { exact: true }).click();
+  await dialog.getByLabel('This is a debt or liability', { exact: false }).check();
+  await dialog.getByRole('radio', { name: 'Stocks', exact: true }).check();
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('AAPL');
   await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
-  await dialog.getByLabel('Amount', { exact: true }).fill('2');
+  await dialog.getByLabel('Shares', { exact: true }).fill('2');
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots.at(-1).valueUsd)).toBe('200');
@@ -263,7 +258,8 @@ test('searches by company, loads a quote, converts display currency and saves a 
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('Apple');
   await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
   await expect(dialog.getByText('Price: $100.00', { exact: true })).toBeVisible();
-  await dialog.getByLabel('Amount', { exact: true }).fill('2.5');
+  await dialog.getByLabel('Shares', { exact: true }).fill('2.5');
+  await dialog.getByText('More options', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Currency', exact: true }).fill('EUR');
   await page.getByRole('option', { name: /^EUR ·/ }).click();
   await expect(dialog.getByText('Price: 80.00 EUR', { exact: true })).toBeVisible();
@@ -278,7 +274,7 @@ test('searches by company, loads a quote, converts display currency and saves a 
   await page.getByText('Apple Inc.', { exact: true }).filter({ visible: true }).first().click();
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
   await expect(dialog.getByRole('combobox', { name: 'Ticker or company' })).toHaveValue('AAPL · Apple Inc. · NMS');
-  await dialog.getByLabel('Amount', { exact: true }).fill('3');
+  await dialog.getByLabel('Shares', { exact: true }).fill('3');
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots.at(-1).valueUsd)).toBe('300');
@@ -288,13 +284,13 @@ test('adds an ETF using the same Stocks flow and retains its underlying identity
   const dialog = await openStockForm(page);
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('VOO');
   await page.getByRole('option', { name: 'VOO · Vanguard S&P 500 ETF · PCX', exact: true }).click();
-  await dialog.getByLabel('Amount', { exact: true }).fill('4');
+  await dialog.getByLabel('Shares', { exact: true }).fill('4');
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0].assetType)).toBe('fund');
   await page.getByText('Vanguard S&P 500 ETF', { exact: true }).filter({ visible: true }).first().click();
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
-  await expect(dialog.getByRole('combobox', { name: 'Asset type', exact: true })).toHaveValue('Stocks');
+  await expect(dialog.getByRole('radio', { name: 'Stocks', exact: true })).toBeChecked();
   await expect(dialog.getByText('Price: $100.00', { exact: true })).toBeVisible();
 });
 
@@ -307,7 +303,7 @@ test('a missing quote prevents saving and a later valid selection recovers', asy
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('AAPL');
   await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveCount(0);
-  await dialog.getByLabel('Amount', { exact: true }).fill('1');
+  await dialog.getByLabel('Shares', { exact: true }).fill('1');
   await expect(dialog.getByRole('button', { name: 'Add asset', exact: true })).toBeEnabled();
 });
 
@@ -326,7 +322,7 @@ test('preserves an existing manual stock until automatic pricing is explicitly s
   await dialog.getByRole('button', { name: 'Choose a ticker for automatic prices', exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Ticker or company' }).fill('AAPL');
   await page.getByRole('option', { name: 'AAPL · Apple Inc. · NMS', exact: true }).click();
-  await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('2');
+  await expect(dialog.getByLabel('Shares', { exact: true })).toHaveValue('2');
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0])).toMatchObject({ instrumentId: 'yahoo:AAPL', valuationMode: 'market', manualUnitPrice: null });
