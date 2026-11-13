@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { confirmationDays, Decimal, evaluatePosition, formatMoney, formatPrice, formatQuantity } from '#lib/domain/index.ts';
+  import { confirmationDays, Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
   import ContractAddress from './ContractAddress.svelte';
   import AccountName from './AccountName.svelte';
   import ExactNumber from './ExactNumber.svelte';
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, modeLabels, estimateMoney, relativeTime } from './display';
+  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
     position: Position;
     data: PortfolioData;
@@ -52,9 +52,9 @@
         {#if account}
           <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} title="Open account" onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
         {/if}
-        {#if quantity !== null}<div><dt>Confirmed amount</dt><dd><ExactNumber text={formatQuantity(quantity, 6)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
+        {#if quantity !== null}<div><dt>Confirmed amount</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
         {#if unitPrice || position.valuationMode !== 'manual_total'}
-          <div><dt>Unit price</dt><dd>{#if unitPrice}<ExactNumber text={formatPrice(unitPrice, position.currency)} exact={exact(unitPrice)} />{:else}Not available{/if} <small class="fact-note">{modeLabel}</small></dd></div>
+          <div><dt>Unit price</dt><dd>{#if unitPrice}<ExactNumber text={shortPrice(unitPrice, position.currency)} exact={exact(unitPrice)} />{:else}Not available{/if} <small class="fact-note">{modeLabel}</small></dd></div>
         {:else}
           <div><dt>Valuation</dt><dd>{modeLabel}</dd></div>
         {/if}
@@ -92,7 +92,7 @@
         {#if profitFeePercent}<div><dt>Profit commission <small>{position.profitFeePercent}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
         {#if feePercent}<div><dt>General commission <small>{position.feePercent}% of invested</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
         {#if profitFeePercent || feePercent}<div class="subtotal"><dt>Net proceeds</dt><dd>{money(investment.netValue)}</dd></div>{/if}
-        <div><dt>Invested {#if quantity !== null}<small><ExactNumber text={formatQuantity(quantity, 6)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={formatPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{:else}<small>{formatPrice(position.entryPrice, position.currency)} entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
+        <div><dt>Invested {#if quantity !== null}<small><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{:else}<small>{shortPrice(position.entryPrice, position.currency)} entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
         <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}>{profit?.gt(0) ? '+' : ''}{money(investment.profit)}{#if roi !== null}<span class="roi" title="Net profit divided by invested capital, after exit commissions">{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>
       </dl>
       {#if profitFeePercent || feePercent}<p class="card-note">Both commissions are deducted at exit. Profit commission applies to positive gains before the general commission.</p>{/if}
@@ -134,7 +134,7 @@
   <dl class="ledger">
     <div><dt>Source</dt><dd>{sourceLabel}</dd></div>
     <div><dt>Price observed</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div>
-    {#if position.currency !== 'USD' || item?.fxRate !== '1'}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={formatQuantity(item.fxRate, 6)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
+    {#if position.currency !== 'USD' || item?.fxRate !== '1'}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
     {#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}
     {#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}
     {#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}
