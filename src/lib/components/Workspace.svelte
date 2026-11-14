@@ -130,7 +130,7 @@
           {#if active.id === 'overview'}
             <Overview data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'assets'}
-            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onrange={loadHistory} />
+            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} />
           {:else if active.id === 'accounts'}
             <Accounts refreshRuns={portfolio.refreshRuns} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy} onadd={addAccount} onedit={editAccount}
               onselect={showAccount}
@@ -173,7 +173,7 @@
   {:else if modal === 'account_detail' && currentAccount}
     <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>
       <HistoryChart title="Account value" snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} accountId={currentAccount.id} />
-      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onrange={loadHistory} accountId={currentAccount.id} />
+      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} />
     </Modal>
   {/if}
 {/if}

@@ -26,7 +26,7 @@ type Caller = { kind: 'session' } | { kind: 'agent'; access: AgentAccess };
 type Access = { activated: boolean; isOperator: boolean };
 
 /** Actions an agent token may run; managing tokens, invitations and restores stays with the signed-in app. */
-const agentReads = new Set(['read', 'price_history', 'search_stocks', 'export_csv', 'export_json', 'preview_csv']);
+const agentReads = new Set(['read', 'search_stocks', 'export_csv', 'export_json', 'preview_csv']);
 const agentWrites = new Set(['stock_quote', 'refresh', 'save_account', 'archive_account', 'save_position', 'close_position', 'confirm_position', 'save_settings', 'import_csv']);
 /** `…/portfolio-api/mcp`, optionally followed by the access token for clients that accept only a URL. */
 const MCP_PATH = /\/mcp(?:\/([^/]+))?\/?$/;
@@ -128,9 +128,12 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       if (input.historyDetails === true) range.p_history_details = true;
       return await envelope(ownerId, range);
     }
-    if (action === 'price_history') {
-      if (typeof input.from !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T.*Z)?$/.test(input.from) || !Number.isFinite(Date.parse(input.from))) throw new RequestError('INVALID_REQUEST', 'Use an ISO date for the price history start.');
-      return { prices: await rpc('get_price_history', { p_owner_id: ownerId, p_from: new Date(input.from).toISOString() }) };
+    if (action === 'position_history') {
+      // The change column's history: daily detailed snapshots with trimmed items, and market prices, in one reply.
+      if (typeof input.from !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T.*Z)?$/.test(input.from) || !Number.isFinite(Date.parse(input.from))) throw new RequestError('INVALID_REQUEST', 'Use an ISO date for the history start.');
+      const range = { p_owner_id: ownerId, p_from: new Date(input.from).toISOString() };
+      const [snapshots, prices] = await Promise.all([rpc('get_position_history', range), rpc('get_price_history', range)]);
+      return { snapshots, prices };
     }
     if (action === 'operator_status') {
       if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can view project quotas.', 403);

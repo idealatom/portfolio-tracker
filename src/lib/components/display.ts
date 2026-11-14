@@ -1,5 +1,5 @@
 import { aggregatePrecision, confirmationDays, Decimal, formatMoney, formatQuantity, isPositionLocked } from '#lib/domain/index.ts';
-import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, Snapshot, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
+import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 import type { DecimalString } from '#lib/domain/types.ts';
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', private: 'Private investments', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
@@ -58,11 +58,35 @@ export interface PositionTrend { points: { at: string; value: number }[]; change
 /** Periods offered for the change column, in days. */
 export const trendPeriods = { '1D': 1, '7D': 7, '30D': 30 } as const;
 export type TrendPeriod = keyof typeof trendPeriods;
+/** Days of history each period needs: its own length plus room for a missed daily snapshot. */
+export const trendHistoryDays: Record<TrendPeriod, number> = { '1D': 3, '7D': 9, '30D': 32 };
+const TREND_PERIOD_KEY = 'portfolio-change-period';
+
+/** The change period this browser chose last, so its history can load before the table appears. */
+export function savedTrendPeriod(): TrendPeriod {
+  try {
+    const saved = localStorage.getItem(TREND_PERIOD_KEY);
+    if (saved && saved in trendPeriods) return saved as TrendPeriod;
+  } catch {}
+  return '7D';
+}
+
+export function saveTrendPeriod(period: TrendPeriod) {
+  try { localStorage.setItem(TREND_PERIOD_KEY, period); } catch {}
+}
+
+/** The fields of a saved item that price a holding; the change column's history carries only these. */
+export type TrendItem = Pick<ValuedItem, 'positionId' | 'name' | 'assetType' | 'currency'>
+  & Partial<Pick<ValuedItem, 'instrumentKey' | 'chainId' | 'valueUsd' | 'quantity' | 'unitPrice' | 'quoteUnitFactor' | 'fxRate'>>;
+/** A daily detailed snapshot as the change column reads it. */
+export type TrendSnapshot = { timestamp: string; detailed?: boolean; items: TrendItem[] };
+/** Everything the change column needs: daily snapshots and market prices since the period start. */
+export type PositionHistory = { snapshots: TrendSnapshot[]; prices: PriceHistory };
 
 const DAY = 86_400_000;
 
 /** USD price of one unit: the quote when there is one, otherwise value ÷ amount; null without a positive amount. */
-export function unitPriceUsd(item: Pick<ValuedItem, 'unitPrice' | 'quoteUnitFactor' | 'fxRate' | 'valueUsd' | 'quantity'>) {
+export function unitPriceUsd(item: Pick<TrendItem, 'unitPrice' | 'quoteUnitFactor' | 'fxRate' | 'valueUsd' | 'quantity'>) {
   if (item.unitPrice != null && item.fxRate != null) return new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').times(item.fxRate);
   if (item.valueUsd != null && item.quantity != null && new Decimal(item.quantity).gt(0)) return new Decimal(item.valueUsd).abs().div(item.quantity);
   return null;
@@ -72,7 +96,7 @@ export function unitPriceUsd(item: Pick<ValuedItem, 'unitPrice' | 'quoteUnitFact
  * Keys of the asset whose price an item carries, shared by every position holding it: a cash currency, or a known instrument
  * and the token name on its network. A source sync that recreates a position, or a second wallet with the same token, keeps the history.
  */
-function assetKeys(item: ValuedItem) {
+function assetKeys(item: TrendItem) {
   if (item.assetType === 'cash') return [`cash:${item.currency}`];
   return [...(item.instrumentKey ? [`instrument:${item.instrumentKey}`] : []), `token:${item.chainId ?? ''}:${item.name.trim().toLowerCase()}`];
 }
@@ -114,12 +138,12 @@ function thin<T>(points: T[], limit: number): T[] {
  * snapshots (taken daily). The change compares against the point closest to the period start that is at least half
  * the period old.
  */
-export function positionTrends(snapshots: Snapshot[], items: ValuedItem[], days: number, now = Date.now(), prices?: Map<string, PricePoint[]>): Map<string, PositionTrend> {
+export function positionTrends(snapshots: TrendSnapshot[], items: ValuedItem[], days: number, now = Date.now(), prices?: Map<string, PricePoint[]>): Map<string, PositionTrend> {
   const period = days * DAY;
-  const history = snapshots.filter(snapshot => snapshot.detailed && Date.parse(snapshot.timestamp) < now)
+  const history = snapshots.filter(snapshot => snapshot.detailed !== false && Date.parse(snapshot.timestamp) < now)
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
     .map(snapshot => {
-      const positions = new Map<string, ValuedItem>();
+      const positions = new Map<string, TrendItem>();
       // One price per asset: the largest holding's, where a source's whole-dollar rounding distorts the price least.
       const prices = new Map<string, { price: InstanceType<typeof Decimal>; weight: InstanceType<typeof Decimal> }>();
       for (const saved of snapshot.items) {

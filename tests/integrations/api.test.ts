@@ -343,3 +343,33 @@ describe('fast commits', () => {
     }
   });
 });
+
+describe('change-column history', () => {
+  it('reads daily snapshots and market prices together, without the portfolio state', async () => {
+    const calls: { name: string; body: Record<string, unknown> }[] = [];
+    const snapshots = [{ timestamp: '2026-11-13T00:10:00.000Z', items: [{ positionId: 'p', name: 'ETH', assetType: 'crypto', currency: 'USD', unitPrice: '2000', fxRate: '1' }] }];
+    const prices = { eth: [[1794614400, '2000']] };
+    const { call } = harness(empty(), { rpc: (name, body) => {
+      calls.push({ name, body });
+      if (name === 'get_position_history') return Response.json(snapshots);
+      if (name === 'get_price_history') return Response.json(prices);
+      return undefined;
+    } });
+    const response = await call({ action: 'position_history', from: '2026-10-13' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ snapshots, prices });
+    const range = { p_owner_id: owner, p_from: '2026-10-13T00:00:00.000Z' };
+    expect(calls.filter(entry => entry.name !== 'get_profile')).toEqual([{ name: 'get_position_history', body: range }, { name: 'get_price_history', body: range }]);
+  });
+
+  it('rejects a missing or malformed start before reading', async () => {
+    const calls: string[] = [];
+    const { call } = harness(empty(), { rpc: (name) => { calls.push(name); return undefined; } });
+    for (const from of [undefined, 'yesterday', '2026-13-45']) {
+      const response = await call({ action: 'position_history', from });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.code).toBe('INVALID_REQUEST');
+    }
+    expect(calls.filter(name => name !== 'get_profile')).toEqual([]);
+  });
+});
