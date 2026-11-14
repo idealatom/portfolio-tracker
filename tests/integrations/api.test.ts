@@ -322,3 +322,24 @@ describe('bounded portfolio export', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_ERROR' } });
   });
 });
+
+describe('fast commits', () => {
+  it('reads two days of history to commit and sends none back, reading further only when those days are empty', async () => {
+    for (const recent of [true, false]) {
+      const state = empty();
+      if (recent) state.snapshots = [createSnapshot(state, { id: crypto.randomUUID(), ownerId: owner, timestamp: new Date().toISOString(), reason: 'manual', idempotencyKey: 'latest', detailed: false })];
+      const reads: Record<string, unknown>[] = [];
+      const { call, writes } = harness(state, { rpc: (name, body) => { if (name === 'get_portfolio') reads.push(body); return undefined; } });
+      const before = Date.now();
+      expect((await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: `fast-commit-${recent}` })).status).toBe(200);
+      const from = Date.parse(reads[0].p_history_from as string);
+      expect(before - from).toBeGreaterThanOrEqual(2 * 86_400_000 - 1000);
+      expect(before - from).toBeLessThan(2 * 86_400_000 + 60_000);
+      expect(reads[1]).toEqual({ p_owner_id: owner });
+      expect(reads).toHaveLength(recent ? 2 : 3);
+      const commit = writes.find(write => write.name === 'commit_portfolio')!;
+      expect((commit.body.p_state as { snapshots: unknown[] }).snapshots).toEqual([]);
+      expect((commit.body.p_snapshot as { carryOnly: boolean }).carryOnly).toBe(recent);
+    }
+  });
+});

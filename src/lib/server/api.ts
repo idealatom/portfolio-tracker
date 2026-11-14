@@ -200,7 +200,8 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         if (instrumentIds.length) updated.state.quotes.push(...await rpc<Quote[]>('get_instrument_quotes', { p_instrument_ids: instrumentIds }));
       }
       const snapshot = createSnapshot(updated.state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: updated.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
-      await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: updated.state, p_snapshot: snapshot, p_action: action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
+      // The commit stores accounts, positions and settings; history is added only as p_snapshot.
+      await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...updated.state, snapshots: [] }, p_snapshot: snapshot, p_action: action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
     });
     return await updated();
   };
@@ -291,7 +292,10 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
   async function commitAction(input: Record<string, unknown>, ownerId: string, commit: (current: StoredPortfolio) => Promise<unknown>) {
     if (typeof input.idempotencyKey !== 'string' || !/^[\w-]{6,128}$/.test(input.idempotencyKey) || !Number.isSafeInteger(input.expectedVersion) || (input.expectedVersion as number) < 0) throw new RequestError('INVALID_REQUEST', 'A valid request ID and portfolio version are required.');
     // A concurrent commit must become visible to the replay lookup before its version can conflict.
-    const current = await state(ownerId);
+    // A commit compares only against the latest snapshot: two days of history usually hold it, and a year is read only
+    // when they do not. Reading a year on every save made writes take seconds.
+    let current = await state(ownerId, { p_history_from: new Date(Date.now() - 2 * 86_400_000).toISOString() });
+    if (!current.snapshots.length) current = await state(ownerId);
     const previous = await rpc<{ action: string } | null>('get_operation_result', { p_owner_id: ownerId, p_idempotency_key: input.idempotencyKey });
     if (previous) {
       if (previous.action !== input.action) throw new RequestError('IDEMPOTENCY_CONFLICT', 'This request ID was used for a different operation.', 409);
