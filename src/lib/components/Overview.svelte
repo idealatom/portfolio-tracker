@@ -104,5 +104,5 @@
     </section>
   </div>
 
-  <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} {onrange} limit={8} />
+  <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} limit={8} />
 {/if}

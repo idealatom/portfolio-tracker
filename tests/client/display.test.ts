@@ -145,6 +145,13 @@ it('compares the price of one unit, so deposits and withdrawals do not count as 
   expect(positionTrends([snapshot('2026-11-07T00:10:00Z', [quoted('200')])], [quoted('220')], 7, now).get('p')!.change).toMatchObject({ kind: 'price', from: '2.5', to: '2.75', percent: '10' });
 });
 
+it('reads the trimmed daily snapshots the change-column history sends, where null fields are left out', () => {
+  // The server sends only detailed snapshots, without the flag, and only the fields that price a holding.
+  const trimmed = [{ timestamp: '2026-11-07T00:10:00Z', items: [{ positionId: 'p', name: 'HYPE', chainId: '999', assetType: 'crypto' as const, currency: 'USD', quantity: '2', valueUsd: '160' }] }];
+  const trend = positionTrends(trimmed, [holding({ quantity: '2', valueUsd: '180' })], 7, now).get('p')!;
+  expect(trend.change).toMatchObject({ kind: 'price', from: '80', to: '90', percent: '12.5', since: '2026-11-07T00:10:00Z' });
+});
+
 it('keeps an asset\'s price history when a sync recreates its position or another position holds it', () => {
   const wbtc = (positionId: string, quantity: string, valueUsd: string, extra: Partial<ValuedItem> = {}) => holding({ positionId, name: 'WBTC', chainId: '1', quantity, valueUsd, ...extra });
   const snapshots = [

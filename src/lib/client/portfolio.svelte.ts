@@ -4,6 +4,7 @@ import { createClient, type FunctionRegion, type Session } from '@supabase/supab
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
+import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
 import { clock } from './clock';
 import { toasts } from './toasts.svelte.ts';
 
@@ -24,6 +25,8 @@ const client = configured ? createClient(url!, key!, {
 const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const demoOwner = '00000000-0000-4000-8000-000000000001';
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
+/** How long one change-column history serves every view before the next view loads it again. */
+const POSITION_HISTORY_TTL = 10 * 60_000;
 export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
 /** Whether any snapshot is saved, and whether any of them counted a holding. */
 export type HistoryStatus = { snapshots: boolean; holdings: boolean };
@@ -63,6 +66,7 @@ export const portfolio = new class {
   private importingVersion = 0;
   private importCsv: string | null = null;
   private importTimezone: string | undefined;
+  private positionHistory: { days: number; loadedAt: number; epoch: number; result: Promise<PositionHistory> } | null = null;
   get valuation() { return this.data ? evaluatePortfolio(this.data, clock.now) : null; }
 
   private async request(action: string, payload: Record<string, unknown> = {}) {
@@ -127,6 +131,8 @@ export const portfolio = new class {
         const { data, error } = await client.auth.getSession();
         if (error) throw error;
         this.session = data.session;
+        // The change column's history loads alongside the portfolio instead of after the table appears.
+        if (this.session) this.loadPositionHistory(trendHistoryDays[savedTrendPeriod()]).catch(() => {});
         client.auth.onAuthStateChange((event, session) => {
           if (event === 'SIGNED_OUT' || (this.session && session?.user.id !== this.session.user.id)) this.clear();
           this.session = session;
@@ -184,10 +190,22 @@ export const portfolio = new class {
     return (response.state as PortfolioData | null)?.snapshots ?? [];
   }
 
-  /** Market price points per held instrument since `from`, as [unix seconds, price]; the demo has none. */
-  async loadPriceHistory(from: string): Promise<Record<string, [number, string][]>> {
-    if (this.demo || !this.session) return {};
-    return (await this.request('price_history', { from })).prices ?? {};
+  /**
+   * The change column's history for the last `days`: daily detailed snapshots with only the fields that price a holding,
+   * and market prices. One request serves the overview, the asset list, account dialogs and shorter periods for a few
+   * minutes; a failed request is not kept, so the next view tries again. The demo keeps its snapshots in memory.
+   */
+  loadPositionHistory(days: number): Promise<PositionHistory> {
+    if (this.demo) return Promise.resolve({ snapshots: (this.data?.snapshots ?? []).filter(snapshot => snapshot.detailed), prices: {} });
+    if (!this.session) return Promise.resolve({ snapshots: [], prices: {} });
+    const cached = this.positionHistory;
+    if (cached && cached.epoch === this.epoch && cached.days >= days && Date.now() - cached.loadedAt < POSITION_HISTORY_TTL) return cached.result;
+    const from = new Date(Date.now() - days * 86_400_000).toISOString();
+    const result: Promise<PositionHistory> = this.request('position_history', { from }).then(response => ({ snapshots: response.snapshots ?? [], prices: response.prices ?? {} }));
+    const entry = { days, loadedAt: Date.now(), epoch: this.epoch, result };
+    this.positionHistory = entry;
+    result.catch(() => { if (this.positionHistory === entry) this.positionHistory = null; });
+    return result;
   }
 
   async searchStocks(query: string): Promise<StockSearchResult[]> {
@@ -252,6 +270,7 @@ export const portfolio = new class {
 
   private clear() {
     this.epoch++;
+    this.positionHistory = null;
     this.data = null;
     this.profile = null;
     this.session = null;

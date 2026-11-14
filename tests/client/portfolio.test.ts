@@ -47,6 +47,28 @@ describe('client session and concurrent reads', () => {
     expect(portfolio.version).toBe(4);
   });
 
+  it('shares one change-column history between views and shorter periods, and retries after a failure', async () => {
+    const portfolio = await signedIn();
+    const history = { snapshots: [{ timestamp: '2026-11-13T00:10:00Z', items: [] }], prices: { eth: [[1794614400, '2000']] } };
+    invoke.mockResolvedValueOnce({ data: history, error: null });
+    const before = Date.now();
+    const [first, second] = await Promise.all([portfolio.loadPositionHistory(9), portfolio.loadPositionHistory(9)]);
+    expect(first).toEqual(history);
+    expect(second).toBe(first);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const { body } = invoke.mock.calls[0][1] as { body: { action: string; from: string } };
+    expect(body.action).toBe('position_history');
+    expect(before - Date.parse(body.from)).toBeGreaterThanOrEqual(9 * 86_400_000 - 1000);
+    expect(await portfolio.loadPositionHistory(3)).toBe(first);
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    invoke.mockResolvedValueOnce({ data: { error: { code: 'DATABASE_ERROR', message: 'Down' } }, error: null });
+    await expect(portfolio.loadPositionHistory(32)).rejects.toThrow('Down');
+    invoke.mockResolvedValueOnce({ data: { snapshots: [], prices: {} }, error: null });
+    expect(await portfolio.loadPositionHistory(32)).toEqual({ snapshots: [], prices: {} });
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+
   it.each(['deferred', 'running', 'partial', 'complete'])('reports the actual refresh outcome (%s) without changing confirmation dates', async (status) => {
     const portfolio = await signedIn();
     const refreshed = empty();
