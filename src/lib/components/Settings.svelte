@@ -5,6 +5,7 @@
   import { dateTime } from './display';
   import SearchSelect from './SearchSelect.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
+  import AgentAccess from './AgentAccess.svelte';
   let timezone = $state(portfolio.data?.settings.timezone ?? 'UTC');
   let timeFormat = $state<NonNullable<PortfolioSettings['timeFormat']>>(portfolio.data?.settings.timeFormat ?? '24h');
   const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -101,6 +102,8 @@
       {/if}
     </div>
   </section>
+
+  <AgentAccess />
 
   <section class="settings-panel">
     <div class="section-heading"><h2>Data sources</h2><button class="button secondary small" disabled={portfolio.busy || !portfolio.online} onclick={() => run(() => portfolio.refresh())}>Refresh prices</button></div>

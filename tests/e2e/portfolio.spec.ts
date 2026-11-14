@@ -489,3 +489,11 @@ test('required-field validation remains English regardless of browser locale', a
   await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
   await expect(dialog).toBeHidden();
 });
+
+test('agent access waits for a connected cloud project in the demo', async ({ page }) => {
+  await page.goto('/settings');
+  const section = page.getByRole('region', { name: 'AI agents' });
+  await expect(section).toBeVisible();
+  await expect(section.getByText('Available after the cloud project is connected.', { exact: true })).toBeVisible();
+  await expect(section.getByRole('button', { name: 'Create token' })).toHaveCount(0);
+});

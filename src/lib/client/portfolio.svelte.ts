@@ -16,6 +16,7 @@ const client = configured ? createClient(url!, key!, {
 const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const demoOwner = '00000000-0000-4000-8000-000000000001';
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
+export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
 
 export const portfolio = new class {
   data = $state<PortfolioData | null>(null);
@@ -30,6 +31,9 @@ export const portfolio = new class {
   invitationUrl = $state<string | null>(null);
   lastExportAt = $state<string | null>(null);
   operatorStatus = $state<Record<string, unknown> | null>(null);
+  agentTokens = $state<AgentToken[] | null>(null);
+  /** The MCP endpoint that agents connect to, served by the project's portfolio-api function. */
+  readonly mcpUrl = configured ? `${url!.replace(/\/$/, '')}/functions/v1/portfolio-api/mcp` : null;
   refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
   configured = configured;
   demo = demo;
@@ -173,6 +177,31 @@ export const portfolio = new class {
     catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load project usage.'; }
   }
 
+  async loadAgentTokens() {
+    if (this.demo || !this.session) return;
+    try { this.agentTokens = (await this.request('list_agent_tokens')).tokens; }
+    catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load access tokens.'; }
+  }
+
+  /** Creates an access token for an agent and returns its secret, which the server never shows again. */
+  async createAgentToken(name: string, access: AgentToken['access']): Promise<string | null> {
+    let secret: string | null = null;
+    const done = await this.run(async () => {
+      if (this.demo) throw new Error('Agent access requires a connected Supabase project.');
+      const response = await this.request('create_agent_token', { name, access });
+      this.agentTokens = response.tokens;
+      secret = response.secret;
+    });
+    return done ? secret : null;
+  }
+
+  revokeAgentToken(id: string) {
+    return this.run(async () => {
+      this.agentTokens = (await this.request('revoke_agent_token', { id })).tokens;
+      this.notice = 'Token revoked';
+    });
+  }
+
   async signIn(inviteToken?: string) {
     await this.run(async () => {
       if (!client) throw new Error('Supabase is not configured. Follow the setup guide to enable Google sign-in.');
@@ -192,6 +221,7 @@ export const portfolio = new class {
     this.invitationUrl = null;
     this.lastExportAt = null;
     this.operatorStatus = null;
+    this.agentTokens = null;
     this.importCsv = null;
     this.refreshRuns = [];
     this.version = 0;

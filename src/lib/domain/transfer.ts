@@ -258,8 +258,8 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
   return { ...portfolio, quotes: [] };
 }
 
-const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction'];
-const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
+export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction'];
+export const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
 
 export function positionsToCsv(data: PortfolioData): string {
   const rows = data.positions.filter((position) => !position.closed && position.source === 'manual' && data.accounts.some((account) => account.id === position.accountId && !account.archived)).map((position) => {
