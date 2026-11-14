@@ -268,3 +268,54 @@ describe('access token management in the app', () => {
     expect((await call({ action: 'revoke_agent_token', id: 'nope' })).status).toBe(400);
   });
 });
+
+describe('isolation between owners', () => {
+  it('never reads or changes another owner’s portfolio, whatever ids or owner fields the agent sends', async () => {
+    const victim = '55555555-5555-4555-8555-555555555555';
+    const victimAccount = '66666666-6666-4666-8666-666666666666';
+    const victimPosition = '77777777-7777-4777-8777-777777777777';
+    const portfolios: Record<string, StoredPortfolio> = {
+      [owner]: { accounts: [bank()], positions: [cash()], instruments: [], quotes: [eurRate()], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 3 },
+      [victim]: { accounts: [{ ...bank(), id: victimAccount, ownerId: victim, name: 'Victim private bank' }], positions: [{ ...cash(), id: victimPosition, ownerId: victim, accountId: victimAccount, name: 'Victim savings' }], instruments: [], quotes: [eurRate()], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 9 }
+    };
+    const victimBefore = structuredClone(portfolios[victim]);
+    const owners: unknown[] = [];
+    const handler = createHandler(config, async (input, init) => {
+      const name = new URL(String(input)).pathname.split('/').at(-1)!;
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if ('p_owner_id' in body) owners.push(body.p_owner_id);
+      if (name === 'resolve_agent_token') return Response.json(body.p_token_hash === hash(writeToken) ? { id: 'token', ownerId: owner, access: 'write' } : null);
+      const stored = portfolios[body.p_owner_id];
+      if (name === 'get_portfolio') return Response.json(structuredClone(stored));
+      if (name === 'get_profile') return Response.json({ activated: true, isOperator: false });
+      if (name === 'get_refresh_status' || name === 'get_operation_result') return Response.json(null);
+      if (name === 'acquire_refresh') return Response.json({ status: 'running', runId: 'run' });
+      if (name === 'commit_portfolio') {
+        portfolios[body.p_owner_id] = { ...stored, ...body.p_state, snapshots: [...stored.snapshots, body.p_snapshot], version: stored.version + 1 };
+        return Response.json({ version: stored.version + 1 });
+      }
+      return Response.json({ message: `unexpected ${name}` }, { status: 500 });
+    });
+    const smuggled = { ownerId: victim, owner_id: victim, p_owner_id: victim };
+    const calls: [string, Record<string, unknown>][] = [
+      ['get_portfolio', { ...smuggled }], ['get_portfolio', { accountId: victimAccount, includeArchived: true, includeClosed: true }],
+      ['get_history', { from: '2000-01-01', ...smuggled }], ['export_portfolio', { format: 'csv', ...smuggled }],
+      ['save_position', { id: victimPosition, quantity: '1', ...smuggled }], ['save_position', { accountId: victimAccount, type: 'cash', quantity: '1' }],
+      ['close_position', { id: victimPosition }], ['confirm_positions', { ids: [victimPosition] }],
+      ['save_account', { id: victimAccount, name: 'Taken' }], ['archive_account', { id: victimAccount }], ['archive_account', { id: victimAccount, restore: true }],
+      ['refresh_prices', { accountId: victimAccount }],
+      ['import_positions_csv', { csv: 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note\nVictim private bank,bank,cash,,,,EUR,5,fx,,,asset,,,,2026-11-01T00:00:00Z,', confirm: true }]
+    ];
+    for (const [name, args] of calls) {
+      const response = await handler(new Request(base, { method: 'POST', headers: { authorization: `Bearer ${writeToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }));
+      const text = await response.text();
+      expect(text, name).not.toMatch(/Victim/);
+      const result = JSON.parse(text).result;
+      if (name === 'confirm_positions') expect(result.structuredContent.confirmed).toEqual([]);
+      else if (!['get_portfolio', 'get_history', 'export_portfolio', 'refresh_prices'].includes(name) || (name === 'get_portfolio' && args.accountId)) expect(result.isError, name).toBe(true);
+    }
+    expect(owners.length).toBeGreaterThan(10);
+    expect(new Set(owners)).toEqual(new Set([owner]));
+    expect(portfolios[victim]).toEqual(victimBefore);
+  });
+});
