@@ -311,7 +311,12 @@
     <!-- Moves under 0.1% (a stablecoin's quote noise) read as flat. -->
     {@const shown = value.percent === null ? delta.toDecimalPlaces(2) : new Decimal(value.percent).abs().lt('0.1') ? new Decimal(0) : new Decimal(value.percent)}
     <span class="value-change" class:positive={shown.gt(0)} class:negative={shown.lt(0)} title={changeTitle(value)}>{value.percent === null ? signedMoney(delta.toFixed()) : percentLabel(value.percent)}</span>
-  {:else}<span class="muted" title={historyLoading ? 'Loading history…' : `No saved price from ${periodNames[period]} ago yet.`}>—</span>{/if}
+  {:else}<span class="muted" title={`No saved price from ${periodNames[period]} ago yet.`}>—</span>{/if}
+{/snippet}
+
+<!-- While history loads, each row shows a pulsing line and figure; rows start a little apart, so the pulse runs down the table. -->
+{#snippet trendSkeleton(index: number, line = true)}
+  <span class="trend-skeleton" style:animation-delay={`${(index % 10) * 90}ms`} title="Loading history…" aria-hidden="true">{#if line}<svg viewBox="0 0 64 22" width="64" height="22"><path d="M2 15 C9 15 11 8 18 9 S29 16 37 12 S50 5 62 7" /></svg>{/if}<span class="skeleton-figure"></span></span>
 {/snippet}
 
 {#snippet periodSwitch()}
@@ -362,7 +367,7 @@
   {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if hasPositions && hideSmall}<button class="button secondary" onclick={() => setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
     <!-- One table for the overview and the Assets page: the overview shows the top rows by value, without filters or sorting. -->
-    <div class="table-scroll asset-table"><table><thead><tr><th>Asset</th>{#if !accountId}<th>Account</th>{/if}{#each columns as column}<th class="number" class:trend-heading={column === 'change'} aria-sort={compact ? undefined : sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{@render columnHeading(column)}</span>{:else}{@render columnHeading(column)}{/if}</th>{/each}<th class="number share-heading">Share</th></tr></thead><tbody>
+    <div class="table-scroll asset-table"><table aria-busy={historyLoading}><thead><tr><th>Asset</th>{#if !accountId}<th>Account</th>{/if}{#each columns as column}<th class="number" class:trend-heading={column === 'change'} aria-sort={compact ? undefined : sortColumn === column ? descending ? 'descending' : 'ascending' : 'none'}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{@render columnHeading(column)}</span>{:else}{@render columnHeading(column)}{/if}</th>{/each}<th class="number share-heading">Share</th></tr></thead><tbody>
     {#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan={columns.length + (accountId ? 0 : 1)}><button class="group-toggle" aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</button></th><td class="number"><button class="group-toggle group-total" aria-label={`Toggle ${groups.get(row.group.key)!.label} group`} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}>{@render groupValue(row.group.key)}</button></td><td class="share-cell">{@render share(groups.get(row.group.key)!.known ? groups.get(row.group.key)!.value.toFixed() : null)}</td></tr>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
@@ -372,7 +377,7 @@
         <td class="number" title={row.quantity ? formatQuantity(row.quantity) : undefined}>{shortQuantity(row.quantity)}{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
         <td class="number"><span class="asset-price" title={row.price ? `$${formatQuantity(row.price)}` : undefined}>{shortPrice(row.price)}</span></td>
         {#if showTrends}
-          <td class="number trend-cell"><span class="trend">{#if row.trend}<Sparkline points={row.trend.points} />{/if}{@render change(row.trend?.change)}</span></td>
+          <td class="number trend-cell"><span class="trend">{#if historyLoading && !row.position.closed}{@render trendSkeleton(index)}{:else}{#if row.trend}<Sparkline points={row.trend.points} />{/if}{@render change(row.trend?.change)}{/if}</span></td>
         {/if}
         <td class="number">{@render valueCell(row)}</td>
         <td class="number share-cell">{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</td>
@@ -382,7 +387,7 @@
     <div class="mobile-assets">{#if !compact || showTrends}<div class="mobile-asset-heading" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each columns as column}{@render sortHeading(column)}{/each}{/if}{#if showTrends}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if !accountId}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row)}{#if showTrends && row.trend?.change}<small>{period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null}<small><span>{shortQuantity(row.quantity)}</span>{#if row.price !== null}{' × '}<span class="asset-price">{shortPrice(row.price)}</span>{/if}</small>{/if}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small></span></div>
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if !accountId}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row)}{#if showTrends && historyLoading && !row.position.closed}<small>{period} {@render trendSkeleton(index, false)}</small>{:else if showTrends && row.trend?.change}<small>{period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null}<small><span>{shortQuantity(row.quantity)}</span>{#if row.price !== null}{' × '}<span class="asset-price">{shortPrice(row.price)}</span>{/if}</small>{/if}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small></span></div>
       {/if}
     {/each}</div>
   {/if}
@@ -397,6 +402,10 @@
   .value-change.negative { color: var(--red); }
   .trend { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
   .trend-cell { min-width: 140px; }
+  .trend-skeleton { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; animation: skeleton-pulse 1.1s ease-in-out infinite alternate; }
+  .trend-skeleton svg { display: block; overflow: visible; }
+  .trend-skeleton path { fill: none; stroke: var(--fill-strong); stroke-width: 2; stroke-linecap: round; }
+  .skeleton-figure { display: inline-block; width: 42px; height: 12px; border-radius: 999px; background: var(--fill-strong); }
   .trend-head { display: inline-flex; align-items: center; gap: 10px; }
   .period-switch { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--fill); gap: 1px; }
   .period-switch button { border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; font-size: 10px; font-weight: 650; letter-spacing: .3px; padding: 3px 7px; min-height: 24px; }
