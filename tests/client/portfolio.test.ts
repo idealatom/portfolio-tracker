@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Instrument, PortfolioData, Quote } from '../../src/lib/domain/types.ts';
+import type { Instrument, PortfolioData, Quote, Snapshot } from '../../src/lib/domain/types.ts';
 
-const { invoke, signOut } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn() }));
+const { invoke, signOut, getSession } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn(), getSession: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
 vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
-vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut } }) }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut, getSession, onAuthStateChange: vi.fn() } }) }));
 
 const empty = (): PortfolioData => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
@@ -142,6 +142,99 @@ describe('client session and concurrent reads', () => {
     expect(portfolio.data?.quotes).toHaveLength(1);
     expect(portfolio.data?.quotes[0]).toMatchObject({ price: '110', observedAt: '2026-10-09T11:00:00Z' });
     expect(portfolio.data?.instruments).toHaveLength(1);
+  });
+});
+
+describe('reading the current state', () => {
+  beforeEach(() => {
+    vi.resetModules(); vi.clearAllMocks(); invoke.mockReset();
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn() });
+  });
+  const profile = { id: 'user-one', active: true, operator: false };
+
+  it('polls with the tag of the state it has and keeps that state when nothing changed', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 3, profile, history: { snapshots: true, holdings: true }, refresh: { status: 'success', errors: [] }, tag: 'tag-1' }, error: null });
+    await portfolio.load();
+    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read' } });
+    expect(portfolio.history).toEqual({ snapshots: true, holdings: true });
+    const shown = portfolio.data;
+    invoke.mockResolvedValueOnce({ data: { unchanged: true, refresh: { status: 'partial', errors: [{ source: 'fx', code: 'fx_unavailable' }] } }, error: null });
+    await portfolio.load();
+    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read', known: 'tag-1' } });
+    expect(portfolio.data).toBe(shown);
+    expect(portfolio.version).toBe(3);
+    expect(portfolio.refreshRuns[0]).toMatchObject({ status: 'partial', error: 'fx: fx unavailable' });
+    const changed = empty(); changed.settings.timezone = 'Asia/Bangkok';
+    invoke.mockResolvedValueOnce({ data: { state: changed, version: 4, profile, history: { snapshots: true, holdings: true }, tag: 'tag-2' }, error: null });
+    await portfolio.load();
+    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read', known: 'tag-1' } });
+    expect(portfolio.data?.settings.timezone).toBe('Asia/Bangkok');
+    invoke.mockResolvedValueOnce({ data: { unchanged: true }, error: null });
+    await portfolio.load();
+    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read', known: 'tag-2' } });
+  });
+
+  it('leaves the state in place when a reply carries the tag it already has, so charts keep their history', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, tag: 'tag-1' }, error: null });
+    await portfolio.load();
+    const shown = portfolio.data;
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, refresh: { status: 'complete', errors: [] }, tag: 'tag-1' }, error: null });
+    await portfolio.refresh(undefined, 'open');
+    expect(portfolio.data).toBe(shown);
+    expect(portfolio.refreshRuns[0].status).toBe('complete');
+    // A reply without a tag replaces the state and makes the next poll read it in full.
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 4 }, error: null });
+    expect(await portfolio.mutate('save_settings', { settings: empty().settings })).toBe(true);
+    expect(portfolio.data).not.toBe(shown);
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 4 }, error: null });
+    await portfolio.load();
+    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read' } });
+  });
+
+  it('works out what it needs about history from the snapshots of a reply that has no history status', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+    const state = empty();
+    state.snapshots = [{ totalCount: 0 } as Snapshot, { totalCount: 2 } as Snapshot];
+    invoke.mockResolvedValueOnce({ data: { state, version: 1, profile }, error: null });
+    await portfolio.load();
+    expect(portfolio.history).toEqual({ snapshots: true, holdings: true });
+  });
+
+  it('reads the overview chart\'s default range together with the portfolio on start and hands it to the first chart', async () => {
+    vi.doMock('$app/env', () => ({ browser: true }));
+    try {
+      vi.stubGlobal('window', { addEventListener: vi.fn(), setInterval: vi.fn() });
+      vi.stubGlobal('document', { addEventListener: vi.fn(), hidden: false });
+      vi.stubGlobal('location', { hash: '', pathname: '/', search: '' });
+      getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'user-one', email: 'one@example.test' } } }, error: null });
+      const point = { id: 'early', timestamp: new Date().toISOString(), totalCount: 1 } as Snapshot;
+      invoke.mockImplementation(async (_name: string, { body }: { body: Record<string, unknown> }) => ({ error: null,
+        data: body.from ? { state: { ...empty(), snapshots: [point] }, version: 1 } : { state: empty(), version: 1, profile, history: { snapshots: true, holdings: true }, tag: 'tag-1' } }));
+      const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+      await portfolio.init({ chart: true });
+      const [early, read] = invoke.mock.calls.map(([, { body }]) => body);
+      expect(early).toMatchObject({ action: 'read', historyDetails: false });
+      expect(Date.parse(early.to) - Date.parse(early.from)).toBe(30 * 86_400_000);
+      expect(read).toEqual({ action: 'read' });
+      const ranges = () => invoke.mock.calls.filter(([, { body }]) => body.from).length;
+      const later = (value: string) => new Date(Date.parse(value) + 2_000).toISOString();
+      // A detailed range for an asset chart is not the one read on start.
+      await portfolio.loadHistory(later(early.from), later(early.to), true);
+      expect(ranges()).toBe(2);
+      expect(await portfolio.loadHistory(later(early.from), later(early.to))).toEqual([point]);
+      expect(ranges()).toBe(2);
+      // It is used once: a chart that reloads after a change reads its range again.
+      await portfolio.loadHistory(later(early.from), later(early.to));
+      expect(ranges()).toBe(3);
+    } finally {
+      vi.doMock('$app/env', () => ({ browser: false }));
+    }
   });
 });
 

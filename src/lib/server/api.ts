@@ -32,6 +32,8 @@ const agentWrites = new Set(['stock_quote', 'refresh', 'save_account', 'archive_
 const MCP_PATH = /\/mcp(?:\/([^/]+))?\/?$/;
 const AGENT_TOKEN = /^ptk_[\da-f]{64}$/;
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+/** A history range no snapshot falls in, for reads that need only the current state. */
+const NO_HISTORY = { p_history_from: 'infinity', p_history_to: '-infinity' };
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 const sha256 = async (value: string) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
 
@@ -78,19 +80,28 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
   };
   const profile = (ownerId: string) => rpc<{ activated: boolean; isOperator: boolean }>('get_profile', { p_owner_id: ownerId });
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
-  const envelope = async (ownerId: string, range: Record<string, unknown> = {}) => {
-    const stored = await state(ownerId, range);
+  /** The portfolio with the snapshots in `range`, its owner's profile and the latest refresh, read in parallel. */
+  const envelope = async (ownerId: string, range: Record<string, unknown> = {}, known?: Access) => {
+    const [stored, access, refresh] = await Promise.all([state(ownerId, range), known ?? profile(ownerId), rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId })]);
     const { version, profile: _profile, ...data } = stored;
-    const access = await profile(ownerId);
-    const refresh = await rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId });
     return { state: data, version, profile: { id: ownerId, active: access.activated, operator: access.isOperator }, refresh };
+  };
+  /**
+   * What the app shows now: the portfolio without snapshots, since every chart loads its own range, and the two facts
+   * about saved history the app needs before it does. The tag identifies everything but the refresh status, so a
+   * poll that already has it gets a reply of a few bytes instead.
+   */
+  const appState = async (ownerId: string, known?: Access) => {
+    const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY, known), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
+    const reply = { ...body, history };
+    return { ...reply, refresh, tag: await sha256(JSON.stringify(reply)) };
   };
 
   /** Runs one portfolio action for an authenticated, active owner and returns the response body. */
   const execute = async (ownerId: string, input: Record<string, unknown>, access: Access, caller: Caller): Promise<any> => {
     const action = input.action as string;
-    // The app redraws its charts from the reply; an agent only needs the current state, without history.
-    const updated = () => envelope(ownerId, caller.kind === 'agent' ? { p_history_from: 'infinity', p_history_to: '-infinity' } : {});
+    // Neither the app nor an agent needs history in the reply to a change: the app's charts reload their own range.
+    const updated = () => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId, access);
     if (caller.kind === 'agent' && !(agentReads.has(action) || (caller.access === 'write' && agentWrites.has(action))))
       throw new RequestError('FORBIDDEN', agentWrites.has(action) ? 'This access token is read-only.' : 'This operation is not available to agents.', 403);
     if (action === 'list_agent_tokens') return { tokens: await rpc('list_agent_tokens', { p_owner_id: ownerId }) };
@@ -126,7 +137,11 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       }
       if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
       if (input.historyDetails === true) range.p_history_details = true;
-      return await envelope(ownerId, range);
+      if (caller.kind === 'agent') return await envelope(ownerId, range);
+      if (Object.keys(range).length) return await envelope(ownerId, range, access);
+      // The app's start and its polls: a poll that already has this state gets only the refresh status.
+      const reply = await appState(ownerId, access);
+      return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
     }
     if (action === 'price_history') {
       if (typeof input.from !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T.*Z)?$/.test(input.from) || !Number.isFinite(Date.parse(input.from))) throw new RequestError('INVALID_REQUEST', 'Use an ISO date for the price history start.');
@@ -189,7 +204,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         if (!restored.snapshots.length) restored.snapshots.push(createSnapshot({ ...restored, quotes: current.quotes }, { id: crypto.randomUUID(), ownerId, timestamp: new Date().toISOString(), reason: 'import', idempotencyKey: input.idempotencyKey as string, detailed: true }));
         return rpc('restore_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_data: restored });
       });
-      return await envelope(ownerId);
+      return await updated();
     }
     if (!['save_account', 'archive_account', 'save_position', 'close_position', 'confirm_position', 'save_observation', 'save_settings', 'import_csv'].includes(action)) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
     await commitAction(input, ownerId, async (current) => {
@@ -271,7 +286,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       if (input.action === 'activate_invitation') {
         if (typeof input.token !== 'string' || !/^[\da-f]{64}$/.test(input.token)) throw new RequestError('INVALID_REQUEST', 'Invalid invitation token.');
         await rpc('redeem_invitation', { p_owner_id: ownerId, p_token_hash: await sha256(input.token) });
-        return reply(await envelope(ownerId));
+        return reply(await appState(ownerId));
       }
       const access = await profile(ownerId);
       if (!access.activated) {

@@ -35,7 +35,8 @@
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
-  let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.data?.snapshots.some(snapshot => snapshot.totalCount > 0));
+  /** Nothing held now or ever: the overview offers a first account or asset instead of a chart. */
+  let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.history.holdings);
 
   $effect(() => {
     const owner = portfolio.session?.user.id;
@@ -57,7 +58,7 @@
     update();
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
-    portfolio.init();
+    portfolio.init({ chart: section === 'overview' });
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   });
 
@@ -128,7 +129,7 @@
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
-            <Overview data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} />
+            <Overview data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onrange={loadHistory} />
           {:else if active.id === 'accounts'}

@@ -2,7 +2,7 @@ import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
 import { createClient, type FunctionRegion, type Session } from '@supabase/supabase-js';
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
-import type { PortfolioData, PortfolioSettings, Instrument, Quote } from '#lib/domain/types.ts';
+import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { clock } from './clock';
 import { toasts } from './toasts.svelte.ts';
@@ -25,9 +25,15 @@ const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost',
 const demoOwner = '00000000-0000-4000-8000-000000000001';
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
 export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
+/** Whether any snapshot is saved, and whether any of them counted a holding. */
+export type HistoryStatus = { snapshots: boolean; holdings: boolean };
+const historyStatus = (snapshots: Snapshot[] = []): HistoryStatus => ({ snapshots: snapshots.length > 0, holdings: snapshots.some(snapshot => snapshot.totalCount > 0) });
+const DAY = 86_400_000;
 
 export const portfolio = new class {
+  /** The current portfolio. The app reads it without snapshots (`snapshots` stays empty) and charts load their own range; the demo keeps all of them. */
   data = $state<PortfolioData | null>(null);
+  history = $state<HistoryStatus>({ snapshots: false, holdings: false });
   profile = $state<{ id: string; active: boolean; operator: boolean; email?: string } | null>(null);
   session = $state<Session | { user: { id: string; email: string } } | null>(null);
   loading = $state(true);
@@ -47,6 +53,10 @@ export const portfolio = new class {
   configured = configured;
   demo = demo;
   version = 0;
+  /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
+  private tag: string | null = null;
+  /** The overview chart's default 30 days, requested on start together with the portfolio so the chart does not wait for it. */
+  private startHistory: { from: number; to: number; snapshots: Promise<Snapshot[]> } | null = null;
   private epoch = 0;
   private started = false;
   private importBackup: unknown = null;
@@ -69,7 +79,13 @@ export const portfolio = new class {
   private accept(response: any) {
     if (!this.session) return;
     if (response.profile?.active !== false && typeof response.version === 'number' && response.version < this.version) return;
-    if ('state' in response) this.data = response.state;
+    // The same state again is left in place, so charts keep the history they loaded for it.
+    const same = typeof response.tag === 'string' && response.tag === this.tag;
+    if ('state' in response && !same) {
+      this.data = response.state;
+      this.history = response.history ?? historyStatus(response.state?.snapshots);
+    }
+    if (!response.unchanged) this.tag = typeof response.tag === 'string' ? response.tag : null;
     if (response.profile) this.profile = { ...response.profile, email: this.session?.user.email };
     if (typeof response.version === 'number') this.version = response.version;
     if (response.refresh) this.refreshRuns = [{ ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') }];
@@ -85,7 +101,8 @@ export const portfolio = new class {
     finally { this.busy = false; }
   }
 
-  async init() {
+  /** Starts the portfolio; `chart` says the page opens on a chart, whose default range is then read alongside it. */
+  async init({ chart = false }: { chart?: boolean } = {}) {
     if (!browser || this.started) return;
     this.started = true;
     this.online = navigator.onLine;
@@ -115,6 +132,12 @@ export const portfolio = new class {
           this.session = session;
           if (session && event !== 'INITIAL_SESSION') setTimeout(() => { void this.load(); }, 0);
         });
+        if (chart && this.session && navigator.onLine) {
+          const to = Date.now(), from = to - 30 * DAY;
+          const snapshots = this.loadHistory(new Date(from).toISOString(), new Date(to).toISOString());
+          snapshots.catch(() => {});
+          this.startHistory = { from, to, snapshots };
+        }
         await this.load();
         if (this.profile?.active) void this.refresh(undefined, 'open');
       }
@@ -126,12 +149,12 @@ export const portfolio = new class {
     if (this.demo || !this.session || !this.online || this.busy) return;
     const epoch = this.epoch;
     try {
-      const response = await this.request('read');
+      const response = await this.request('read', this.tag ? { known: this.tag } : {});
       if (epoch !== this.epoch) return;
       this.accept(response);
       const token = sessionStorage.getItem('portfolio-invitation');
       if (token) {
-        if (!response.profile?.active) {
+        if (!(response.unchanged ? this.profile : response.profile)?.active) {
           await this.request('activate_invitation', { token });
           this.accept(await this.request('read'));
         }
@@ -147,9 +170,16 @@ export const portfolio = new class {
     }
   }
 
-  async loadHistory(from?: string, to?: string, details = false) {
+  async loadHistory(from?: string, to?: string, details = false): Promise<Snapshot[]> {
     if (this.demo) return this.data?.snapshots ?? [];
     if (!this.session) return [];
+    // The first chart takes the range read on start when it asks for about the same one; a range that starts a little
+    // earlier only adds points the chart leaves out.
+    const early = this.startHistory, start = Date.parse(from ?? ''), end = Date.parse(to ?? '');
+    if (early && !details && start >= early.from && start - early.from < 60_000 && end >= early.to && end - early.to < 60_000) {
+      this.startHistory = null;
+      return early.snapshots;
+    }
     const response = await this.request('read', { from: from ?? '1970-01-01T00:00:00.000Z', ...(to ? { to } : {}), historyDetails: details });
     return (response.state as PortfolioData | null)?.snapshots ?? [];
   }
@@ -234,6 +264,9 @@ export const portfolio = new class {
     this.importCsv = null;
     this.refreshRuns = [];
     this.version = 0;
+    this.tag = null;
+    this.startHistory = null;
+    this.history = { snapshots: false, holdings: false };
     this.error = '';
     toasts.clear();
   }
@@ -336,11 +369,11 @@ export const portfolio = new class {
       this.importingVersion = this.version;
       if (this.demo) {
         const result = validateImport(this.importBackup);
-        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.data?.snapshots.length);
+        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.snapshots);
         this.importPreview = { ...result, format: 'json', errors: result.issues, canConfirm: !!result.data && !result.issues.length && !nonempty, warnings: nonempty ? ['Replacing a nonempty portfolio requires a verified durable backup and is blocked.'] : [] };
       } else {
         const preview = (await this.request('preview_import', { backup: this.importBackup })).preview;
-        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.data?.snapshots.length);
+        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.snapshots);
         this.importPreview = { ...preview, format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && !nonempty, warnings: nonempty ? ['Replacing a nonempty portfolio requires a verified durable backup and is blocked.'] : [] };
       }
     });

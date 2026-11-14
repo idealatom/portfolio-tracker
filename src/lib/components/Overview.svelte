@@ -10,9 +10,11 @@
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
-  let { data, valuation, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange }: {
+  let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
+    /** Nothing is held now and no snapshot ever counted a holding. */
+    starting: boolean;
     onselect: (position: Position) => void;
     onaddasset: () => void;
     onaddaccount: () => void;
@@ -21,7 +23,6 @@
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
-  let starting = $derived(valuation.totalCount === 0 && !data.snapshots.some(snapshot => snapshot.totalCount > 0));
   let allocation = $derived(groupValuation(valuation, 'assetClass').map(group => ({ ...group, label: classLabels[group.key as keyof typeof classLabels] ?? group.label })));
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));

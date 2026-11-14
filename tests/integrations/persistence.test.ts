@@ -33,8 +33,18 @@ beforeAll(async () => {
 afterAll(async () => { await database?.close(); });
 
 const call = (input: Record<string, unknown>, caller = owner) => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization: `Bearer ${caller}` }, body: JSON.stringify(input) }));
+/** Every saved snapshot, read the way the app's charts read a range: replies to changes carry none. */
+const history = async (caller = owner) => (await (await call({ action: 'read', from: '1970-01-01T00:00:00Z' }, caller)).json()).state.snapshots as { valueUsd: string }[];
 
 describe('HTTP to real PostgreSQL persistence', () => {
+  it('keeps the history status to the service role and the owner', async () => {
+    const privileges = (await database.query<Record<string, boolean>>(`select
+      has_function_privilege('anon','public.get_history_status(uuid)','execute') anon,
+      has_function_privilege('authenticated','public.get_history_status(uuid)','execute') authenticated,
+      has_function_privilege('service_role','public.get_history_status(uuid)','execute') service`)).rows[0];
+    expect(privileges).toEqual({ anon: false, authenticated: false, service: true });
+  });
+
   it('persists clock settings in PostgreSQL without losing them on an older timezone-only save', async () => {
     const invitation = await (await call({ action: 'create_invitation' })).json();
     await call({ action: 'activate_invitation', token: invitation.token }, preferencesOwner);
@@ -60,16 +70,21 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect(created.status, JSON.stringify(await created.clone().json())).toBe(200);
     const saved = await created.json();
     expect(saved.version).toBe(1);
+    // A snapshot of the empty account exists, but none counted a holding: the overview still offers a first asset.
+    expect(saved.history).toEqual({ snapshots: true, holdings: false });
     const position: Position = { id: positionId, ownerId: owner, accountId, instrumentId: null, name: 'USD cash', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '100.25', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 };
     const request = { action: 'save_position', position, expectedVersion: 1, idempotencyKey: 'create-position' };
     const inserted = await call(request);
     expect(inserted.status, JSON.stringify(await inserted.clone().json())).toBe(200);
     const valued = await inserted.json();
     expect(valued.version).toBe(2);
-    expect(valued.state.snapshots.at(-1).valueUsd).toBe('100.25');
+    expect(valued.state.snapshots).toEqual([]);
+    expect(valued.history).toEqual({ snapshots: true, holdings: true });
+    expect((await history()).at(-1)!.valueUsd).toBe('100.25');
     const replay = await call(request);
     expect(replay.status).toBe(200);
-    expect((await replay.json()).state.snapshots).toHaveLength(2);
+    expect((await replay.json()).version).toBe(2);
+    expect(await history()).toHaveLength(2);
     const obsolete = await call({ action: 'close_position', id: positionId, version: 1, expectedVersion: 1, idempotencyKey: 'stale-position' });
     expect(obsolete.status).toBe(409);
     const exported = await (await call({ action: 'export_json' })).json();
@@ -85,8 +100,8 @@ describe('HTTP to real PostgreSQL persistence', () => {
     await database.query('select insert_snapshot($1,$2,$3)', [owner, JSON.stringify(daily), 'detailed-export']);
     const detailedExport = await call({ action: 'export_json' });
     expect(detailedExport.status).toBe(200);
-    const history = JSON.parse((await detailedExport.json()).backup).snapshots;
-    expect(history.find((snapshot: { id: string }) => snapshot.id === daily.id).items).toEqual(daily.items);
+    const exportedHistory = JSON.parse((await detailedExport.json()).backup).snapshots;
+    expect(exportedHistory.find((snapshot: { id: string }) => snapshot.id === daily.id).items).toEqual(daily.items);
   });
 
   it('persists an unlisted IPO, links a shared quote and exports its own fees', async () => {
@@ -100,13 +115,13 @@ describe('HTTP to real PostgreSQL persistence', () => {
     const response = await save({ action: 'save_position', position, expectedVersion: accountResult.version, idempotencyKey: 'ipo-unlisted' });
     expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
     const unlisted = await response.json();
-    expect(unlisted.state.snapshots.at(-1).valueUsd).toBe('950');
+    expect((await history(preferencesOwner)).at(-1)!.valueUsd).toBe('950');
     const instrument = { id: 'yahoo:IPO', assetType: 'equity', name: 'IPO', symbol: 'IPO', currency: 'USD', quoteUnitFactor: '1', provider: 'yahoo', providerId: 'IPO', exchange: 'NMS', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
     const quote = { id: 'ipo-quote', instrumentId: instrument.id, currency: 'USD', price: '15', kind: 'delayed', source: 'Yahoo Finance', observedAt: now, fetchedAt: now, dataDate: null, stale: false };
     await database.query('select store_quotes($1,$2)', [JSON.stringify([quote]), JSON.stringify([instrument])]);
     const linkedResponse = await save({ action: 'save_position', position: { ...unlisted.state.positions[0], instrumentId: instrument.id }, expectedVersion: unlisted.version, idempotencyKey: 'ipo-listed' });
     expect(linkedResponse.status, JSON.stringify(await linkedResponse.clone().json())).toBe(200);
-    expect((await linkedResponse.json()).state.snapshots.at(-1).valueUsd).toBe('1350');
+    expect((await history(preferencesOwner)).at(-1)!.valueUsd).toBe('1350');
     const exported = JSON.parse((await (await save({ action: 'export_json' })).json()).backup);
     expect(exported.positions[0]).toMatchObject({ entryPrice: position.entryPrice, feePercent: position.feePercent, profitFeePercent: position.profitFeePercent, locked: true, instrumentId: instrument.id });
     for (const patch of [{ entryPrice: '0' }, { entryPrice: null }, { feePercent: '101' }, { profitFeePercent: '-1' }, { locked: 'true' }, { valuationMode: 'manual_total', manualTotalValue: '1500', quantity: null }]) {
@@ -121,7 +136,7 @@ describe('HTTP to real PostgreSQL persistence', () => {
     const csv = positionsToCsv({ ...current.state, positions: [1, 2].map(index => ({ ...position, id: `csv-${index}`, instrumentId: csvInstrument.id })) });
     const csvResponse = await save({ action: 'import_csv', csv, selectedRows: ['csv-row-2', 'csv-row-3'], expectedVersion: current.version, idempotencyKey: 'listed-csv' });
     expect(csvResponse.status, JSON.stringify(await csvResponse.clone().json())).toBe(200);
-    expect((await csvResponse.json()).state.snapshots.at(-1).valueUsd).toBe('4050');
+    expect((await history(preferencesOwner)).at(-1)!.valueUsd).toBe('4050');
   });
 
   it('lets an inactive OAuth user read access state and activate once without copying another portfolio', async () => {
@@ -131,7 +146,7 @@ describe('HTTP to real PostgreSQL persistence', () => {
     const issued = await (await call({ action: 'create_invitation' })).json();
     const activated = await call({ action: 'activate_invitation', token: issued.token }, second);
     expect(activated.status, JSON.stringify(await activated.clone().json())).toBe(200);
-    expect(await activated.json()).toMatchObject({ state: { accounts: [], positions: [], snapshots: [] }, profile: { id: second, active: true, operator: false } });
+    expect(await activated.json()).toMatchObject({ state: { accounts: [], positions: [], snapshots: [] }, history: { snapshots: false, holdings: false }, profile: { id: second, active: true, operator: false } });
     const replay = await call({ action: 'activate_invitation', token: issued.token }, second);
     expect(replay.status).toBe(409);
     expect((await replay.json()).error.code).toBe('INVITATION_INVALID');

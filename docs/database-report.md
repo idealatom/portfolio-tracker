@@ -24,6 +24,7 @@ All functions below except `get_profile` and `get_portfolio` require the server 
 | --- | --- | --- |
 | `get_profile` | `p_owner_id uuid = auth.uid()` | `{activated,isOperator}`; an absent profile returns false/false |
 | `get_portfolio` | `p_owner_id uuid = auth.uid()`, `p_history_from timestamptz = now()-365 days`, `p_history_to timestamptz = now()`, `p_history_details boolean = false` | Canonical `PortfolioData` plus `version`; chart reads omit historical items; export reads all headers with null bounds, then fetches details in bounded batches |
+| `get_history_status` | `p_owner_id uuid` | `{snapshots,holdings}`: whether any snapshot exists and whether any counted a holding. The app's plain read sends the state without snapshots plus these two facts; service role only |
 | `get_snapshot_items` | `p_owner_id uuid`, `p_snapshot_ids uuid[]` | Scalar JSON array of `{snapshotId,item}`; at most 20 IDs before deduplication; empty batch accepted, foreign IDs omitted, null or multidimensional arrays rejected; service role only |
 | `bootstrap_operator` | `p_owner_id uuid` | Activate the first operator only; explicit operator setup, unavailable to browser roles |
 | `issue_invitation` | `p_owner_id uuid`, `p_token_hash text` | `{id,expiresAt}`; caller must be an active operator; lowercase SHA-256 hex only; seven-day expiry |

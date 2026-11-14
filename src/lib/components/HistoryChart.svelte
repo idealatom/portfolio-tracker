@@ -6,6 +6,10 @@
   import { combineStockGroups, dateTime, estimateMoney, signedMoney, startOfYear } from './display';
   import { theme } from '#lib/client/theme.svelte.ts';
   let { snapshots, settings, positionId, accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
+    /**
+     * History at hand before `onrange` answers: all of it in the demo, none in the app. A new list means the portfolio
+     * changed, so the chart reloads its range.
+     */
     snapshots: Snapshot[];
     settings: PortfolioSettings;
     positionId?: string;
