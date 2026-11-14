@@ -112,6 +112,11 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
   return result;
 }
 
+// Decimal keeps 80 significant digits, so the same values added in another order can differ in the last
+// digit. Recomputed totals only need to agree far below a cent; anything larger is a real disagreement.
+const roundingToleranceUsd = new Decimal('1e-30');
+const agrees = (sum: InstanceType<typeof Decimal>, total: string) => sum.minus(total).abs().lte(roundingToleranceUsd);
+
 export function validateImport(input: unknown): { data: PortfolioExport | null; issues: ValidationIssue[] } {
   const issues: ValidationIssue[] = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { data: null, issues: [{ path: '', message: 'Expected a portfolio export object.' }] };
@@ -154,23 +159,23 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   });
   data.snapshots.forEach((snapshot, index) => {
     if (snapshot.valuedCount > snapshot.totalCount) issues.push({ path: `snapshots.${index}.valuedCount`, message: 'Valued count exceeds total count.' });
-    if (!new Decimal(snapshot.assetsUsd).minus(snapshot.liabilitiesUsd).eq(snapshot.valueUsd)) issues.push({ path: `snapshots.${index}.valueUsd`, message: 'Historical assets, liabilities and net value do not agree.' });
+    if (!agrees(new Decimal(snapshot.assetsUsd).minus(snapshot.liabilitiesUsd), snapshot.valueUsd)) issues.push({ path: `snapshots.${index}.valueUsd`, message: 'Historical assets, liabilities and net value do not agree.' });
     if (snapshot.summaries) {
       for (const field of ['accounts', 'categories'] as const) {
         const groups = snapshot.summaries[field];
         const path = `snapshots.${index}.summaries.${field}`;
         if (new Set(groups.map((group) => group.key)).size !== groups.length) issues.push({ path, message: 'Duplicate summary group key.' });
         if (field === 'accounts' && groups.some((group) => !accountIds.has(group.key))) issues.push({ path, message: 'Unknown summary account.' });
-        if (snapshot.quality !== 'partial' && !groups.reduce((sum, group) => sum.plus(group.valueUsd), new Decimal(0)).eq(snapshot.valueUsd)) issues.push({ path, message: 'Historical summaries do not agree with the snapshot total.' });
+        if (snapshot.quality !== 'partial' && !agrees(groups.reduce((sum, group) => sum.plus(group.valueUsd), new Decimal(0)), snapshot.valueUsd)) issues.push({ path, message: 'Historical summaries do not agree with the snapshot total.' });
       }
     }
     if (snapshot.detailed) {
       const included = snapshot.items.filter((item) => item.includedInTotal);
       const valued = included.filter((item) => item.valueUsd !== null);
       const total = valued.reduce((sum, item) => sum.plus(item.valueUsd!), new Decimal(0));
-      if (!total.eq(snapshot.valueUsd) || included.length !== snapshot.totalCount || valued.length !== snapshot.valuedCount) issues.push({ path: `snapshots.${index}.items`, message: 'Historical items do not agree with the snapshot totals.' });
+      if (!agrees(total, snapshot.valueUsd) || included.length !== snapshot.totalCount || valued.length !== snapshot.valuedCount) issues.push({ path: `snapshots.${index}.items`, message: 'Historical items do not agree with the snapshot totals.' });
       const assets = valued.reduce((sum, item) => new Decimal(item.valueUsd!).gte(0) ? sum.plus(item.valueUsd!) : sum, new Decimal(0));
-      if (!assets.eq(snapshot.assetsUsd) || compositionKey(included) !== snapshot.compositionKey) issues.push({ path: `snapshots.${index}.compositionKey`, message: 'Historical composition does not agree with the items.' });
+      if (!agrees(assets, snapshot.assetsUsd) || compositionKey(included) !== snapshot.compositionKey) issues.push({ path: `snapshots.${index}.compositionKey`, message: 'Historical composition does not agree with the items.' });
       const quality = valued.length !== included.length ? 'partial' : included.some((item) => item.stale) ? 'mixed' : 'complete';
       if (quality !== snapshot.quality) issues.push({ path: `snapshots.${index}.quality`, message: 'Historical quality does not agree with the items.' });
     }
