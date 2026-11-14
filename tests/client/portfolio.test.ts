@@ -3,7 +3,7 @@ import type { Instrument, PortfolioData, Quote } from '../../src/lib/domain/type
 
 const { invoke, signOut } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
-vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false' }));
+vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut } }) }));
 
 const empty = (): PortfolioData => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
@@ -142,5 +142,30 @@ describe('client session and concurrent reads', () => {
     expect(portfolio.data?.quotes).toHaveLength(1);
     expect(portfolio.data?.quotes[0]).toMatchObject({ price: '110', observedAt: '2026-10-09T11:00:00Z' });
     expect(portfolio.data?.instruments).toHaveLength(1);
+  });
+});
+
+describe('function region', () => {
+  beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); vi.stubGlobal('navigator', { onLine: true }); });
+
+  it('runs API calls and agent URLs in the database region when one is configured', async () => {
+    vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co/', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: 'eu-west-1' }));
+    try {
+      const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+      portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+      invoke.mockResolvedValueOnce({ data: { tokens: [] }, error: null });
+      await portfolio.loadAgentTokens();
+      expect(invoke).toHaveBeenCalledWith('portfolio-api', { body: { action: 'list_agent_tokens' }, region: 'eu-west-1' });
+      expect(portfolio.mcpUrl).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp?forceFunctionRegion=eu-west-1');
+      expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp/ptk_abc?forceFunctionRegion=eu-west-1');
+    } finally {
+      vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
+    }
+  });
+
+  it('leaves the region to Supabase when none is configured', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    expect(portfolio.mcpUrl).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp');
+    expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp/ptk_abc');
   });
 });

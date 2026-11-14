@@ -242,7 +242,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
   return async (request: Request): Promise<Response> => {
     const mcp = MCP_PATH.exec(new URL(request.url).pathname);
     if (mcp) return serveMcp(request, mcp[1]);
-    const headers = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': config.allowedOrigin, 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS', vary: 'Origin' };
+    const headers = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': config.allowedOrigin, 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info, x-region', 'access-control-allow-methods': 'POST, OPTIONS', vary: 'Origin' };
     const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
     try {
       const origin = request.headers.get('origin');

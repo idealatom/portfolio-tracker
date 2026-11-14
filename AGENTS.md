@@ -27,7 +27,7 @@ Deploy only when the user asks, and only from `main`.
    * a portfolio data export whenever the release includes migrations or changes stored data.
 3. Apply new files from `supabase/migrations/` to the hosted project before deploying code that needs them.
 4. Edge function, from the repository root: `SUPABASE_ACCESS_TOKEN=… npx -y supabase@3.1.0 functions deploy portfolio-api --project-ref jbiscjsislapgbunqlfs --yes`.
-5. Pages: rebuild immediately before deploying, because e2e runs overwrite `build/` with a demo-mode build. Use a `.env` with `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY` and `PUBLIC_DEMO_MODE=false` (copy it from the main checkout and delete the copy afterwards), then run `npm run build && npx wrangler pages deploy build --project-name portfolio-tracker --branch main --commit-hash $(git rev-parse HEAD)`.
+5. Pages: rebuild immediately before deploying, because e2e runs overwrite `build/` with a demo-mode build. Use a `.env` with `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`, `PUBLIC_SUPABASE_REGION=eu-west-1` (the database's region) and `PUBLIC_DEMO_MODE=false` (copy it from the main checkout and delete the copy afterwards), then run `npm run build && npx wrangler pages deploy build --project-name portfolio-tracker --branch main --commit-hash $(git rev-parse HEAD)`.
 6. Verify, and record the result in the backup folder:
    * the production Pages deployment shows the deployed commit;
    * the Edge function version went up, is `ACTIVE` and still has `verify_jwt=false`;

@@ -1,6 +1,6 @@
 import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
-import { createClient, type Session } from '@supabase/supabase-js';
+import { createClient, type FunctionRegion, type Session } from '@supabase/supabase-js';
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
@@ -11,6 +11,13 @@ const environment = publicEnv as Record<string, string | undefined>;
 const url = environment.PUBLIC_SUPABASE_URL;
 const key = environment.PUBLIC_SUPABASE_ANON_KEY;
 const configured = Boolean(url && key);
+/**
+ * The database's region. The API function runs near the caller by default and then crosses continents for each of its
+ * database calls; pinning it to the database's region keeps those calls local and makes saves several times faster.
+ */
+const region = /^[a-z]{2}-[a-z]+-\d$/.test(environment.PUBLIC_SUPABASE_REGION ?? '') ? environment.PUBLIC_SUPABASE_REGION! : null;
+const functionsUrl = configured ? `${url!.replace(/\/$/, '')}/functions/v1/portfolio-api` : null;
+const regionQuery = region ? `?forceFunctionRegion=${region}` : '';
 const client = configured ? createClient(url!, key!, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true }
 }) : null;
@@ -33,7 +40,9 @@ export const portfolio = new class {
   operatorStatus = $state<Record<string, unknown> | null>(null);
   agentTokens = $state<AgentToken[] | null>(null);
   /** The MCP endpoint that agents connect to, served by the project's portfolio-api function. */
-  readonly mcpUrl = configured ? `${url!.replace(/\/$/, '')}/functions/v1/portfolio-api/mcp` : null;
+  readonly mcpUrl = functionsUrl && `${functionsUrl}/mcp${regionQuery}`;
+  /** The MCP endpoint with the token in its path, for apps that accept only a server URL. */
+  mcpUrlWithToken(secret: string) { return functionsUrl && `${functionsUrl}/mcp/${secret}${regionQuery}`; }
   refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
   configured = configured;
   demo = demo;
@@ -50,7 +59,7 @@ export const portfolio = new class {
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
     if (!client) throw new Error('Connect Supabase before saving a portfolio.');
     const epoch = this.epoch;
-    const { data, error } = await client.functions.invoke('portfolio-api', { body: { action, ...payload } });
+    const { data, error } = await client.functions.invoke('portfolio-api', { body: { action, ...payload }, ...(region ? { region: region as FunctionRegion } : {}) });
     if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
     const failure = error ? (await error.context?.json?.().catch(() => null))?.error ?? error : data?.error;
     if (failure) throw Object.assign(new Error(typeof failure === 'string' ? failure : failure.message ?? 'The request failed. Please try again.'), { code: failure.code });

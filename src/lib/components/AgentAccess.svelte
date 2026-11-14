@@ -11,8 +11,8 @@
   let error = $state('');
   const accessLabels = { write: 'Read and edit', read: 'Read only' };
   let settings = $derived(portfolio.data?.settings ?? { timezone: 'UTC', observationStartedAt: null });
-  let connectorUrl = $derived(secret ? `${portfolio.mcpUrl}/${secret}` : '');
-  let claudeCommand = $derived(secret ? `claude mcp add --transport http portfolio ${portfolio.mcpUrl} --header "Authorization: Bearer ${secret}"` : '');
+  let connectorUrl = $derived(secret ? portfolio.mcpUrlWithToken(secret) ?? '' : '');
+  let claudeCommand = $derived(secret ? `claude mcp add --transport http portfolio "${portfolio.mcpUrl}" --header "Authorization: Bearer ${secret}"` : '');
   let jsonConfig = $derived(secret ? JSON.stringify({ mcpServers: { portfolio: { type: 'http', url: portfolio.mcpUrl, headers: { Authorization: `Bearer ${secret}` } } } }, null, 2) : '');
   onMount(() => { void portfolio.loadAgentTokens(); });
 

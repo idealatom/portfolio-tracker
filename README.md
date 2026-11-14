@@ -114,10 +114,12 @@ Cloudflare account and Browser Run checks are recorded in `docs/cloudflare-repor
 
 Each user can connect their own AI agent (Claude, ChatGPT, Cursor, Claude Code or any other MCP client) under **Settings → AI agents**. Creating a token shows, once:
 
-- a connector URL with the token in it, `https://<project>.supabase.co/functions/v1/portfolio-api/mcp/ptk_…`, for apps that accept only a server URL;
+- a connector URL with the token in it, `https://<project>.supabase.co/functions/v1/portfolio-api/mcp/ptk_…?forceFunctionRegion=<region>`, for apps that accept only a server URL;
 - the server URL `…/portfolio-api/mcp` and the token, for clients that send `Authorization: Bearer ptk_…` (preferred where supported: a URL can end up in logs), with a ready Claude Code command and JSON config.
 
 A token is **Read and edit** or **Read only**, up to 10 per user. Only its SHA-256 hash is stored; revoking deletes it and the agent loses access at once, as it does when the owner's profile is deactivated. Tokens cannot manage tokens, issue invitations or restore backups.
+
+With `PUBLIC_SUPABASE_REGION` set to the database's region, the web app and these URLs run the function next to the database. Without it the function runs near the caller and each of its database calls crosses to the database's region: from Bangkok to `eu-west-1`, a save took 5–13 s instead of 1–2 s.
 
 The endpoint speaks MCP over Streamable HTTP, statelessly, in both protocol eras: 2026-07-28 (per-request `_meta`, `server/discover`) and the `initialize` handshake of 2025-03-26 through 2025-11-25. Tools: `get_portfolio`, `get_history`, `find_instruments`, `export_portfolio` (read), and `save_account`, `archive_account`, `save_position`, `close_position`, `confirm_positions`, `refresh_prices`, `update_settings`, `import_positions_csv` (edit). Changes run the same server actions as the web app, with the same validation, snapshots and version checks; tools take only the fields that change. Apply `20261114120000_agent_tokens.sql` before deploying the API that serves it.
 
