@@ -240,7 +240,22 @@ describe('JSON transfer', () => {
     expect(validateImport(data).issues.some((issue) => /Duplicate summary/.test(issue.message))).toBe(true);
   });
 
-  it.each(['', '0x1234', `0x${'g'.repeat(64)}`, '[["position:position","account",null,"equity","asset"]]'])('rejects malformed compact composition fingerprints %s', (key) => {
+  it('accepts history totals that differ only in the last of 80 significant digits', () => {
+    // Real exports sum FX-converted values per account and per item in different orders.
+    const lastDigit = `100.${'0'.repeat(73)}1`;
+    const data = backup();
+    const compact = compactSnapshot();
+    compact.summaries!.accounts[0].valueUsd = lastDigit;
+    const detailed = snapshot();
+    detailed.id = 'detailed';
+    detailed.items[0].valueUsd = lastDigit;
+    data.snapshots = [compact, detailed];
+    expect(validateImport(data).issues).toEqual([]);
+    compact.summaries!.accounts[0].valueUsd = '100.000001';
+    expect(validateImport(data).issues).toContainEqual({ path: 'snapshots.0.summaries.accounts', message: 'Historical summaries do not agree with the snapshot total.' });
+  });
+
+  it.each(['', '0x1234', `0x${'g'.repeat(64)}`,'[["position:position","account",null,"equity","asset"]]'])('rejects malformed compact composition fingerprints %s', (key) => {
     const data = backup();
     data.snapshots = [{ ...compactSnapshot(), compositionKey: key }];
     expect(validateImport(data).issues.some((issue) => issue.path === 'snapshots.0.compositionKey')).toBe(true);
