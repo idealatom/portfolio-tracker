@@ -237,14 +237,14 @@ describe('reading the current state', () => {
       getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'user-one', email: 'one@example.test' } } }, error: null });
       const point = { id: 'early', timestamp: new Date().toISOString(), totalCount: 1 } as Snapshot;
       invoke.mockImplementation(async (_name: string, { body }: { body: Record<string, unknown> }) => ({ error: null,
-        data: body.from ? { state: { ...empty(), snapshots: [point] }, version: 1 } : { state: empty(), version: 1, profile, history: { snapshots: true, holdings: true }, tag: 'tag-1' } }));
+        data: body.action === 'position_history' ? { snapshots: [], prices: {} } : body.from ? { state: { ...empty(), snapshots: [point] }, version: 1 } : { state: empty(), version: 1, profile, history: { snapshots: true, holdings: true }, tag: 'tag-1' } }));
       const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
       await portfolio.init({ chart: true });
-      const [early, read] = invoke.mock.calls.map(([, { body }]) => body);
+      const [early, read] = invoke.mock.calls.map(([, { body }]) => body).filter(body => body.action === 'read');
       expect(early).toMatchObject({ action: 'read', historyDetails: false });
       expect(Date.parse(early.to) - Date.parse(early.from)).toBe(30 * 86_400_000);
       expect(read).toEqual({ action: 'read' });
-      const ranges = () => invoke.mock.calls.filter(([, { body }]) => body.from).length;
+      const ranges = () => invoke.mock.calls.filter(([, { body }]) => body.action === 'read' && body.from).length;
       const later = (value: string) => new Date(Date.parse(value) + 2_000).toISOString();
       // A detailed range for an asset chart is not the one read on start.
       await portfolio.loadHistory(later(early.from), later(early.to), true);
