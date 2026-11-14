@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { PortfolioSettings } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
+  import { toasts } from '#lib/client/toasts.svelte.ts';
   import { dateTime } from './display';
   import SearchSelect from './SearchSelect.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
@@ -14,7 +15,6 @@
   let selectedRows = $state<string[]>([]);
   let confirmed = $state(false);
   let copied = $state(false);
-  let error = $state('');
   const timezoneOptions = [...new Set(['UTC', portfolio.data?.settings.timezone ?? 'UTC', browserTimezone, ...Intl.supportedValuesOf('timeZone')])].map((zone) => {
     const offset = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(new Date()).find(part => part.type === 'timeZoneName')!.value.replace('GMT', 'UTC');
     return { value: zone, label: `${zone.replaceAll('_', ' ')} (${offset === 'UTC' ? 'UTC+00:00' : offset})` };
@@ -35,12 +35,15 @@
   onMount(() => { void portfolio.loadOperatorStatus(); });
 
   async function run(action: () => Promise<unknown>, success = '') {
-    error = ''; portfolio.notice = '';
     try {
       const result = await action();
       if (result === false) throw new Error(portfolio.error || 'The action could not be completed.');
-      if (success) portfolio.notice = success;
-    } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; }
+      if (success) toasts.success(success);
+      return true;
+    } catch (cause) {
+      toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' });
+      return false;
+    }
   }
 
   async function previewImport() {
@@ -74,8 +77,8 @@
   <section class="settings-panel">
     <div class="section-heading"><div><h2>Backup & import</h2><p class="muted">Last full backup: {dateTime(portfolio.lastExportAt, portfolio.data?.settings)}</p></div></div>
     <div class="export-actions">
-      <div><strong>Full backup</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportJson(), 'Backup downloaded.')}>Download JSON</button></div>
-      <div><strong>Current positions</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportCsv(), 'CSV downloaded.')}>Download CSV</button></div>
+      <div><strong>Full backup</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportJson())}>Download JSON</button></div>
+      <div><strong>Current positions</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportCsv())}>Download CSV</button></div>
     </div>
     <div class="import-block">
       <h3>Import</h3>
@@ -96,7 +99,7 @@
           {/if}
           {#if preview.canConfirm}
             <label class="check-label"><input type="checkbox" bind:checked={confirmed} />I reviewed this preview and confirm importing this data into my portfolio.</label>
-            <button class="button primary" disabled={!confirmed || portfolio.busy || (preview.format === 'csv' && !selectedRows.length)} onclick={() => run(() => portfolio.confirmImport(selectedRows), 'Import completed.')}>Confirm import</button>
+            <button class="button primary" disabled={!confirmed || portfolio.busy || (preview.format === 'csv' && !selectedRows.length)} onclick={() => run(() => portfolio.confirmImport(selectedRows))}>Confirm import</button>
           {:else}<p class="notice">Import cannot proceed.</p>{/if}
         </div>
       {/if}
@@ -115,7 +118,7 @@
 
   {#if portfolio.profile?.operator}
     <section class="settings-panel">
-      <div class="section-heading"><h2>Operator</h2><button class="button secondary small" onclick={() => run(() => portfolio.loadOperatorStatus())}>Update usage</button></div>
+      <div class="section-heading"><h2>Operator</h2><button class="button secondary small" onclick={async () => { if (await portfolio.loadOperatorStatus()) toasts.success('Usage updated.'); }}>Update usage</button></div>
       {#if portfolio.operatorStatus}
         <dl class="detail-grid">
           <div><dt>Active users</dt><dd>{portfolio.operatorStatus.activeUsers} of {portfolio.operatorStatus.maxUsers}{portfolio.operatorStatus.registrationsPaused ? ' · registrations paused' : ''}</dd></div>
@@ -127,14 +130,13 @@
       <div class="import-block">
         <h3>Invite someone</h3>
         <p class="muted">One use, valid for seven days.</p>
-        <button class="button secondary" disabled={portfolio.busy || portfolio.demo} onclick={() => run(() => portfolio.mutate('create_invitation'))}>Create invitation</button>
+        <button class="button secondary" disabled={portfolio.busy || portfolio.demo} onclick={() => run(() => portfolio.mutate('create_invitation'), 'Invitation created. Copy the private link below.')}>Create invitation</button>
         {#if portfolio.invitationUrl}<label>Private invitation link<input readonly value={portfolio.invitationUrl} /></label><button class="button secondary" onclick={() => run(async () => { await navigator.clipboard.writeText(portfolio.invitationUrl!); copied = true; })}>{copied ? 'Copied' : 'Copy invitation'}</button>{/if}
         {#if portfolio.demo}<p class="muted">Invitations are available after the cloud project is connected.</p>{/if}
       </div>
     </section>
   {/if}
 
-  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 </div>
 
 <style>

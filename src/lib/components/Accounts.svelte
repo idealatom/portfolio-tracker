@@ -4,10 +4,10 @@
   import { checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import type { portfolio } from '#lib/client/portfolio.svelte.ts';
+  import { toasts } from '#lib/client/toasts.svelte.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
   let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
-  let error = $state('');
   let confirming = $state<string | null>(null);
   let syncing = $state<string | null>(null);
   let expanded = $state<string[]>([]);
@@ -24,7 +24,7 @@
   };
   let accountValues = $derived(groupValuation(valuation, 'account'));
   let accounts = $derived(data.accounts.filter((account) => archived || !account.archived));
-  async function run(action: () => Promise<void>) { error = ''; try { await action(); } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; } }
+  async function run(action: () => Promise<void>) { try { await action(); } catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' }); } }
   async function sync(id: string) { syncing = id; await run(() => onrefresh(id)); syncing = null; }
 </script>
 
@@ -33,7 +33,6 @@
     <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts</label>
     <button class="button primary" onclick={() => onadd()}>+ Add account</button>
   </div>
-  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   {#if accounts.length}
     <div class="accounts-list">
       <table aria-label="Accounts" class="accounts-table">

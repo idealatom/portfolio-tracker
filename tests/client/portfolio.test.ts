@@ -52,9 +52,25 @@ describe('client session and concurrent reads', () => {
     const refreshed = empty();
     refreshed.observations.push({ id: 'observation', ownerId: 'user-one', accountId: 'wallet', positionId: null, source: 'debank', observedAt: '2026-10-09T18:46:00Z', fetchedAt: '2026-10-09T18:46:00Z', sourceAge: 'just now', parserVersion: '1', totalValueUsd: '100', detailComplete: true });
     invoke.mockResolvedValueOnce({ data: { state: refreshed, version: 1, refresh: { status, nextAvailableAt: '2026-10-10T00:46:00Z' } }, error: null });
+    const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
     await portfolio.refresh('wallet');
-    expect(portfolio.notice).toMatch(status === 'deferred' ? /not started/i : status === 'running' ? /already running/i : status === 'partial' ? /warnings/i : /completed/i);
+    expect(toasts.items).toHaveLength(1);
+    const [toast] = toasts.items;
+    expect(toast.kind).toBe(status === 'complete' ? 'success' : status === 'running' ? 'info' : 'warning');
+    expect(`${toast.title ?? ''} ${toast.message}`).toMatch(status === 'deferred' ? /not started/i : status === 'running' ? /already running/i : status === 'partial' ? /warnings/i : /completed/i);
     expect(portfolio.data?.observations[0].fetchedAt).toBe('2026-10-09T18:46:00Z');
+  });
+
+  it('keeps one retryable toast while background reads fail and removes it once a read succeeds', async () => {
+    const portfolio = await signedIn();
+    const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
+    invoke.mockResolvedValueOnce({ data: { error: 'Service unavailable.' }, error: null }).mockResolvedValueOnce({ data: { error: 'Service unavailable.' }, error: null });
+    await portfolio.load();
+    await portfolio.load();
+    expect(toasts.items).toEqual([expect.objectContaining({ kind: 'error', key: 'load', message: 'Service unavailable.', duration: 0, action: expect.objectContaining({ label: 'Try again' }) })]);
+    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 1 }, error: null });
+    await portfolio.load();
+    expect(toasts.items).toEqual([]);
   });
 
   it('loads an active portfolio even when a stale invitation is present', async () => {
