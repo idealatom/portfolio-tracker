@@ -5,6 +5,7 @@ import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv,
 import type { PortfolioData, PortfolioSettings, Instrument, Quote } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { clock } from './clock';
+import { toasts } from './toasts.svelte.ts';
 
 const environment = publicEnv as Record<string, string | undefined>;
 const url = environment.PUBLIC_SUPABASE_URL;
@@ -25,7 +26,6 @@ export const portfolio = new class {
   loading = $state(true);
   busy = $state(false);
   error = $state('');
-  notice = $state('');
   online = $state(true);
   importPreview = $state<any>(null);
   invitationUrl = $state<string | null>(null);
@@ -71,7 +71,6 @@ export const portfolio = new class {
     if (this.busy) return false;
     this.busy = true;
     this.error = '';
-    this.notice = '';
     try { await task(); return true; }
     catch (error) { this.error = error instanceof Error ? error.message : 'Something went wrong. Please try again.'; return false; }
     finally { this.busy = false; }
@@ -129,11 +128,12 @@ export const portfolio = new class {
         }
         sessionStorage.removeItem('portfolio-invitation');
       }
-      if (epoch === this.epoch) this.error = '';
+      if (epoch === this.epoch) { this.error = ''; toasts.resolve('load'); }
     } catch (error) {
       if (epoch === this.epoch) {
         if (['INVITATION_INVALID', 'PROFILE_ALREADY_ACTIVE'].includes((error as { code?: string }).code ?? '')) sessionStorage.removeItem('portfolio-invitation');
         this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.';
+        toasts.error(this.error, { key: 'load', title: 'Your portfolio could not be updated', duration: 0, action: { label: 'Try again', run: () => this.load() } });
       }
     }
   }
@@ -172,15 +172,15 @@ export const portfolio = new class {
   }
 
   async loadOperatorStatus() {
-    if (this.demo || !this.profile?.operator) return;
-    try { this.operatorStatus = (await this.request('operator_status')).quotas; }
-    catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load project usage.'; }
+    if (this.demo || !this.profile?.operator) return false;
+    try { this.operatorStatus = (await this.request('operator_status')).quotas; return true; }
+    catch (error) { toasts.error(error instanceof Error ? error.message : 'Unable to load project usage.', { key: 'operator-status', title: 'Project usage is unavailable' }); return false; }
   }
 
   async loadAgentTokens() {
     if (this.demo || !this.session) return;
     try { this.agentTokens = (await this.request('list_agent_tokens')).tokens; }
-    catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load access tokens.'; }
+    catch (error) { toasts.error(error instanceof Error ? error.message : 'Unable to load access tokens.', { key: 'agent-tokens', title: 'Access tokens are unavailable' }); }
   }
 
   /** Creates an access token for an agent and returns its secret, which the server never shows again. */
@@ -198,7 +198,7 @@ export const portfolio = new class {
   revokeAgentToken(id: string) {
     return this.run(async () => {
       this.agentTokens = (await this.request('revoke_agent_token', { id })).tokens;
-      this.notice = 'Token revoked';
+      toasts.success('Token revoked.');
     });
   }
 
@@ -226,7 +226,7 @@ export const portfolio = new class {
     this.refreshRuns = [];
     this.version = 0;
     this.error = '';
-    this.notice = '';
+    toasts.clear();
   }
 
   async signOut() {
@@ -257,21 +257,22 @@ export const portfolio = new class {
       } else {
         this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
       }
-      this.notice = 'Saved';
     });
   }
 
   async refresh(accountId?: string, trigger: 'manual' | 'open' = 'manual') {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
-      if (this.demo) { this.notice = 'Demo mode uses manual values. Connect Supabase to refresh market data.'; return; }
+      if (this.demo) { toasts.info('Demo mode uses manual values. Connect Supabase to refresh market data.', { key: 'refresh' }); return; }
       const response = await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
       this.accept(response);
-      if (trigger === 'manual') this.notice = response.refresh?.status === 'deferred' ? 'Refresh was not started. Check the sync status and try again after the indicated time.'
-        : response.refresh?.status === 'running' ? 'A refresh is already running. Its result will appear automatically.'
-        : response.refresh?.status === 'partial' ? 'Refresh finished with source warnings. Check the account’s sync status.'
-        : response.refresh?.status === 'complete' ? 'Refresh completed. Manual balances keep their confirmation dates.'
-        : 'Refresh did not complete. Check the sync status before trying again.';
+      if (trigger !== 'manual') return;
+      const status = response.refresh?.status;
+      if (status === 'complete') toasts.success('Manual balances keep their confirmation dates.', { key: 'refresh', title: 'Refresh completed' });
+      else if (status === 'running') toasts.info('A refresh is already running. Its result will appear automatically.', { key: 'refresh' });
+      else if (status === 'partial') toasts.warning('Refresh finished with source warnings. Check the account’s sync status.', { key: 'refresh' });
+      else if (status === 'deferred') toasts.warning('Refresh was not started. Check the sync status and try again after the indicated time.', { key: 'refresh' });
+      else toasts.error('Refresh did not complete. Check the sync status before trying again.', { key: 'refresh' });
     });
   }
 
@@ -293,7 +294,7 @@ export const portfolio = new class {
       const value = this.demo ? exportPortfolioJson(this.data, demoOwner) : (await this.request('export_json')).backup;
       this.download(typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'json');
       this.lastExportAt = new Date().toISOString();
-      this.notice = 'Backup downloaded. Keep it in private, durable storage.';
+      toasts.success('Keep it in private, durable storage.', { title: 'Backup downloaded' });
     });
   }
 
@@ -302,6 +303,7 @@ export const portfolio = new class {
       if (!this.data) throw new Error('No portfolio to export.');
       const value = this.demo ? positionsToCsv(this.data) : (await this.request('export_csv')).csv;
       this.download(value, 'csv');
+      toasts.success('CSV downloaded.');
     });
   }
 
@@ -350,7 +352,7 @@ export const portfolio = new class {
         } else this.accept(await this.request('import_csv', payload));
         this.importCsv = null;
         this.importPreview = null;
-        this.notice = 'Selected positions imported';
+        toasts.success('Import completed.');
         return;
       }
       if (this.demo) {
@@ -362,7 +364,7 @@ export const portfolio = new class {
       } else this.accept(await this.request('import_json', { backup: this.importBackup, expectedVersion: this.importingVersion, idempotencyKey: crypto.randomUUID() }));
       this.importBackup = null;
       this.importPreview = null;
-      this.notice = 'Portfolio restored';
+      toasts.success('Import completed.');
     });
   }
 }();

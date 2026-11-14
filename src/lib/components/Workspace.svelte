@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
+  import { toasts } from '#lib/client/toasts.svelte.ts';
   import type { Account, Position } from '#lib/domain/types.ts';
   import Modal from './Modal.svelte';
   import AccountForm from './AccountForm.svelte';
@@ -30,7 +31,6 @@
   let selectedAccount = $state<Account | undefined>();
   let selectedPosition = $state<Position | undefined>();
   let offline = $state(false);
-  let error = $state('');
   let shownOwner: string | undefined;
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
@@ -42,14 +42,18 @@
     if (owner === shownOwner) return;
     shownOwner = owner;
     modal = null; editingAccount = undefined; editingPosition = undefined; selectedAccount = undefined; selectedPosition = undefined;
-    portfolio.notice = ''; error = '';
   });
 
   // History now lives on the overview chart; old links still land there.
   $effect(() => { if (section === 'history') void goto('/', { replaceState: true }); });
 
   onMount(() => {
-    const update = () => offline = !navigator.onLine;
+    const update = () => {
+      const wasOffline = offline;
+      offline = !navigator.onLine;
+      if (offline) toasts.warning('Saved data is shown. Edits can’t be saved until the connection returns.', { key: 'offline', title: 'No connection', duration: 0 });
+      else if (wasOffline) { toasts.resolve('offline'); toasts.success('Connection restored.', { key: 'offline' }); }
+    };
     update();
     window.addEventListener('online', update);
     window.addEventListener('offline', update);
@@ -61,7 +65,7 @@
   function editAccount(account: Account | undefined) { editingAccount = account; modal = 'account'; }
   function addAsset() {
     if (!portfolio.data?.accounts.some((account) => !account.archived && account.source !== 'debank')) {
-      portfolio.notice = 'Add a manual account before adding your first asset.';
+      toasts.info('Add a manual account before adding your first asset.');
       addAccount();
       return;
     }
@@ -75,16 +79,17 @@
   function closePosition() { selectedPosition = undefined; modal = currentAccount ? 'account_detail' : null; }
   function cancelAsset() { modal = editingPosition ? 'detail' : currentAccount ? 'account_detail' : null; }
   async function run(action: () => Promise<unknown>) {
-    error = ''; portfolio.notice = '';
     try {
       const result = await action();
       if (result === false) throw new Error(portfolio.error || 'The action could not be completed.');
-    } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; }
+    } catch (cause) {
+      toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention', action: { label: 'Try again', run: () => run(action) } });
+    }
   }
   async function mutate(action: string, payload: Record<string, unknown>) {
     if (!await portfolio.mutate(action, payload)) throw new Error(portfolio.error || 'The change could not be saved.');
   }
-  async function done(action: string, payload: Record<string, unknown>, notice: string, next = () => { modal = null; }) { await mutate(action, payload); next(); portfolio.notice = notice; }
+  async function done(action: string, payload: Record<string, unknown>, notice: string, next = () => { modal = null; }) { await mutate(action, payload); next(); toasts.success(notice); }
   const loadHistory = (from: string, to: string, details: boolean) => portfolio.loadHistory(from, to, details);
 </script>
 
@@ -93,7 +98,7 @@
 {#if portfolio.loading && !portfolio.data}
   <main id="main-content" class="loading-screen" aria-busy="true"><div class="brand dark"><span class="brand-mark">P</span>portfolio<span class="brand-dot">.</span></div><div class="skeleton wide-skeleton"></div><div class="skeleton"></div><p>Loading your saved portfolio…</p></main>
 {:else if !portfolio.session && !portfolio.demo}
-  <SignIn joining={section === 'join'} {error} onsignin={() => run(() => portfolio.signIn())} />
+  <SignIn joining={section === 'join'} onsignin={() => run(() => portfolio.signIn())} />
 {:else}
   <div class="app-shell">
     <aside class="sidebar">
@@ -120,9 +125,6 @@
           {/if}
         </div>
         {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Configure Supabase for private cloud persistence.</div>{/if}
-        {#if offline}<p class="notice warning" role="status">You’re offline. Saved data is shown; edits cannot be saved until the connection returns.</p>{/if}
-        {#if portfolio.error || error}<div class="notice error" role="alert"><strong>Something needs attention</strong><p>{error || portfolio.error}</p><button class="button secondary small" onclick={() => run(() => portfolio.load())}>Try again</button></div>{/if}
-        {#if portfolio.notice}<div class="notice" role="status"><span>{portfolio.notice}</span><button class="icon-button" aria-label="Dismiss notification" onclick={() => portfolio.notice = ''}>×</button></div>{/if}
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
@@ -132,7 +134,10 @@
           {:else if active.id === 'accounts'}
             <Accounts refreshRuns={portfolio.refreshRuns} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy} onadd={addAccount} onedit={editAccount}
               onselect={showAccount}
-              onarchive={(account) => account.archived ? mutate('save_account', { account: { ...account, archived: false } }) : mutate('archive_account', { id: account.id, version: account.version })}
+              onarchive={async (account) => {
+                if (account.archived) { await mutate('save_account', { account: { ...account, archived: false } }); toasts.success('Account restored.'); }
+                else { await mutate('archive_account', { id: account.id, version: account.version }); toasts.success('Account archived.'); }
+              }}
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
           {:else}
             <Settings />

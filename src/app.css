@@ -111,13 +111,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .text-link:hover{color:var(--accent-dark);text-decoration:underline;text-underline-offset:3px}
 .check-label{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:400;min-height:44px;line-height:1.5}
 .notice[role=status]{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.notice>.icon-button{flex-shrink:0}
 .notice{padding:14px 16px;background:var(--notice-bg);border:1px solid var(--notice-line);border-radius:8px;font-size:12px;line-height:1.7;margin:12px 0}
 .notice p{font-size:12px}
 .notice.warning{background:var(--warning-bg);border-color:var(--warning-line);color:var(--warning-ink)}
 .notice.error,.form-error{background:var(--error-bg);border:1px solid var(--error-line);color:var(--error-ink);border-radius:7px;padding:12px 14px;font-size:12px;line-height:1.6}
-.notice.success{background:var(--success-bg);border-color:var(--success-line);color:var(--success-ink);display:flex;justify-content:space-between;align-items:center;padding-block:4px}
-.notice.success .icon-button{color:inherit}
 .status-badge{font-size:11px;color:var(--success-ink);background:var(--success-bg);border:1px solid var(--success-line);padding:4px 8px;border-radius:5px;display:inline-block;text-transform:capitalize;line-height:1.4;white-space:nowrap}
 .status-badge.warning{color:var(--warning-ink);background:var(--warning-bg);border-color:var(--warning-line)}
 .status-badge.missing{color:var(--missing-ink);background:var(--missing-bg);border-color:var(--missing-line)}
