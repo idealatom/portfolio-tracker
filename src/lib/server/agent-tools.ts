@@ -27,7 +27,7 @@ const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks, brokers, exchanges, EVM wallets, other) hold positions: cash, bank deposits, stocks, funds, crypto, DeFi, private investments and other assets. Values are converted to USD.
 - Start with get_portfolio: it lists every account and position with its id and current USD value.
-- Amounts are decimal strings such as "1234.56"; dates are ISO 8601.
+- Amounts are decimal strings such as "1234.56"; dates are ISO 8601. Fields without a value are left out; valueUsd null means the value is unknown.
 - To change a balance, call save_position with the position id and only the fields that change, such as quantity.
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
@@ -115,21 +115,23 @@ function instrumentOf(position: Position, data: PortfolioData): Instrument | und
 }
 
 const marketPriced = (instrument: Instrument | undefined) => !!instrument?.provider && !!instrument.providerId;
+/** Leaves out fields without a value to keep replies short; an unknown USD value stays visible as null. */
+const compact = <T extends Record<string, unknown>>(value: T): T => Object.fromEntries(Object.entries(value).filter(([key, field]) => field !== undefined && (field !== null || key === 'valueUsd'))) as T;
 
 function describeInstrument(position: Position, data: PortfolioData) {
   const instrument = instrumentOf(position, data);
   if (!instrument) return null;
-  return {
+  return compact({
     instrumentId: position.instrumentId, symbol: instrument.symbol || null, name: instrument.name, exchange: instrument.exchange,
     coin: instrument.provider === 'coingecko' ? instrument.providerId : null, chain: chainById(instrument.chainId)?.name ?? instrument.chainId,
     chainId: instrument.chainId, contractAddress: instrument.contractAddress, native: instrument.native, marketPrice: !!position.instrumentId && marketPriced(instrument)
-  };
+  });
 }
 
 export function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
   const account = data.accounts.find(row => row.id === position.accountId);
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
-  return {
+  return compact({
     id: position.id, accountId: position.accountId, account: account?.name ?? null, name: position.name, type: positionType(position),
     direction: position.direction, quantity: position.quantity, currency: position.currency, valuation: position.valuationMode,
     unitPrice: position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null,
@@ -141,17 +143,17 @@ export function describePosition(position: Position, data: PortfolioData, item: 
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
     synced: position.source === 'debank', closed: position.closed, version: position.version
-  };
+  });
 }
 
 export function describeAccount(account: Account, data: PortfolioData, valueUsd: string | null | undefined) {
-  return {
+  return compact({
     id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source, valuation: account.valuationMode, valueUsd: account.archived ? null : money(valueUsd ?? '0'),
     ...(account.valuationMode === 'account_total' || account.source === 'debank' ? { reportedTotalUsd: money(account.totalValueUsd), reportedAt: account.totalObservedAt } : {}),
     openPositions: data.positions.filter(position => position.accountId === account.id && !position.closed).length,
     stale: account.stale, archived: account.archived, version: account.version
-  };
+  });
 }
 
 function summary(data: PortfolioData, now: string) {

@@ -89,6 +89,8 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
   /** Runs one portfolio action for an authenticated, active owner and returns the response body. */
   const execute = async (ownerId: string, input: Record<string, unknown>, access: Access, caller: Caller): Promise<any> => {
     const action = input.action as string;
+    // The app redraws its charts from the reply; an agent only needs the current state, without history.
+    const updated = () => envelope(ownerId, caller.kind === 'agent' ? { p_history_from: 'infinity', p_history_to: '-infinity' } : {});
     if (caller.kind === 'agent' && !(agentReads.has(action) || (caller.access === 'write' && agentWrites.has(action))))
       throw new RequestError('FORBIDDEN', agentWrites.has(action) ? 'This access token is read-only.' : 'This operation is not available to agents.', 403);
     if (action === 'list_agent_tokens') return { tokens: await rpc('list_agent_tokens', { p_owner_id: ownerId }) };
@@ -144,7 +146,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
       if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
       const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined }, rpc, config, transport);
-      const response = await envelope(ownerId);
+      const response = await updated();
       return { ...response, refresh: { ...response.refresh, ...refresh, errors: refresh.errors ?? [] } };
     }
     if (action === 'export_csv') {
@@ -200,7 +202,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       const snapshot = createSnapshot(updated.state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: updated.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
       await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: updated.state, p_snapshot: snapshot, p_action: action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
     });
-    return await envelope(ownerId);
+    return await updated();
   };
 
   const describeError = (error: unknown) => {
