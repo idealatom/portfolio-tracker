@@ -7,8 +7,12 @@
   import SearchSelect from './SearchSelect.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import AgentAccess from './AgentAccess.svelte';
+  type TimeFormat = NonNullable<PortfolioSettings['timeFormat']>;
   let timezone = $state(portfolio.data?.settings.timezone ?? 'UTC');
-  let timeFormat = $state<NonNullable<PortfolioSettings['timeFormat']>>(portfolio.data?.settings.timeFormat ?? '24h');
+  let timeFormat = $state<TimeFormat>(portfolio.data?.settings.timeFormat ?? '24h');
+  const timeFormats: [TimeFormat, string][] = [['24h', '24-hour · 23:59'], ['12h', '12-hour · 11:59 PM']];
+  let savingPreferences = $state(false);
+  let queuedPreferences: { timezone: string; timeFormat: TimeFormat } | null = null;
   const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let importTimezone = $state('');
   let importFile = $state<File | null>(null);
@@ -33,6 +37,31 @@
     { name: 'DeBank wallets', ready: !!portfolio.data?.accounts.some((account) => account.source === 'debank'), status: portfolio.data?.accounts.some((account) => account.source === 'debank') ? 'Daily sync' : 'Not used' }
   ]);
   onMount(() => { void portfolio.loadOperatorStatus(); });
+  // Between saves the controls show the stored preferences, so a failed save reverts and changes from other devices appear.
+  $effect(() => {
+    const settings = portfolio.data?.settings;
+    if (!settings || savingPreferences) return;
+    timezone = settings.timezone;
+    timeFormat = settings.timeFormat ?? '24h';
+  });
+
+  /** Preferences save as soon as they change. A change made during a save is sent after it, and the last one wins. */
+  async function savePreferences() {
+    queuedPreferences = { timezone, timeFormat };
+    if (savingPreferences) return;
+    savingPreferences = true;
+    try {
+      while (queuedPreferences) {
+        // Wait for another operation, such as a price refresh, instead of failing the save.
+        while (portfolio.busy) await new Promise((resolve) => setTimeout(resolve, 100));
+        const next = queuedPreferences;
+        queuedPreferences = null;
+        const stored = portfolio.data?.settings;
+        if (stored?.timezone === next.timezone && (stored.timeFormat ?? '24h') === next.timeFormat) continue;
+        if (!await run(() => portfolio.saveSettings(next))) queuedPreferences = null;
+      }
+    } finally { savingPreferences = false; }
+  }
 
   async function run(action: () => Promise<unknown>, success = '') {
     try {
@@ -60,18 +89,19 @@
       <div><h2>Preferences</h2><p class="muted">Signed in as {portfolio.profile?.email ?? 'personal account'}</p></div>
       <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}>Sign out</button>
     </div>
-    <form class="settings-inline-form" onsubmit={(event) => { event.preventDefault(); run(() => portfolio.saveSettings({ timezone, timeFormat }), 'Preferences saved.'); }}>
-      <SearchSelect label="Timezone" bind:value={timezone} options={timezoneOptions} resetValue="UTC" required />
-      <button type="button" class="button secondary" onclick={() => timezone = browserTimezone}>Use browser timezone</button>
-      <fieldset class="segmented-field">
+    <div class="settings-inline-form">
+      <SearchSelect label="Timezone" bind:value={timezone} options={timezoneOptions} disabled={!portfolio.online} onchange={() => void savePreferences()} required />
+      <button type="button" class="button secondary" disabled={!portfolio.online} onclick={() => { timezone = browserTimezone; void savePreferences(); }}>Use browser timezone</button>
+    </div>
+    <div class="display-preferences">
+      <fieldset class="segmented-field" disabled={!portfolio.online}>
         <legend>Time format</legend>
         <div class="segmented" role="radiogroup" aria-label="Time format">
-          {#each [['24h', '24-hour · 23:59'], ['12h', '12-hour · 11:59 PM']] as [value, label]}<label><input type="radio" name="time-format" {value} bind:group={timeFormat} /><span>{label}</span></label>{/each}
+          {#each timeFormats as [value, label] (value)}<label><input type="radio" name="time-format" {value} checked={timeFormat === value} onchange={() => { timeFormat = value; void savePreferences(); }} /><span>{label}</span></label>{/each}
         </div>
       </fieldset>
-      <button class="button primary" disabled={portfolio.busy || !portfolio.online}>Save preferences</button>
-    </form>
-    <div class="theme-setting"><ThemeSwitch variant="settings" /></div>
+      <ThemeSwitch variant="settings" />
+    </div>
   </section>
 
   <section class="settings-panel">
@@ -140,8 +170,7 @@
 </div>
 
 <style>
-  .settings-inline-form :global(.segmented-field) { flex: 0 0 auto; }
-  .theme-setting { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; padding-top: 18px; border-top: 1px solid var(--line); }
-  @media (max-width: 680px) { .theme-setting > :global(.segmented-field) { flex: 1 1 100%; } }
+  .display-preferences { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 28px; }
+  @media (max-width: 680px) { .display-preferences > :global(.segmented-field) { flex: 1 1 100%; } }
   .refresh-log :global(.refresh-entry) { margin-top: 6px; border-radius: 6px; }
 </style>

@@ -2,6 +2,11 @@ import { test, expect, type Page } from '@playwright/test';
 import { openAssetFilters } from './filters';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
+/** Preferences save on change; in demo mode they land in session storage. */
+function storedSettings(page: Page) {
+  return page.evaluate(() => (JSON.parse(sessionStorage.getItem('portfolio-demo')!) as { state: PortfolioData }).state.settings);
+}
+
 function allocationPanel(page: Page, name: string) {
   return page.locator('.allocation-panel').filter({ has: page.getByRole('heading', { name, exact: true }) });
 }
@@ -217,8 +222,7 @@ test('searchable choices are alphabetical, keyboard accessible and restore the s
   await timezone.fill('Cairo');
   await page.getByRole('option', { name: /^Africa\/Cairo \(UTC/ }).click();
   await expect(timezone).toHaveValue(/^Africa\/Cairo \(UTC/);
-  await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
-  await expect(page.getByText('Preferences saved.', { exact: true })).toBeVisible();
+  await expect.poll(() => storedSettings(page)).toMatchObject({ timezone: 'Africa/Cairo' });
   await page.reload();
   await expect(timezone).toHaveValue(/^Africa\/Cairo \(UTC/);
 });
@@ -509,8 +513,7 @@ test('saves browser timezone and clock format for balance confirmation details',
   const twelveHour = page.getByRole('radio', { name: '12-hour · 11:59 PM', exact: true });
   const twentyFourHour = page.getByRole('radio', { name: '24-hour · 23:59', exact: true });
   await twelveHour.check();
-  await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
-  await expect(page.getByText('Preferences saved.', { exact: true })).toBeVisible();
+  await expect.poll(() => storedSettings(page)).toMatchObject({ timezone: expect.stringMatching(/Kolkata|Calcutta/), timeFormat: '12h' });
   await page.reload();
   await expect(timezone).toHaveValue(/UTC\+05:30/);
   await expect(twelveHour).toBeChecked();
@@ -523,9 +526,34 @@ test('saves browser timezone and clock format for balance confirmation details',
   await expect(timezone).toHaveValue(new RegExp(system.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await twentyFourHour.check();
   await expect(twentyFourHour).toBeChecked();
-  await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
-  await expect(page.getByText('Preferences saved.', { exact: true })).toBeVisible();
+  await expect.poll(() => storedSettings(page)).toMatchObject({ timezone: system.replaceAll(' ', '_'), timeFormat: '24h' });
   await page.screenshot({ path: testInfo.outputPath('time-preferences.png'), fullPage: true });
+});
+
+test('saves preferences as soon as one is chosen, with no save button', async ({ page, context }) => {
+  await page.goto('/settings');
+  const preferences = page.locator('.settings-panel').filter({ has: page.getByRole('heading', { name: 'Preferences', exact: true }) });
+  await expect(preferences.getByRole('button', { name: /save/i })).toHaveCount(0);
+  await expect(preferences.getByRole('button', { name: 'Reset timezone', exact: true }), 'the timezone is required, so it has no clear button').toHaveCount(0);
+  const timezone = preferences.getByRole('combobox', { name: 'Timezone', exact: true });
+  await timezone.fill('Tokyo');
+  await expect(page.getByRole('option', { name: /^Asia\/Tokyo/ })).toBeVisible();
+  expect((await storedSettings(page)).timezone, 'typing a search saves nothing').toBe('UTC');
+  await page.getByRole('option', { name: /^Asia\/Tokyo/ }).click();
+  await expect.poll(() => storedSettings(page)).toMatchObject({ timezone: 'Asia/Tokyo' });
+  const twelveHour = preferences.getByRole('radio', { name: '12-hour · 11:59 PM', exact: true });
+  await twelveHour.check();
+  await expect.poll(() => storedSettings(page)).toMatchObject({ timezone: 'Asia/Tokyo', timeFormat: '12h' });
+  await context.setOffline(true);
+  await expect(timezone).toBeDisabled();
+  await expect(preferences.getByRole('button', { name: 'Use browser timezone', exact: true })).toBeDisabled();
+  await expect(twelveHour).toBeDisabled();
+  await expect(preferences.getByRole('radio', { name: 'Dark', exact: true }), 'the theme is kept on this device').toBeEnabled();
+  await context.setOffline(false);
+  await expect(twelveHour).toBeEnabled();
+  await page.reload();
+  await expect(timezone).toHaveValue(/^Asia\/Tokyo/);
+  await expect(twelveHour).toBeChecked();
 });
 
 test('allocation charts retain debts and missing values without drawing negative slices', async ({ page }, testInfo) => {
