@@ -2,31 +2,48 @@
   import { onMount } from 'svelte';
   import { portfolio, type AgentToken } from '#lib/client/portfolio.svelte.ts';
   import { dateTime, relativeTime } from './display';
+  import Modal from './Modal.svelte';
+  import SearchSelect from './SearchSelect.svelte';
+  import { agentClients } from './agent-clients';
+  const clientKey = 'portfolio-agent-client';
   let name = $state('');
   let access = $state<AgentToken['access']>('write');
   let secret = $state<string | null>(null);
   let createdName = $state('');
   let copied = $state('');
+  /** Whether anything of the new token was copied; closing before that asks first, since it is shown only once. */
+  let kept = $state(false);
+  let creating = $state(false);
   let confirming = $state<string | null>(null);
   let error = $state('');
   const accessLabels = { write: 'Read and edit', read: 'Read only' };
   let settings = $derived(portfolio.data?.settings ?? { timezone: 'UTC', observationStartedAt: null });
-  let connectorUrl = $derived(secret ? portfolio.mcpUrlWithToken(secret) ?? '' : '');
-  let claudeCommand = $derived(secret ? `claude mcp add --transport http portfolio "${portfolio.mcpUrl}" --header "Authorization: Bearer ${secret}"` : '');
-  let codexCommand = $derived(secret ? `codex mcp add portfolio --url "${connectorUrl}"` : '');
-  let jsonConfig = $derived(secret ? JSON.stringify({ mcpServers: { portfolio: { type: 'http', url: portfolio.mcpUrl, headers: { Authorization: `Bearer ${secret}` } } } }, null, 2) : '');
+  let clientId = $state(remembered());
+  let clients = $derived(secret && portfolio.mcpUrl ? agentClients({ url: portfolio.mcpUrl, urlWithToken: portfolio.mcpUrlWithToken(secret) ?? '', token: secret }) : []);
+  let client = $derived(clients.find((item) => item.id === clientId) ?? clients[0]);
   onMount(() => { void portfolio.loadAgentTokens(); });
+
+  function remembered() {
+    try { return localStorage.getItem(clientKey) ?? 'claude'; } catch { return 'claude'; }
+  }
+
+  function choose(id: string) {
+    copied = '';
+    try { localStorage.setItem(clientKey, id); } catch { /* The choice is only a convenience. */ }
+  }
 
   async function create(event: SubmitEvent) {
     event.preventDefault();
-    error = ''; copied = '';
+    error = ''; copied = ''; kept = false;
+    creating = true;
     const value = await portfolio.createAgentToken(name.trim(), access);
+    creating = false;
     if (!value) { error = portfolio.error || 'The token could not be created.'; return; }
     secret = value; createdName = name.trim(); name = '';
   }
 
   async function copy(key: string, value: string) {
-    try { await navigator.clipboard.writeText(value); copied = key; }
+    try { await navigator.clipboard.writeText(value); copied = key; kept = true; }
     catch { error = 'Copying failed. Select the text and copy it manually.'; }
   }
 
@@ -40,8 +57,8 @@
 {#snippet copyField(key: string, label: string, value: string, multiline = false)}
   <div class="copy-field">
     <label>{label}
-      {#if multiline}<textarea readonly rows="7" class="monospace" onfocus={(event) => event.currentTarget.select()}>{value}</textarea>
-      {:else}<input readonly {value} class="monospace" onfocus={(event) => event.currentTarget.select()} />{/if}
+      {#if multiline}<textarea readonly rows={Math.min(14, value.split('\n').length)} class="monospace" onfocus={(event) => event.currentTarget.select()} oncopy={() => kept = true}>{value}</textarea>
+      {:else}<input readonly {value} class="monospace" onfocus={(event) => event.currentTarget.select()} oncopy={() => kept = true} />{/if}
     </label>
     <button type="button" class="button secondary" onclick={() => copy(key, value)}>{copied === key ? 'Copied' : 'Copy'}</button>
   </div>
@@ -52,22 +69,6 @@
   {#if portfolio.demo || !portfolio.mcpUrl}
     <p class="muted">Available after the cloud project is connected.</p>
   {:else}
-    {#if secret}
-      <div class="agent-secret">
-        <p><strong>{createdName}</strong> — copy it now, the token is shown only once.</p>
-        {@render copyField('url', 'Connector URL with token', connectorUrl)}
-        {@render copyField('codex', 'Codex', codexCommand)}
-        <p class="muted agent-hint">Add the server yourself: paste the URL into your assistant's connector settings or run the command in your own terminal, then start a new chat. Agents refuse to handle a token pasted into the chat, and their sandbox usually has no network.</p>
-        <details>
-          <summary>Token in a header</summary>
-          {@render copyField('server', 'Server URL', portfolio.mcpUrl)}
-          {@render copyField('token', 'Access token', secret)}
-          {@render copyField('claude', 'Claude Code', claudeCommand)}
-          {@render copyField('json', 'JSON config', jsonConfig, true)}
-        </details>
-        <button type="button" class="button secondary small" onclick={() => { secret = null; copied = ''; }}>Done</button>
-      </div>
-    {/if}
     <form class="settings-inline-form" onsubmit={create}>
       <label class="token-name">Token name<input bind:value={name} maxlength="80" required placeholder="e.g. Claude on my laptop" /></label>
       <fieldset class="segmented-field">
@@ -76,50 +77,87 @@
           {#each Object.entries(accessLabels) as [value, label]}<label><input type="radio" name="agent-access" {value} bind:group={access} /><span>{label}</span></label>{/each}
         </div>
       </fieldset>
-      <button class="button primary" disabled={portfolio.busy || !portfolio.online || !name.trim()}>Create token</button>
+      <button class="button primary" aria-busy={creating} disabled={creating || portfolio.busy || !portfolio.online || !name.trim()}>{#if creating}<span class="spinner" aria-hidden="true"></span>Creating…{:else}Create token{/if}</button>
     </form>
     {#if portfolio.agentTokens?.length}
-      <ul class="agent-tokens" aria-label="Access tokens">
-        {#each portfolio.agentTokens as token (token.id)}
-          <li>
-            <div class="token-summary">
-              <strong>{token.name}</strong>
-              <span class="muted"><span class="monospace">ptk_…{token.hint}</span> · {accessLabels[token.access]} · {#if token.lastUsedAt}used <time datetime={token.lastUsedAt} title={dateTime(token.lastUsedAt, settings)}>{relativeTime(token.lastUsedAt)}</time>{:else}never used{/if}</span>
-            </div>
-            {#if confirming === token.id}
-              <div class="inline-actions">
-                <button type="button" class="button secondary small" onclick={() => confirming = null}>Cancel</button>
-                <button type="button" class="button danger small" disabled={portfolio.busy} onclick={() => revoke(token)}>Revoke access</button>
-              </div>
-            {:else}<button type="button" class="button secondary small" aria-label={`Revoke ${token.name}`} onclick={() => confirming = token.id}>Revoke</button>{/if}
-          </li>
-        {/each}
-      </ul>
+      <div class="token-table">
+        <table aria-label="Access tokens">
+          <thead><tr><th scope="col">Name</th><th scope="col">Token</th><th scope="col">Access</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col" class="token-actions"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            {#each portfolio.agentTokens as token (token.id)}
+              <tr>
+                <td class="token-name-cell"><strong>{token.name}</strong></td>
+                <td data-label="Token"><span class="monospace">ptk_…{token.hint}</span></td>
+                <td data-label="Access"><span class="status-badge" class:read={token.access === 'read'}>{accessLabels[token.access]}</span></td>
+                <td data-label="Created"><time datetime={token.createdAt} title={dateTime(token.createdAt, settings)}>{relativeTime(token.createdAt)}</time></td>
+                <td data-label="Last used">{#if token.lastUsedAt}<time datetime={token.lastUsedAt} title={dateTime(token.lastUsedAt, settings)}>{relativeTime(token.lastUsedAt)}</time>{:else}<span class="muted">Never</span>{/if}</td>
+                <td class="token-actions">
+                  {#if confirming === token.id}
+                    <div class="inline-actions">
+                      <button type="button" class="button secondary small" onclick={() => confirming = null}>Cancel</button>
+                      <button type="button" class="button danger small" disabled={portfolio.busy} onclick={() => revoke(token)}>Revoke access</button>
+                    </div>
+                  {:else}<button type="button" class="button secondary small" aria-label={`Revoke ${token.name}`} onclick={() => confirming = token.id}>Revoke</button>{/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     {/if}
   {/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 </section>
 
+{#if secret && client}
+  <Modal title="Connect your assistant" wide dirty={!kept} discardMessage="Close without copying the token? It is shown only once; you would need to create a new one." onclose={() => { secret = null; copied = ''; }}>
+    {#snippet children(close)}
+      <div class="agent-secret">
+        <p class="agent-created"><strong>{createdName}</strong> is ready. Copy it now: the token is shown only once.</p>
+        <div class="agent-client">
+          <SearchSelect label="Your assistant" bind:value={clientId} onchange={choose} sort={false} options={clients.map((item) => ({ value: item.id, label: item.label, group: item.group }))} />
+        </div>
+        <p class="agent-steps">{client.steps}</p>
+        {#each client.fields as field, index (`${client.id}:${index}`)}{@render copyField(`${client.id}:${index}`, field.label, field.value, field.multiline)}{/each}
+        <p class="muted agent-hint">Set it up yourself as shown rather than pasting the token into a chat: assistants refuse to handle secrets in a conversation, and their sandbox usually has no network access.</p>
+        <div class="form-actions"><button type="button" class="button primary" onclick={close}>Done</button></div>
+      </div>
+    {/snippet}
+  </Modal>
+{/if}
+
 <style>
-  .agent-secret { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 16px; margin-bottom: 8px; background: var(--accent-wash); border: 1px solid var(--accent-line); border-radius: 8px; }
-  .agent-secret > p { font-size: 13px; }
+  .agent-secret { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+  .agent-secret > p { font-size: 13px; margin: 0; }
+  .agent-created { width: 100%; padding: 12px 14px; background: var(--accent-wash); border: 1px solid var(--accent-line); border-radius: 8px; }
+  .agent-secret > .form-actions { align-self: stretch; display: flex; justify-content: flex-end; }
+  .spinner { display: inline-block; width: 13px; height: 13px; margin-right: 8px; vertical-align: -2px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: rotate .8s linear infinite; }
   .agent-secret > .agent-hint { font-size: 12px; margin: 0; }
-  .agent-secret details { width: 100%; }
-  .agent-secret summary { cursor: pointer; font-size: 13px; font-weight: 550; color: var(--label); width: fit-content; }
-  .agent-secret details > .copy-field { margin-top: 14px; }
+  .agent-client { width: 100%; max-width: 320px; }
+  .agent-secret > .agent-steps { font-size: 13px; margin: 0; }
   .copy-field { width: 100%; display: flex; align-items: flex-end; gap: 10px; }
   .copy-field > label { flex: 1; min-width: 0; }
   .copy-field input, .copy-field textarea { font-size: 12px; }
   .copy-field textarea { resize: vertical; }
   .token-name { flex: 1; max-width: 320px; }
-  .agent-tokens { list-style: none; margin: 0; padding: 0; }
-  .agent-tokens li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
-  .token-summary { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .token-summary strong { font-size: 13px; overflow-wrap: anywhere; }
-  .token-summary .muted { font-size: 12px; }
+  .token-table { margin-top: 18px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .token-table th:first-child, .token-table td:first-child { padding-left: 16px; }
+  .token-table td { white-space: nowrap; }
+  .token-table .token-name-cell { white-space: normal; overflow-wrap: anywhere; }
+  .token-table .status-badge { text-transform: none; }
+  .token-table .status-badge.read { color: var(--muted); background: var(--surface-subtle); border-color: var(--line); }
+  .token-actions { text-align: right; width: 1%; }
+  .token-actions .inline-actions { justify-content: flex-end; flex-wrap: nowrap; }
   @media (max-width: 680px) {
     .token-name { max-width: none; }
     .copy-field { flex-direction: column; align-items: stretch; }
-    .agent-tokens li { flex-direction: column; align-items: stretch; }
+    .token-table table, .token-table tbody, .token-table tr, .token-table td { display: block; }
+    .token-table thead { display: none; }
+    .token-table tr { padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
+    .token-table tr:last-child { border-bottom: 0; }
+    .token-table td, .token-table td:first-child { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; white-space: normal; }
+    .token-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
+    .token-table .token-actions { width: auto; margin-top: 8px; }
+    .token-table .token-actions > .button, .token-table .token-actions .inline-actions { width: 100%; }
   }
 </style>

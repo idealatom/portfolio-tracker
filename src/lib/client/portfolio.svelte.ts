@@ -30,6 +30,13 @@ const POSITION_HISTORY_TTL = 10 * 60_000;
 export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
 /** Whether any snapshot is saved, and whether any of them counted a holding. */
 export type HistoryStatus = { snapshots: boolean; holdings: boolean };
+/** A failure before the API answered: the function client's own messages name its internals, not what to do. */
+export function transportFailure(error: { name?: string; message?: string; context?: { status?: number } }) {
+  if (error.name === 'FunctionsFetchError') return { code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' };
+  if (error.name === 'FunctionsRelayError') return { code: 'SERVICE_UNAVAILABLE', message: 'The server is unavailable right now. Try again in a minute.' };
+  if (error.name === 'FunctionsHttpError') return { code: 'SERVICE_UNAVAILABLE', message: `The server could not handle the request${error.context?.status ? ` (HTTP ${error.context.status})` : ''}. Try again in a minute.` };
+  return error;
+}
 const historyStatus = (snapshots: Snapshot[] = []): HistoryStatus => ({ snapshots: snapshots.length > 0, holdings: snapshots.some(snapshot => snapshot.totalCount > 0) });
 const DAY = 86_400_000;
 
@@ -75,7 +82,7 @@ export const portfolio = new class {
     const epoch = this.epoch;
     const { data, error } = await client.functions.invoke('portfolio-api', { body: { action, ...payload }, ...(region ? { region: region as FunctionRegion } : {}) });
     if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
-    const failure = error ? (await error.context?.json?.().catch(() => null))?.error ?? error : data?.error;
+    const failure = error ? (await error.context?.json?.().catch(() => null))?.error ?? transportFailure(error) : data?.error;
     if (failure) throw Object.assign(new Error(typeof failure === 'string' ? failure : failure.message ?? 'The request failed. Please try again.'), { code: failure.code });
     return data;
   }

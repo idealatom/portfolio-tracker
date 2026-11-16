@@ -4,6 +4,7 @@ import type { Observation, Position } from '../domain/types.ts';
 import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
 import { RequestError } from '../shared/operations.ts';
+import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-errors.ts';
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
 import { fetchCryptoHistory, fetchCryptoPrices } from './prices.ts';
 import { lockedByLabel, priceWalletHoldings, walletInstrument, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
@@ -200,10 +201,14 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: state.version, p_idempotency_key: key, p_state: state, p_snapshot: snapshot, p_action: options.dailyDue ? 'daily' : 'refresh', p_observations: observations });
     }
     const status = deferred ? 'deferred' : errors.length ? 'partial' : 'success';
-    await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: status, p_errors: errors, p_cursor: cursor });
-    return { status: status === 'success' ? 'complete' : status, runId: lease.runId, errors, nextAvailableAt };
+    await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: status, p_errors: described(errors), p_cursor: cursor });
+    return { status: status === 'success' ? 'complete' : status, runId: lease.runId, errors: described(errors), nextAvailableAt };
   } catch (error) {
-    await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: 'error', p_errors: [...errors, { source: 'coordinator', code: error instanceof RequestError ? error.code : 'refresh_failed' }], p_cursor: cursor });
+    if (!(error instanceof RequestError)) console.error('Refresh failed', error);
+    await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: 'error', p_errors: described([...errors, { source: 'coordinator', code: error instanceof RequestError ? error.code : 'refresh_failed' }]), p_cursor: cursor });
     throw error;
   }
 }
+
+/** Each problem with its explanation, which the app's refresh log and agents show as is. */
+const described = <T extends RefreshProblem>(problems: T[]) => problems.map(problem => ({ ...problem, message: refreshProblemMessage(problem) }));

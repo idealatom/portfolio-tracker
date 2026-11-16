@@ -146,6 +146,48 @@ describe('authenticated portfolio endpoint', () => {
     expect((await duplicate.json()).error).toMatchObject({ code: 'ADDRESS_EXISTS', message: expect.stringContaining('Restore or delete') });
   });
 
+  it('gives unknown database and server failures a reference that is also logged', async () => {
+    const logged: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => { logged.push(args); };
+    try {
+      const refused = harness(empty(), { rpc: (name) => name === 'commit_portfolio' ? Response.json({ code: '23514', message: 'new row violates check constraint "accounts_check3"' }, { status: 400 }) : undefined });
+      const response = await refused.call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'refused-1' });
+      expect(response.status).toBe(503);
+      const { error } = await response.json();
+      const reference = /reference ([\da-f]{8})/.exec(error.message)![1];
+      expect(error).toMatchObject({ code: 'DATABASE_ERROR', message: expect.stringContaining('nothing was changed') });
+      expect(logged.some(entry => entry.includes(reference) && entry.includes('commit_portfolio'))).toBe(true);
+      const broken = harness(empty(), { rpc: (name) => { if (name === 'get_history_status') throw new TypeError('boom'); return undefined; } });
+      const failed = await (await broken.call({ action: 'read' })).json();
+      expect(failed.error).toMatchObject({ code: 'SERVICE_UNAVAILABLE', message: expect.stringMatching(/reference [\da-f]{8}\)\. Reload/) });
+    } finally { console.error = original; }
+  });
+
+  it('tells an agent that sends its access token to the app endpoint where to connect', async () => {
+    const { call, writes } = harness();
+    const response = await call({ action: 'read' }, { authorization: `Bearer ptk_${'a'.repeat(64)}` });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error.message).toMatch(/only with the MCP endpoint.*\/mcp/);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('tells an agent what to do when a tool fails unexpectedly', async () => {
+    const original = console.error;
+    console.error = () => {};
+    try {
+      const { handler } = harness(empty(), { rpc: (name) => {
+        if (name === 'resolve_agent_token') return Response.json({ id: 'token', ownerId: owner, access: 'write' });
+        if (name === 'get_portfolio') throw new TypeError('boom');
+        return undefined;
+      } });
+      const response = await handler(new Request('https://edge.example/functions/v1/portfolio-api/mcp', { method: 'POST', headers: { authorization: `Bearer ptk_${'a'.repeat(64)}`, 'content-type': 'application/json', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_portfolio', arguments: {} } }) }));
+      const { result } = await response.json();
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^Something went wrong on the server \(reference [\da-f]{8}\)\. Call get_portfolio/);
+    } finally { console.error = original; }
+  });
+
   it('does not let the same idempotency key authorize a different operation', async () => {
     const { call, writes } = harness(empty(), { replayAction: 'archive_account' });
     expect((await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'already-committed' })).status).toBe(409);

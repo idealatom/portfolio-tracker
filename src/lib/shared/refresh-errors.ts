@@ -1,0 +1,78 @@
+/**
+ * What each refresh problem means, in words a person or an agent can act on. A refresh keeps every value it could not
+ * update, so most problems only delay fresh data.
+ */
+
+export type RefreshProblem = { source: string; code: string; symbol?: string };
+
+const debank: Record<string, string> = {
+  frequency: 'Automatic sync follows its schedule. Manual sync has no fixed cooldown; source retry times still apply.',
+  daily_budget: 'The daily sync allowance has been used. Try again after it resets.',
+  executor_busy: 'Another wallet sync is using the browser. Try again after the indicated time.',
+  quota_deferred: 'The wallet sync was postponed to stay within the daily allowance. It runs again later.',
+  source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',
+  source_age_unknown: 'DeBank did not confirm how fresh its data is. Previous values and the last successful sync have been kept.',
+  details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
+  price_mismatch: 'A token’s market price differs from DeBank’s value by more than 20%, so it keeps DeBank’s value until the next sync.',
+  source_unverified: 'Automatic DeBank sync is not configured.',
+  manual_confirmation_required: 'This wallet is valued by hand: confirm or edit its value instead of syncing it.',
+  older_source_observation: 'DeBank returned data older than the last sync, so the newer values were kept.',
+  account_changed: 'The wallet was edited while it synced, so this sync was discarded. Sync it again.',
+  source_blocked: 'DeBank refused the automatic read, for example with a captcha. Previous values were kept; try again later.',
+  source_not_ready: 'DeBank was still loading the wallet. Previous values were kept; try again in a few minutes.',
+  coverage_unverified: 'DeBank showed linked or proxy wallets, so its total could not be attributed to this address. Previous values were kept.',
+  address_mismatch: 'DeBank showed a different address than this wallet. Previous values were kept.',
+  invalid_address: 'DeBank does not accept this wallet address.',
+  invalid_dom: 'DeBank returned a page that could not be read. Previous values were kept; try again later.',
+  ambiguous_total: 'DeBank’s page did not show one clear wallet total. Previous values were kept; try again later.',
+  invalid_total: 'DeBank showed a wallet total that could not be read. Previous values were kept; try again later.',
+  total_below_display_precision: 'DeBank shows this wallet as worth less than its smallest displayed amount, so no exact total was saved.',
+  zero_unverified: 'DeBank showed a zero total without confirming the wallet is empty. Previous values were kept; try again later.',
+  wallet_layout_changed: 'DeBank changed its page layout, so the wallet could not be read. Previous values were kept until the app is updated.',
+  contradictory_empty_state: 'DeBank showed the wallet as empty and holding tokens at once. Previous values were kept; try again later.',
+  provider_not_configured: 'The browser used for DeBank sync is not configured. Confirm the wallet value by hand meanwhile.',
+  provider_rate_limited: 'The browser used for DeBank sync is busy. Previous values were kept; the sync is retried later.',
+  provider_unavailable: 'The browser used for DeBank sync did not respond. Previous values were kept; try again later.',
+  provider_timeout: 'The browser used for DeBank sync timed out. Previous values were kept; try again later.',
+  provider_invalid_response: 'The browser used for DeBank sync sent an unreadable reply. Previous values were kept; try again later.',
+  source_redirect: 'DeBank redirected the wallet page elsewhere, so it was not read. Previous values were kept; try again later.'
+};
+
+const prices: Record<string, string> = {
+  fx_unavailable: 'Exchange rates could not be updated right now; the last rates are used.',
+  fx_rate_limited: 'The exchange rate provider is busy; the last rates are used until the next refresh.',
+  fx_invalid_response: 'The exchange rate provider sent an unreadable reply; the last rates are used.',
+  crypto_unavailable: 'Crypto prices could not be updated right now; the last prices are used.',
+  crypto_invalid_response: 'The crypto price provider sent an unreadable reply; the last prices are used.',
+  crypto_history_unavailable: 'Crypto price history could not be filled in; it is retried on the next refresh.',
+  stock_history_unavailable: 'Stock price history could not be filled in; it is retried on the next refresh.',
+  history_unavailable: 'Price history could not be filled in; it is retried on the next refresh.'
+};
+
+const stocks: Record<string, string> = {
+  stock_unavailable: 'could not be updated right now; the last price is used.',
+  stock_rate_limited: 'could not be updated because the price provider is busy; the last price is used.',
+  stock_invalid_response: 'could not be updated: the price provider sent an unreadable reply. The last price is used.',
+  stock_not_found: 'is no longer available from the price provider; the last price is used.',
+  stock_invalid_symbol: 'has a ticker the price provider does not support; the last price is used.',
+  stock_invalid_query: 'could not be looked up because its ticker is not valid; the last price is used.',
+  stock_unsupported_currency: 'is quoted in a currency the app does not support; the last price is used.',
+  stock_identity_changed: 'changed its listing details at the provider, so its saved instrument and price were kept.'
+};
+
+export function refreshProblemMessage(problem: RefreshProblem): string {
+  if (problem.code in debank) return debank[problem.code];
+  if (problem.code in prices) return prices[problem.code];
+  if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
+  if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';
+  if (problem.source === 'debank') return `The DeBank sync did not complete (${problem.code.replaceAll('_', ' ')}). Previous values were kept; try again later.`;
+  return `${problem.source} refresh did not complete (${problem.code.replaceAll('_', ' ')}). The last values are used.`;
+}
+
+/** Why a refresh did not start, for its lease status. */
+export function refreshStatusMessage(status: string): string | undefined {
+  if (status === 'running') return 'A refresh is already running. Its results appear when it finishes; try again after nextAvailableAt.';
+  if (status === 'deferred') return 'Prices were refreshed less than a minute ago. Try again after nextAvailableAt.';
+  if (status === 'partial') return 'Some values could not be updated; see errors. Everything else is current.';
+  return undefined;
+}

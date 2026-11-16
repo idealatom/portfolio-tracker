@@ -135,9 +135,19 @@ function describeTool(tool: McpTool) {
 
 async function callTool(params: Record<string, unknown>, server: McpServer): Promise<{ result: Record<string, unknown> } | { error: string }> {
   const tool = server.tools.find(item => item.name === params.name);
-  if (!tool) return { error: server.unavailable?.(String(params.name)) ?? `Unknown tool: ${String(params.name)}` };
+  if (!tool) return { error: server.unavailable?.(String(params.name)) ?? `Unknown tool: ${String(params.name)}. Available tools: ${server.tools.map(item => item.name).join(', ')}.` };
   const args = params.arguments ?? {};
   if (!args || typeof args !== 'object' || Array.isArray(args)) return { error: 'Tool arguments must be a JSON object.' };
+  // A misspelled argument would otherwise be ignored and the call would succeed without the intended change.
+  const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
+  const accepted = Object.keys(schema.properties ?? {});
+  const unknown = Object.keys(args).filter(key => !accepted.includes(key));
+  const missing = (schema.required ?? []).filter(key => (args as Record<string, unknown>)[key] === undefined);
+  const quoted = (keys: string[]) => keys.map(key => `"${key}"`).join(', ');
+  const invalid = schema.additionalProperties === false && unknown.length
+    ? `${tool.name} does not take ${quoted(unknown)}. Its arguments are: ${accepted.join(', ') || 'none'}.`
+    : missing.length ? `${tool.name} needs ${quoted(missing)}.` : null;
+  if (invalid) return { result: { content: [{ type: 'text', text: invalid }], isError: true } };
   try {
     const output = await tool.run(args as Record<string, unknown>);
     return { result: { content: [{ type: 'text', text: JSON.stringify(output) }], structuredContent: output, isError: false } };

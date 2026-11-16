@@ -2,6 +2,7 @@ import { chainById, popularCoins } from '../catalog.ts';
 import { compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
+import { refreshStatusMessage } from '../shared/refresh-errors.ts';
 import type { McpTool } from './mcp.ts';
 
 /**
@@ -191,7 +192,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (!next.accountId) fail('accountId is required to create a position.');
   const account = data.accounts.find(row => row.id === next.accountId && !row.archived);
   if (!account) fail('Choose an active account from get_portfolio.', 'INVALID_ACCOUNT', 422);
-  if (account!.source !== 'manual') fail('This account is synced from DeBank; its positions cannot be added or edited.');
+  if (account!.source !== 'manual') fail('This account is synced from DeBank. To add or edit its positions, first switch it to manual with save_account and sync: "manual".');
   next.ownerId = account!.ownerId;
 
   const name = text(args, 'name');
@@ -341,8 +342,8 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   };
   const kind = choice(args, 'kind', ['bank', 'broker', 'exchange', 'evm', 'other'] as const);
   const address = optionalText(args, 'address', 42);
-  if (existing && kind !== undefined && kind !== existing.kind) fail('An account type cannot change. Create a new account and archive this one.');
-  if (existing && address !== undefined && address?.toLowerCase() !== existing.address) fail('A wallet address cannot change. Create a new account and archive this one.');
+  if (existing && kind !== undefined && kind !== existing.kind) fail('An account type cannot change. Create a new account, then archive or delete this one.');
+  if (existing && address !== undefined && address?.toLowerCase() !== existing.address) fail('A wallet address cannot change. Create a new account, then archive or delete this one.');
   if (kind) next.kind = kind;
   if (!existing) {
     if (next.kind === 'evm') {
@@ -627,7 +628,9 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         const accountId = id(args, 'accountId');
         const response = await backend.call({ action: 'refresh', trigger: 'manual', ...(accountId ? { accountId } : {}) });
         const refresh = response.refresh ?? {};
-        return { status: refresh.status ?? 'unknown', errors: refresh.errors ?? [], ...(refresh.nextAvailableAt ? { nextAvailableAt: refresh.nextAvailableAt } : {}), portfolioValueUsd: totalOf(response.state) };
+        const status = refresh.status ?? 'unknown';
+        const note = refreshStatusMessage(status);
+        return { status, ...(note ? { note } : {}), errors: refresh.errors ?? [], ...(refresh.nextAvailableAt ? { nextAvailableAt: refresh.nextAvailableAt } : {}), portfolioValueUsd: totalOf(response.state) };
       }
     },
     {

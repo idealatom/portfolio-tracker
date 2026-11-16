@@ -45,6 +45,13 @@ const stockFailures: Record<string, [number, string]> = {
   stock_identity_changed: [409, 'The stock listing metadata changed. Your existing instrument and price have been retained.'],
   stock_rate_limited: [429, 'The stock price provider is busy. Try again later.']
 };
+/** A short code that ties an error the user reports to its entry in the function's logs. */
+const failureReference = () => crypto.randomUUID().slice(0, 8);
+/** Agent wording for errors whose app message tells a person to reload or use a screen. */
+const agentMessages: Record<string, string> = {
+  VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.',
+  PROFILE_INACTIVE: 'This portfolio is not active. Its owner has to activate an invitation in the web app first.'
+};
 const sourceFailure = (error: SourceError) => stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'] as [number, string];
 
 export function createHandler(config: ServerConfig, transport: typeof fetch = fetch) {
@@ -71,6 +78,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         NOT_FOUND: 'Record not found.',
         IDEMPOTENCY_CONFLICT: 'This request ID was already used for another operation.',
         TOKEN_LIMIT_REACHED: 'You can keep up to 10 access tokens. Revoke one first.',
+        INVALID_TIMEZONE: 'Choose a valid IANA time zone, such as "Europe/Berlin".',
         ADDRESS_LIMIT_REACHED: EVM_LIMIT_MESSAGE,
         POSITION_LIMIT_REACHED: 'A portfolio supports up to 200 current manual positions. Close one first.',
         ACCOUNT_SYNCING: 'This wallet is syncing with DeBank right now. Try again in a minute.'
@@ -80,8 +88,9 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       if (code) throw new RequestError(code, messages[code], statuses[code] ?? 409);
       // An archived or deleted-then-restored account keeps its address: the unique index names the column.
       if (value?.code === '23505' && message.includes('normalized_address')) throw new RequestError('ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.', 409);
-      console.error('Database call failed', name, value?.code, message);
-      throw new RequestError('DATABASE_ERROR', 'The operation could not be saved. Your existing data has been retained.', 503);
+      const reference = failureReference();
+      console.error('Database call failed', reference, name, value?.code, message);
+      throw new RequestError('DATABASE_ERROR', `The database refused this request, so nothing was changed by it. Try again; if it happens again, report reference ${reference}.`, 503);
     }
     return value as T;
   };
@@ -110,7 +119,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
     // Neither the app nor an agent needs history in the reply to a change: the app's charts reload their own range.
     const updated = () => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId, access);
     if (caller.kind === 'agent' && !(agentReads.has(action) || (caller.access === 'write' && agentWrites.has(action))))
-      throw new RequestError('FORBIDDEN', agentWrites.has(action) ? 'This access token is read-only.' : 'This operation is not available to agents.', 403);
+      throw new RequestError('FORBIDDEN', agentWrites.has(action) ? 'This access token is read-only. Create a token with edit access in Settings → AI agents.' : 'This operation is only available in the web app.', 403);
     if (action === 'list_agent_tokens') return { tokens: await rpc('list_agent_tokens', { p_owner_id: ownerId }) };
     if (action === 'create_agent_token') {
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 80) throw new RequestError('INVALID_REQUEST', 'Name the token in up to 80 characters.');
@@ -235,11 +244,13 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
     return await updated();
   };
 
+  /** The message an agent reads: what went wrong and what to do next, since it cannot reload a page. */
   const describeError = (error: unknown) => {
-    if (error instanceof RequestError) return error.message;
+    if (error instanceof RequestError) return agentMessages[error.code] ?? error.message;
     if (error instanceof SourceError) return sourceFailure(error)[1];
-    console.error('Agent tool failed', error);
-    return 'The service is temporarily unavailable. Saved data has been retained.';
+    const reference = failureReference();
+    console.error('Agent tool failed', reference, error);
+    return `Something went wrong on the server (reference ${reference}). Call get_portfolio to see what was saved before trying again; if it keeps happening, tell the user this reference.`;
   };
 
   /** The MCP endpoint: a personal access token identifies the owner, and tools run the same actions as the app. */
@@ -252,7 +263,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       const token = [bearer, pathToken].find((value) => value !== undefined && AGENT_TOKEN.test(value));
       if (!token) return unauthorized('Connect with a personal access token from Settings → AI agents.');
       const grant = await rpc<{ id: string; ownerId: string; access: AgentAccess } | null>('resolve_agent_token', { p_token_hash: await sha256(token) });
-      if (!grant) return unauthorized('This access token is invalid or was revoked.');
+      if (!grant) return unauthorized('This access token is invalid or was revoked. Create a new one in Settings → AI agents and update the connection.');
       const caller: Caller = { kind: 'agent', access: grant.access };
       const backend: AgentBackend = {
         portfolio: async (history) => {
@@ -292,6 +303,8 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         return reply({ refresh: result });
       }
       if (!/^Bearer \S+$/.test(authorization)) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
+      // An agent that calls the app's endpoint instead of the MCP one would otherwise read that its session expired.
+      if (/^Bearer ptk_/.test(authorization)) throw new RequestError('UNAUTHORIZED', 'Access tokens work only with the MCP endpoint: connect your agent to this URL followed by /mcp.', 401);
       const authentication = await transport(`${base}/auth/v1/user`, { headers: { apikey: config.anonKey, authorization }, signal: AbortSignal.timeout(20_000), redirect: 'error' });
       if (!authentication.ok) throw new RequestError('UNAUTHORIZED', 'Your session has expired. Sign in again.', 401);
       const user = JSON.parse(await readBoundedText(authentication, 32_768)) as { id?: string };
@@ -314,7 +327,9 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         const [status, message] = sourceFailure(error);
         return reply({ error: { code: error.code, message, retryAfter: error.retryAfter } }, status);
       }
-      return reply({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The service is temporarily unavailable. Saved data has been retained.' } }, 503);
+      const reference = failureReference();
+      console.error('Request failed', reference, error);
+      return reply({ error: { code: 'SERVICE_UNAVAILABLE', message: `Something went wrong on the server (reference ${reference}). Reload to see what was saved before trying again.` } }, 503);
     }
   };
 
