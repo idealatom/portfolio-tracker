@@ -9,6 +9,8 @@ const meta = {
 };
 const reply = (body: unknown): typeof fetch => async () => Response.json(body);
 const chart = (overrides: Record<string, unknown> = {}) => reply({ chart: { result: [{ meta: { ...meta, ...overrides } }], error: null } });
+/** Yahoo's current or next regular session, which lasts six and a half hours. */
+const session = (start: string) => ({ regular: { start: Date.parse(start) / 1000, end: Date.parse(start) / 1000 + 23_400 } });
 
 describe('stock quotes', () => {
   it('identifies the app when the provider rejects the runtime default User-Agent', async () => {
@@ -38,8 +40,35 @@ describe('stock quotes', () => {
 
   it('keeps the actual age of an old quote', async () => {
     const timestamp = Date.parse('2026-10-07T20:00:00.000Z') / 1000;
-    const { quote } = await fetchStock('AAPL', chart({ regularMarketTime: timestamp }), now);
+    const { quote } = await fetchStock('AAPL', chart({ regularMarketTime: timestamp, currentTradingPeriod: session('2026-10-09T13:30:00Z') }), now);
     expect(quote).toMatchObject({ observedAt: '2026-10-07T20:00:00.000Z', stale: true });
+  });
+
+  describe('while the market is closed', () => {
+    const fridayClose = Date.parse('2026-11-13T21:00:00.000Z') / 1000;
+    const monday = session('2026-11-16T14:30:00Z');
+
+    it.each([
+      ['on Monday before the open', '2026-11-16T09:29:00Z', false],
+      ['in the first hour of trading', '2026-11-16T15:00:00Z', false],
+      ['an hour into trading without a new price', '2026-11-16T15:30:00Z', true]
+    ])('judges the Friday close %s', async (_when, at, stale) => {
+      const { quote } = await fetchStock('AAPL', chart({ regularMarketTime: fridayClose, currentTradingPeriod: monday }), new Date(at));
+      expect(quote).toMatchObject({ observedAt: '2026-11-13T21:00:00.000Z', stale });
+    });
+
+    it('accepts Friday’s close over the weekend while Yahoo still reports Friday’s session', async () => {
+      const { quote } = await fetchStock('AAPL', chart({ regularMarketTime: fridayClose, currentTradingPeriod: session('2026-11-13T14:30:00Z') }), new Date('2026-11-15T22:00:00Z'));
+      expect(quote.stale).toBe(false);
+    });
+
+    it.each([
+      [{}, '2026-11-16T15:30:00Z', false], [{ currentTradingPeriod: null }, '2026-11-17T20:00:00Z', false],
+      [{ currentTradingPeriod: { regular: { start: '1763303400' } } }, '2026-11-18T00:00:00Z', true]
+    ])('allows a long weekend without a usable session: %j at %s', async (overrides, at, stale) => {
+      const { quote } = await fetchStock('AAPL', chart({ regularMarketTime: fridayClose, ...overrides }), new Date(at));
+      expect(quote.stale).toBe(stale);
+    });
   });
 
   it.each([

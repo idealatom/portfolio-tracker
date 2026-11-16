@@ -7,6 +7,15 @@ function olderThan(date: string | null | undefined, now: string, days: number): 
   return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
 }
 
+/**
+ * Whether a market price needs a look. The source flags a price that is behind its market when it fetches it, so a
+ * delayed or live price stays current while the market is closed as long as it was checked within a day. A last close
+ * may wait a week, and so may any price, however recently it was checked.
+ */
+function marketPriceStale(quote: Quote | undefined, now: string): boolean {
+  return !!quote && (quote.stale || olderThan(quote.observedAt, now, 7) || (quote.kind !== 'close' && olderThan(quote.fetchedAt, now, 1)));
+}
+
 /** Days before a hand-entered value asks for a fresh confirmation. Private valuations change rarely. */
 export function confirmationDays(assetType: AssetType): number {
   return assetType === 'private' ? 90 : 7;
@@ -128,7 +137,7 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
-    || (position.valuationMode === 'market' && (!!market?.stale || olderThan(market?.observedAt, now, market?.kind === 'close' ? 7 : 1)))
+    || (position.valuationMode === 'market' && marketPriceStale(market, now))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType) : 1))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
   let investment;

@@ -217,6 +217,21 @@ describe('portfolio valuation', () => {
     expect(evaluatePortfolio(data, now).quality).toBe('mixed');
   });
 
+  it('keeps a delayed price current while the market is closed, as long as it is checked daily', () => {
+    const data = state([{ ...position, valuationMode: 'market', manualUnitPrice: null }]);
+    const friday = '2026-11-13T21:00:00Z';
+    const monday = '2026-11-16T09:29:00Z';
+    const held = (at: string) => evaluatePortfolio(data, at).items.find(item => item.positionId === 'p')!;
+    data.quotes = [{ ...fx('USD', '70'), kind: 'delayed', instrumentId: 'i', observedAt: friday, fetchedAt: '2026-11-16T09:00:00Z' }];
+    expect(held(monday)).toMatchObject({ priceObservedAt: friday, stale: false });
+    data.quotes[0].stale = true;
+    expect(held(monday).stale).toBe(true);
+    data.quotes[0] = { ...data.quotes[0], stale: false, fetchedAt: '2026-11-15T09:00:00Z' };
+    expect(held(monday).stale).toBe(true);
+    data.quotes[0] = { ...data.quotes[0], observedAt: '2026-11-09T09:00:00Z', fetchedAt: monday };
+    expect(held(monday).stale).toBe(true);
+  });
+
   it('keeps capture time separate from approximate DeBank source age', () => {
     const data = state([]);
     data.accounts = [{ ...account, kind: 'evm', source: 'debank', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: null, observationId: 'o' }];

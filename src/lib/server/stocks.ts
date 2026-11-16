@@ -63,6 +63,23 @@ export async function searchStocks(query: string, fetchImpl: typeof fetch = fetc
   return results;
 }
 
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/**
+ * Whether a last trade price is behind its market. A closed market keeps its last close, so a price falls behind only
+ * once it is over a day old and the market has been open for an hour since it. Yahoo reports the current regular
+ * session, or the next one while the market is closed. Without a session, a price over four days old (longer than a
+ * long weekend) is behind.
+ */
+function behindMarket(meta: Record<string, unknown>, tradedAt: number, now: Date) {
+  const age = now.getTime() - tradedAt;
+  const session = (meta.currentTradingPeriod as { regular?: { start?: unknown } } | null | undefined)?.regular;
+  const start = typeof session?.start === 'number' && Number.isSafeInteger(session.start) && session.start > 0 ? session.start * 1000 : null;
+  if (start === null) return age > 4 * DAY;
+  return age > DAY && start > tradedAt && now.getTime() - start >= HOUR;
+}
+
 export async function fetchStock(symbol: string, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<{ instrument: Instrument; quote: Quote }> {
   symbol = symbol.trim().toUpperCase();
   if (!symbolPattern.test(symbol)) throw new SourceError('stock_invalid_symbol');
@@ -91,7 +108,7 @@ export async function fetchStock(symbol: string, fetchImpl: typeof fetch = fetch
   return {
     instrument,
     quote: { id: instrument.id, instrumentId: instrument.id, currency, price: amount.toFixed(), kind: 'delayed', source: 'Yahoo Finance',
-      observedAt, fetchedAt: now.toISOString(), dataDate: null, stale: now.getTime() - timestamp * 1000 > 86_400_000 }
+      observedAt, fetchedAt: now.toISOString(), dataDate: null, stale: behindMarket(meta, timestamp * 1000, now) }
   };
 }
 
