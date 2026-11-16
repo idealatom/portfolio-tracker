@@ -20,7 +20,7 @@ export interface AgentBackend {
 }
 
 /** Tools that change the portfolio; a read-only token neither lists nor runs them. */
-export const WRITE_TOOLS = ['save_account', 'archive_account', 'save_position', 'close_position', 'confirm_positions', 'refresh_prices', 'update_settings', 'import_positions_csv'];
+export const WRITE_TOOLS = ['save_account', 'archive_account', 'delete_account', 'save_position', 'close_position', 'confirm_positions', 'refresh_prices', 'update_settings', 'import_positions_csv'];
 export const POSITION_TYPES = ['cash', 'deposit', 'stock', 'fund', 'crypto', 'defi', 'private', 'other'] as const;
 type PositionType = typeof POSITION_TYPES[number];
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -32,7 +32,8 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
 - If a balance is still correct, confirm_positions records that it was checked now.
-- close_position and archive_account remove items from the current portfolio; history keeps them. Ask the user before closing, archiving or importing.`;
+- A portfolio holds up to 10 active EVM wallets; archived wallets do not count.
+- close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
 
@@ -517,6 +518,22 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
           return restore ? { account: { ...account, archived: false } } : { id: account.id, version: account.version };
         });
         return { accountId, archived: !restore, portfolioValueUsd: totalOf(result.state) };
+      }
+    },
+    {
+      name: 'delete_account', title: 'Delete an account', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      description: 'Permanently deletes an account (active or archived) with its positions and their recorded balances; a wallet address can then be added again. Past portfolio totals in history keep its value. This cannot be undone: confirm with the user first, and prefer archive_account when they may need the account later.',
+      inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: idSchema('Account to delete.') } },
+      run: async args => {
+        const accountId = id(args, 'id') ?? fail('id is required.');
+        let name = '', positions = 0;
+        const result = await mutate('delete_account', ({ state }) => {
+          const account = state.accounts.find(row => row.id === accountId) ?? fail('Account not found. Use an id from get_portfolio with includeArchived: true.', 'NOT_FOUND', 404);
+          name = account.name;
+          positions = state.positions.filter(row => row.accountId === account.id).length;
+          return { id: account.id, version: account.version };
+        });
+        return { accountId, name, deleted: true, positionsDeleted: positions, portfolioValueUsd: totalOf(result.state) };
       }
     },
     {

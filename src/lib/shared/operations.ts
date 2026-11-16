@@ -5,6 +5,8 @@ export class RequestError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
 }
 
+export const EVM_LIMIT_MESSAGE = 'A portfolio supports up to 10 active EVM wallets. Archive or delete one first; archived wallets do not count.';
+
 export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), automaticDeBank = false): { state: PortfolioData; reason: Snapshot['reason'] } {
   const state = structuredClone(data);
   let reason: Snapshot['reason'] = 'manual';
@@ -61,7 +63,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
         state.accounts[index] = account;
       } else state.accounts.push(account);
-      if (state.accounts.filter((row) => row.kind === 'evm' && !row.archived).length > 10) throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active EVM addresses.', 422);
+      if (state.accounts.filter((row) => row.kind === 'evm' && !row.archived).length > 10) throw new RequestError('PORTFOLIO_LIMIT', EVM_LIMIT_MESSAGE, 422);
       break;
     }
     case 'save_position': {
@@ -81,6 +83,16 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       existing(state.accounts).archived = true;
       reason = 'archive';
       break;
+    case 'delete_account': {
+      // The account leaves with its positions and their observations; saved snapshots keep the values they recorded.
+      const account = existing(state.accounts);
+      const positions = new Set(state.positions.filter((row) => row.accountId === account.id).map((row) => row.id));
+      state.accounts = state.accounts.filter((row) => row.id !== account.id);
+      state.positions = state.positions.filter((row) => !positions.has(row.id));
+      state.observations = state.observations.filter((row) => row.accountId !== account.id && !(row.positionId && positions.has(row.positionId)));
+      reason = 'archive';
+      break;
+    }
     case 'close_position': {
       const position = existing(state.positions);
       if (!state.accounts.some((row) => row.id === position.accountId && row.source === 'manual')) throw new RequestError('INVALID_REQUEST', 'Switch the account to manual mode before closing its positions.');

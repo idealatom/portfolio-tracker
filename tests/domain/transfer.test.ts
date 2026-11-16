@@ -41,6 +41,18 @@ describe('JSON transfer', () => {
     const invalid = { ...backup(), settings: { ...data.settings, timeFormat: 'bad' } };
     expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.timeFormat', message: 'Invalid timeFormat.' });
   });
+  it('restores history that names an account deleted since', () => {
+    const data = { ...portfolio(), snapshots: [snapshot(), { ...compactSnapshot(), id: 'compact' }] };
+    data.accounts = [];
+    data.positions = [];
+    const result = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    expect(result.issues).toEqual([]);
+    let next = 0;
+    const restored = remapImport(result.data!, 'new-owner', () => `id-${++next}`);
+    const [detailed, compact] = restored.snapshots;
+    expect(detailed.items[0].accountId).not.toBe('account');
+    expect(compact.summaries?.accounts[0].key).toBe(detailed.items[0].accountId);
+  });
   it('retains position logos through export and import without accepting non-HTTPS images', () => {
     const data = portfolio();
     Object.assign(data.accounts[0], { websiteUrl: 'https://wio.io' });
@@ -277,15 +289,15 @@ describe('JSON transfer', () => {
     expect(restored.snapshots[0].compositionKey).not.toBe(historical.compositionKey);
   });
 
-  it('preserves unknown opaque historic composition and rejects unknown summary accounts', () => {
+  it('preserves unknown opaque historic composition and accepts summaries of deleted accounts', () => {
     const data = backup();
     const historical = compactSnapshot();
     historical.compositionKey = `0x${'b'.repeat(64)}`;
     data.snapshots = [historical];
     let sequence = 0;
     expect(remapImport(data, 'new-owner', () => `new-${++sequence}`).snapshots[0].compositionKey).toBe(historical.compositionKey);
-    historical.summaries!.accounts[0].key = 'missing-account';
-    expect(validateImport(data).data).toBeNull();
+    historical.summaries!.accounts[0].key = 'deleted-account';
+    expect(validateImport(data).issues).toEqual([]);
   });
 
   it('preserves observation and history source precision metadata', () => {

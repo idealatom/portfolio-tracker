@@ -6,9 +6,9 @@
   import type { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
-  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
+  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
-  let confirming = $state<string | null>(null);
+  let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
   let syncing = $state<string | null>(null);
   let expanded = $state<string[]>([]);
   let refresh = $derived(refreshRuns[0]);
@@ -91,10 +91,14 @@
                   <div class="inline-actions account-detail-actions">
                     <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
                     {#if account.kind === 'evm' && !account.archived}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => account.source === 'debank' ? sync(account.id) : onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>{syncing === account.id ? 'Syncing…' : account.source === 'debank' ? 'Sync DeBank' : 'Confirm value manually'}</button>{/if}
-                    <button class="button text small" onclick={() => confirming = account.id}>{account.archived ? 'Restore' : 'Archive'}</button>
+                    <button class="button text small" onclick={() => confirming = { id: account.id, action: 'archive' }}>{account.archived ? 'Restore' : 'Archive'}</button>
+                    <button class="button danger-text small" onclick={() => confirming = { id: account.id, action: 'delete' }}>Delete</button>
                   </div>
                 </div>
-                {#if confirming === account.id}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>{/if}
+                {#if confirming?.id === account.id && confirming.action === 'archive'}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>
+                {:else if confirming?.id === account.id}
+                  {@const owned = data.positions.filter((position) => position.accountId === account.id).length}
+                  <div class="notice warning"><p>Delete <strong>{account.name}</strong> for good? {owned ? `Its ${owned === 1 ? 'position' : `${owned} positions`} and recorded balances are deleted too.` : 'It has no positions.'} Past totals in history keep its value. This cannot be undone{account.archived ? '' : '; archive it instead to keep it restorable'}.</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button danger small" disabled={busy} onclick={() => run(async () => { await ondelete(account); confirming = null; })}>Delete account</button></div></div>{/if}
               </td></tr>
             {/if}
           </tbody>

@@ -1,6 +1,6 @@
 import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, validateImport, parsePositionCsv } from '../domain/index.ts';
 import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
-import { applyMutation, RequestError } from '../shared/operations.ts';
+import { applyMutation, EVM_LIMIT_MESSAGE, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
@@ -27,7 +27,7 @@ type Access = { activated: boolean; isOperator: boolean };
 
 /** Actions an agent token may run; managing tokens, invitations and restores stays with the signed-in app. */
 const agentReads = new Set(['read', 'search_stocks', 'export_csv', 'export_json', 'preview_csv']);
-const agentWrites = new Set(['stock_quote', 'refresh', 'save_account', 'archive_account', 'save_position', 'close_position', 'confirm_position', 'save_settings', 'import_csv']);
+const agentWrites = new Set(['stock_quote', 'refresh', 'save_account', 'archive_account', 'delete_account', 'save_position', 'close_position', 'confirm_position', 'save_settings', 'import_csv']);
 /** `…/portfolio-api/mcp`, optionally followed by the access token for clients that accept only a URL. */
 const MCP_PATH = /\/mcp(?:\/([^/]+))?\/?$/;
 const AGENT_TOKEN = /^ptk_[\da-f]{64}$/;
@@ -70,10 +70,17 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         FORBIDDEN: 'This operation is not permitted.',
         NOT_FOUND: 'Record not found.',
         IDEMPOTENCY_CONFLICT: 'This request ID was already used for another operation.',
-        TOKEN_LIMIT_REACHED: 'You can keep up to 10 access tokens. Revoke one first.'
+        TOKEN_LIMIT_REACHED: 'You can keep up to 10 access tokens. Revoke one first.',
+        ADDRESS_LIMIT_REACHED: EVM_LIMIT_MESSAGE,
+        POSITION_LIMIT_REACHED: 'A portfolio supports up to 200 current manual positions. Close one first.',
+        ACCOUNT_SYNCING: 'This wallet is syncing with DeBank right now. Try again in a minute.'
       };
+      const statuses: Record<string, number> = { FORBIDDEN: 403, PROFILE_INACTIVE: 403, ADDRESS_LIMIT_REACHED: 422, POSITION_LIMIT_REACHED: 422 };
       const code = Object.keys(messages).find((code) => message.includes(code));
-      if (code) throw new RequestError(code, messages[code], code === 'FORBIDDEN' || code === 'PROFILE_INACTIVE' ? 403 : 409);
+      if (code) throw new RequestError(code, messages[code], statuses[code] ?? 409);
+      // An archived or deleted-then-restored account keeps its address: the unique index names the column.
+      if (value?.code === '23505' && message.includes('normalized_address')) throw new RequestError('ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.', 409);
+      console.error('Database call failed', name, value?.code, message);
       throw new RequestError('DATABASE_ERROR', 'The operation could not be saved. Your existing data has been retained.', 503);
     }
     return value as T;
@@ -209,7 +216,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       });
       return await updated();
     }
-    if (!['save_account', 'archive_account', 'save_position', 'close_position', 'confirm_position', 'save_observation', 'save_settings', 'import_csv'].includes(action)) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
+    if (!['save_account', 'archive_account', 'delete_account', 'save_position', 'close_position', 'confirm_position', 'save_observation', 'save_settings', 'import_csv'].includes(action)) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
     await commitAction(input, ownerId, async (current) => {
       const now = new Date().toISOString();
       const updated = applyMutation(current, action, input, ownerId, now, Boolean(config.debankImportVerified && config.cloudflareApiToken && config.cloudflareAccountId));
@@ -219,6 +226,10 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       }
       const snapshot = createSnapshot(updated.state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: updated.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
       // The commit stores accounts, positions and settings; history is added only as p_snapshot.
+      if (action === 'delete_account') {
+        await rpc('delete_account', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_account_id: input.id, p_state: { ...updated.state, snapshots: [] }, p_snapshot: snapshot });
+        return;
+      }
       await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...updated.state, snapshots: [] }, p_snapshot: snapshot, p_action: action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
     });
     return await updated();

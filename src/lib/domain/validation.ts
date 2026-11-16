@@ -67,7 +67,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (account.kind === 'evm') {
     try {
       const address = normalizeAddress(account.address!);
-      if (accounts.some(other => other.ownerId === account.ownerId && other.id !== account.id && other.address?.toLowerCase() === address)) add('address', 'This address already exists; restore the archived account if necessary');
+      if (accounts.some(other => other.ownerId === account.ownerId && other.id !== account.id && other.address?.toLowerCase() === address)) add('address', 'This address already exists; restore or delete the archived account first');
     } catch (error) { add('address', (error as Error).message); }
   } else if (account.address !== null) add('address', 'Only EVM accounts have an address');
   if (account.totalValueUsd !== null && !isDecimal(account.totalValueUsd, true)) add('totalValueUsd', 'Enter a decimal value');

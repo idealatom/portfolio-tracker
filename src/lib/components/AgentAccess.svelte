@@ -13,6 +13,7 @@
   let settings = $derived(portfolio.data?.settings ?? { timezone: 'UTC', observationStartedAt: null });
   let connectorUrl = $derived(secret ? portfolio.mcpUrlWithToken(secret) ?? '' : '');
   let claudeCommand = $derived(secret ? `claude mcp add --transport http portfolio "${portfolio.mcpUrl}" --header "Authorization: Bearer ${secret}"` : '');
+  let codexCommand = $derived(secret ? `codex mcp add portfolio --url "${connectorUrl}"` : '');
   let jsonConfig = $derived(secret ? JSON.stringify({ mcpServers: { portfolio: { type: 'http', url: portfolio.mcpUrl, headers: { Authorization: `Bearer ${secret}` } } } }, null, 2) : '');
   onMount(() => { void portfolio.loadAgentTokens(); });
 
@@ -55,6 +56,8 @@
       <div class="agent-secret">
         <p><strong>{createdName}</strong> — copy it now, the token is shown only once.</p>
         {@render copyField('url', 'Connector URL with token', connectorUrl)}
+        {@render copyField('codex', 'Codex', codexCommand)}
+        <p class="muted agent-hint">Add the server yourself: paste the URL into your assistant's connector settings or run the command in your own terminal, then start a new chat. Agents refuse to handle a token pasted into the chat, and their sandbox usually has no network.</p>
         <details>
           <summary>Token in a header</summary>
           {@render copyField('server', 'Server URL', portfolio.mcpUrl)}
@@ -100,6 +103,7 @@
 <style>
   .agent-secret { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 16px; margin-bottom: 8px; background: var(--accent-wash); border: 1px solid var(--accent-line); border-radius: 8px; }
   .agent-secret > p { font-size: 13px; }
+  .agent-secret > .agent-hint { font-size: 12px; margin: 0; }
   .agent-secret details { width: 100%; }
   .agent-secret summary { cursor: pointer; font-size: 13px; font-weight: 550; color: var(--label); width: fit-content; }
   .agent-secret details > .copy-field { margin-top: 14px; }

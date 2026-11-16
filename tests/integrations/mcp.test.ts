@@ -44,7 +44,7 @@ function harness() {
       stored.quotes = [...stored.quotes.filter(item => !body.p_quotes.some((next: Quote) => next.id === item.id)), ...body.p_quotes];
       return new Response(null, { status: 204 });
     }
-    if (name === 'commit_portfolio') {
+    if (name === 'commit_portfolio' || name === 'delete_account') {
       if (body.p_expected_version !== stored.version) return Response.json({ message: 'VERSION_CONFLICT' }, { status: 409 });
       stored = { ...stored, ...body.p_state, snapshots: [...stored.snapshots, body.p_snapshot], version: stored.version + 1 };
       return Response.json({ version: stored.version });
@@ -196,6 +196,17 @@ describe('portfolio tools', () => {
     expect((await h.tool('archive_account', { id: bankId, restore: true })).data).toMatchObject({ archived: false });
   });
 
+  it('deletes an account with its positions for good', async () => {
+    const h = harness();
+    const { data } = await h.tool('delete_account', { id: bankId });
+    expect(data).toMatchObject({ accountId: bankId, name: 'Savings bank', deleted: true, positionsDeleted: 1, portfolioValueUsd: '0.00' });
+    expect(h.stored()).toMatchObject({ accounts: [], positions: [], version: 4 });
+    expect(h.calls).toContain('delete_account');
+    const again = await h.tool('delete_account', { id: bankId });
+    expect(again.result.isError).toBe(true);
+    expect(again.text).toMatch(/not found/i);
+  });
+
   it('creates an account and confirms balances', async () => {
     const h = harness();
     const { data } = await h.tool('save_account', { name: 'Broker', kind: 'broker' });
@@ -303,7 +314,7 @@ describe('isolation between owners', () => {
       ['save_position', { id: victimPosition, quantity: '1', ...smuggled }], ['save_position', { accountId: victimAccount, type: 'cash', quantity: '1' }],
       ['close_position', { id: victimPosition }], ['confirm_positions', { ids: [victimPosition] }],
       ['save_account', { id: victimAccount, name: 'Taken' }], ['archive_account', { id: victimAccount }], ['archive_account', { id: victimAccount, restore: true }],
-      ['refresh_prices', { accountId: victimAccount }],
+      ['delete_account', { id: victimAccount }], ['refresh_prices', { accountId: victimAccount }],
       ['import_positions_csv', { csv: 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note\nVictim private bank,bank,cash,,,,EUR,5,fx,,,asset,,,,2026-11-01T00:00:00Z,', confirm: true }]
     ];
     for (const [name, args] of calls) {

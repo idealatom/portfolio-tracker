@@ -144,8 +144,6 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
     });
   }
   issues.push(...validatePortfolio(data));
-  const accountIds = new Set(data.accounts.map((row) => row.id));
-  const positionIds = new Set(data.positions.map((row) => row.id));
   const observations = new Map(data.observations.map((row) => [row.id, row]));
   for (const [field, rows] of Object.entries({ accounts: data.accounts, positions: data.positions })) {
     rows.forEach((row, index) => {
@@ -157,6 +155,7 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   data.quotes.forEach((row, index) => {
     if (row.kind !== 'fx' && row.instrumentId === null) issues.push({ path: `quotes.${index}.instrumentId`, message: 'Market quotes must identify an instrument.' });
   });
+  // History may name accounts and positions that were deleted later: their items keep the values they recorded.
   data.snapshots.forEach((snapshot, index) => {
     if (snapshot.valuedCount > snapshot.totalCount) issues.push({ path: `snapshots.${index}.valuedCount`, message: 'Valued count exceeds total count.' });
     if (!agrees(new Decimal(snapshot.assetsUsd).minus(snapshot.liabilitiesUsd), snapshot.valueUsd)) issues.push({ path: `snapshots.${index}.valueUsd`, message: 'Historical assets, liabilities and net value do not agree.' });
@@ -165,7 +164,6 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
         const groups = snapshot.summaries[field];
         const path = `snapshots.${index}.summaries.${field}`;
         if (new Set(groups.map((group) => group.key)).size !== groups.length) issues.push({ path, message: 'Duplicate summary group key.' });
-        if (field === 'accounts' && groups.some((group) => !accountIds.has(group.key))) issues.push({ path, message: 'Unknown summary account.' });
         if (snapshot.quality !== 'partial' && !agrees(groups.reduce((sum, group) => sum.plus(group.valueUsd), new Decimal(0)), snapshot.valueUsd)) issues.push({ path, message: 'Historical summaries do not agree with the snapshot total.' });
       }
     }
@@ -179,9 +177,6 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       const quality = valued.length !== included.length ? 'partial' : included.some((item) => item.stale) ? 'mixed' : 'complete';
       if (quality !== snapshot.quality) issues.push({ path: `snapshots.${index}.quality`, message: 'Historical quality does not agree with the items.' });
     }
-    snapshot.items.forEach((item, itemIndex) => {
-      if (!accountIds.has(item.accountId) || (item.positionId !== null && !positionIds.has(item.positionId))) issues.push({ path: `snapshots.${index}.items.${itemIndex}`, message: 'Unknown historical account or position.' });
-    });
   });
   return { data: issues.length ? null : data, issues };
 }

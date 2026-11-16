@@ -41,3 +41,30 @@ test('account rows use balance observation times and keep wallet details and con
   await details.click();
   await expect(page.getByRole('link', { name: /DeBank/ })).toHaveCount(0);
 });
+
+test('deletes an archived wallet for good after confirmation and keeps the other accounts', async ({ page }, testInfo) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const bank: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Everyday bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
+  const wallet: Account = { ...bank, id: '00000000-0000-4000-8000-000000000003', name: 'Old wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, archived: true };
+  const balance: Position = { id: '00000000-0000-4000-8000-000000000004', ownerId, accountId: wallet.id, instrumentId: null, name: 'Wallet cash', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '50', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-08T08:00:00Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const data: PortfolioData = { accounts: [bank, wallet], positions: [balance], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
+  await page.goto('/accounts');
+  await page.evaluate((state) => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  await page.getByLabel('Show archived accounts').check();
+  await page.getByRole('button', { name: `Details for ${wallet.name}`, exact: true }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText(/Delete Old wallet for good\? Its position and recorded balances are deleted too\./)).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('button', { name: wallet.name, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('delete-account.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Delete account', exact: true }).click();
+  await expect(page.getByText('Account deleted.')).toBeVisible();
+  await expect(page.getByRole('button', { name: wallet.name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: bank.name, exact: true })).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state as PortfolioData);
+  expect(saved.accounts.map((account) => account.id)).toEqual([bank.id]);
+  expect(saved.positions).toEqual([]);
+});

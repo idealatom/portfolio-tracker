@@ -126,6 +126,26 @@ describe('authenticated portfolio endpoint', () => {
     expect(writes).toBe(0);
   });
 
+  it('deletes an account through its own database call with the account left out of the state', async () => {
+    const state = { ...empty(), version: 3, accounts: [{ ...account(), version: 2, archived: true }] };
+    const { call, writes } = harness(state);
+    const response = await call({ action: 'delete_account', id: accountId, version: 2, expectedVersion: 3, idempotencyKey: 'delete-account-1' });
+    expect(response.status).toBe(200);
+    expect(writes.map((write) => write.name)).toEqual(['delete_account']);
+    expect(writes[0].body).toMatchObject({ p_owner_id: owner, p_account_id: accountId, p_expected_version: 3, p_snapshot: { reason: 'archive', ownerId: owner } });
+    expect((writes[0].body.p_state as StoredPortfolio).accounts).toEqual([]);
+  });
+
+  it('explains database limits instead of a generic failure', async () => {
+    const failing = (message: string, code = 'P0001') => harness(empty(), { rpc: (name) => name === 'commit_portfolio' ? Response.json({ code, message }, { status: 400 }) : undefined });
+    const save = (handler: ReturnType<typeof harness>) => handler.call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'limit-1' });
+    const limit = await save(failing('ADDRESS_LIMIT_REACHED'));
+    expect(limit.status).toBe(422);
+    expect((await limit.json()).error).toMatchObject({ code: 'ADDRESS_LIMIT_REACHED', message: expect.stringContaining('archived wallets do not count') });
+    const duplicate = await save(failing('duplicate key value violates unique constraint "accounts_owner_id_normalized_address_key"', '23505'));
+    expect((await duplicate.json()).error).toMatchObject({ code: 'ADDRESS_EXISTS', message: expect.stringContaining('Restore or delete') });
+  });
+
   it('does not let the same idempotency key authorize a different operation', async () => {
     const { call, writes } = harness(empty(), { replayAction: 'archive_account' });
     expect((await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'already-committed' })).status).toBe(409);

@@ -139,6 +139,7 @@
                 if (account.archived) { await mutate('save_account', { account: { ...account, archived: false } }); toasts.success('Account restored.'); }
                 else { await mutate('archive_account', { id: account.id, version: account.version }); toasts.success('Account archived.'); }
               }}
+              ondelete={async (account) => { await mutate('delete_account', { id: account.id, version: account.version }); toasts.success('Account deleted.'); }}
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
           {:else}
             <Settings />

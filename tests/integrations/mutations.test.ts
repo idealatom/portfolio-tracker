@@ -33,6 +33,31 @@ describe('shared mutations', () => {
     expect(result.reason).toBe('archive');
   });
 
+  it('deletes an account with its positions and their observations, and leaves other accounts alone', () => {
+    const other: Account = { ...account, id: '33333333-3333-4333-8333-333333333333', name: 'Other' };
+    const base = { ownerId: owner, instrumentId: null, assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 } as const;
+    const kept = { ...base, id: '44444444-4444-4444-8444-444444444444', accountId: other.id, name: 'Kept' } as Position;
+    const gone = { ...base, id: '55555555-5555-4555-8555-555555555555', accountId: account.id, name: 'Gone', closed: true } as Position;
+    const observation = (id: string, accountId: string, positionId: string | null) => ({ id, ownerId: owner, accountId, positionId, source: 'manual' as const, observedAt: now, fetchedAt: now, sourceAge: null, parserVersion: 'manual-v1', totalValueUsd: '1', detailComplete: false });
+    const original = { ...state(), accounts: [{ ...account, archived: true }, other], positions: [kept, gone], observations: [observation('66666666-6666-4666-8666-666666666666', account.id, null), observation('77777777-7777-4777-8777-777777777777', account.id, gone.id), observation('88888888-8888-4888-8888-888888888888', other.id, kept.id)] };
+    const result = applyMutation(original, 'delete_account', { id: account.id, version: 1 }, owner, now);
+    expect(result.state.accounts.map((row) => row.id)).toEqual([other.id]);
+    expect(result.state.positions.map((row) => row.id)).toEqual([kept.id]);
+    expect(result.state.observations.map((row) => row.id)).toEqual(['88888888-8888-4888-8888-888888888888']);
+    expect(result.reason).toBe('archive');
+    expect(original.accounts).toHaveLength(2);
+    expect(() => applyMutation(original, 'delete_account', { id: account.id, version: 0 }, owner, now)).toThrow('changed');
+    expect(() => applyMutation(original, 'delete_account', { id: '99999999-9999-4999-8999-999999999999', version: 1 }, owner, now)).toThrow('not found');
+  });
+
+  it('counts only active wallets toward the EVM limit', () => {
+    const wallet = (index: number, archived = false): Account => ({ ...account, id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, kind: 'evm', address: `0x${String(index).padStart(40, '0')}`, archived });
+    const original = { ...state(), accounts: [...Array.from({ length: 9 }, (_, index) => wallet(index + 1)), wallet(10, true), wallet(11, true)] };
+    const added = applyMutation(original, 'save_account', { account: { ...wallet(12), version: 0 } }, owner, now).state;
+    expect(added.accounts.filter((row) => !row.archived)).toHaveLength(10);
+    expect(() => applyMutation(added, 'save_account', { account: { ...wallet(13), version: 0 } }, owner, now)).toThrow('up to 10 active EVM wallets');
+  });
+
   it('rejects editing a record version no longer current', () => {
     expect(() => applyMutation(state(), 'save_account', { account: { ...account, version: 0 } }, owner, now)).toThrow('changed');
   });
