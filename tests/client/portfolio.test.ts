@@ -378,3 +378,14 @@ describe('signed-out visitors', () => {
     expect(portfolio.version).toBe(3);
   });
 });
+
+describe('transport failures', () => {
+  it('turns the function client’s internal errors into what to do next', async () => {
+    const { transportFailure } = await import('../../src/lib/client/portfolio.svelte.ts');
+    expect(transportFailure({ name: 'FunctionsFetchError', message: 'Failed to send a request to the Edge Function' }).message).toBe('Could not reach the server. Check your connection and try again.');
+    expect(transportFailure({ name: 'FunctionsRelayError', message: 'Relay Error invoking the Edge Function' }).message).toMatch(/unavailable right now/);
+    expect(transportFailure({ name: 'FunctionsHttpError', message: 'Edge Function returned a non-2xx status code', context: { status: 502 } }).message).toBe('The server could not handle the request (HTTP 502). Try again in a minute.');
+    const other = { name: 'Error', message: 'Other' };
+    expect(transportFailure(other)).toBe(other);
+  });
+});

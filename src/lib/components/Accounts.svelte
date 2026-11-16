@@ -5,6 +5,7 @@
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import type { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
+  import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
   let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
@@ -12,16 +13,6 @@
   let syncing = $state<string | null>(null);
   let expanded = $state<string[]>([]);
   let refresh = $derived(refreshRuns[0]);
-  const syncReasons: Record<string, string> = {
-    frequency: 'Automatic sync follows its schedule. Manual sync has no fixed cooldown; source retry times still apply.',
-    daily_budget: 'The daily sync allowance has been used. Try again after it resets.',
-    executor_busy: 'Another wallet sync is using the browser. Try again after the indicated time.',
-    source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',
-    source_age_unknown: 'DeBank did not confirm how fresh its data is. Previous values and the last successful sync have been kept.',
-    details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
-    price_mismatch: 'A token’s market price differs from DeBank’s value by more than 20%, so it keeps DeBank’s value until the next sync.',
-    source_unverified: 'Automatic DeBank sync is not configured.'
-  };
   let accountValues = $derived(groupValuation(valuation, 'account'));
   let accounts = $derived(data.accounts.filter((account) => archived || !account.archived));
   async function run(action: () => Promise<void>) { try { await action(); } catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' }); } }
@@ -80,7 +71,7 @@
                     {#if account.source === 'debank'}
                       <div class="sync-status" aria-live="polite">
                         <span class="status-badge" class:warning={!!sourceError || !!deferred}>{syncStatus}</span>
-                        {#if syncing !== account.id && sourceError}<small>{syncReasons[sourceError.code] ?? `DeBank sync: ${sourceError.code.replaceAll('_', ' ')}.`}</small>{/if}
+                        {#if syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: 'debank', code: sourceError.code })}</small>{/if}
                         <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
                         {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
                         {#if retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}

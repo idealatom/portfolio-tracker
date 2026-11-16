@@ -187,6 +187,17 @@ describe('portfolio tools', () => {
     expect(h.stored().version).toBe(3);
   });
 
+  it('refuses misspelled and missing arguments instead of ignoring them', async () => {
+    const h = harness();
+    const typo = await h.tool('save_position', { id: cashId, qty: '5' });
+    expect(typo.result.isError).toBe(true);
+    expect(typo.text).toMatch(/save_position does not take "qty"\. Its arguments are: id, accountId, type, .*quantity/);
+    const missing = await h.tool('close_position', {});
+    expect(missing.result.isError).toBe(true);
+    expect(missing.text).toBe('close_position needs "id".');
+    expect(h.stored().version).toBe(3);
+  });
+
   it('closes a position and archives an account', async () => {
     const h = harness();
     expect((await h.tool('close_position', { id: cashId })).data).toMatchObject({ closed: true, portfolioValueUsd: '0.00' });
