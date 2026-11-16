@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Instrument, PortfolioData, Quote, Snapshot } from '../../src/lib/domain/types.ts';
 
-const { invoke, signOut, getSession } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn(), getSession: vi.fn() }));
+const { invoke, signOut, getSession, onAuthStateChange } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn(), getSession: vi.fn(), onAuthStateChange: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
 vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
-vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut, getSession, onAuthStateChange: vi.fn() } }) }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut, getSession, onAuthStateChange } }) }));
 
 const empty = (): PortfolioData => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
@@ -282,5 +282,99 @@ describe('function region', () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
     expect(portfolio.mcpUrl).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp');
     expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp/ptk_abc');
+  });
+});
+
+describe('signed-out visitors', () => {
+  type AuthHandler = (event: string, session: { user: { id: string; email: string } } | null) => void;
+  const owner = { user: { id: 'user-one', email: 'one@example.test' } };
+  const profile = { id: 'user-one', active: true, operator: false };
+  let stored: Map<string, string>;
+
+  beforeEach(() => {
+    vi.resetModules(); vi.clearAllMocks(); invoke.mockReset(); onAuthStateChange.mockReset();
+    vi.doMock('$app/env', () => ({ browser: true }));
+    stored = new Map();
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('sessionStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) });
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.stubGlobal('window', { addEventListener: vi.fn(), setInterval: vi.fn() });
+    vi.stubGlobal('document', { addEventListener: vi.fn(), hidden: false });
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' });
+    invoke.mockImplementation(async (_name: string, { body }: { body: Record<string, unknown> }) => ({ error: null,
+      data: body.action === 'position_history' ? { snapshots: [], prices: {} } : { state: empty(), version: 1, profile, tag: 'tag-1' } }));
+  });
+  afterEach(() => { vi.doMock('$app/env', () => ({ browser: false })); });
+
+  async function start() {
+    getSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    await portfolio.init();
+    return { portfolio, auth: onAuthStateChange.mock.calls[0][0] as AuthHandler };
+  }
+
+  it('shows the sample portfolio without calling the cloud project, and keeps changes in this tab', async () => {
+    const { portfolio, auth } = await start();
+    expect(portfolio.guest).toBe(true);
+    expect(portfolio.demo).toBe(true);
+    expect(portfolio.loading).toBe(false);
+    expect(portfolio.profile).toMatchObject({ active: true, operator: false });
+    expect(portfolio.data?.accounts.length).toBeGreaterThan(0);
+    expect(portfolio.data?.positions.length).toBeGreaterThan(10);
+    expect(portfolio.history).toEqual({ snapshots: true, holdings: true });
+    // The change column has a day-by-day month of detailed snapshots to price holdings from.
+    const { snapshots } = await portfolio.loadPositionHistory(32);
+    expect(snapshots.length).toBeGreaterThanOrEqual(30);
+    expect(Date.now() - Date.parse(snapshots[0].timestamp)).toBeGreaterThan(30 * 86_400_000);
+    // Supabase reports no session once it has started; the guest stays.
+    auth('INITIAL_SESSION', null);
+    expect(portfolio.guest).toBe(true);
+
+    const settings = { ...portfolio.data!.settings, timezone: 'Europe/London' };
+    expect(await portfolio.mutate('save_settings', { settings })).toBe(true);
+    expect(portfolio.data?.settings.timezone).toBe('Europe/London');
+    expect(JSON.parse(stored.get('portfolio-guest-demo')!).state.settings.timezone).toBe('Europe/London');
+    await portfolio.refresh();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('replaces the sample with the visitor\'s own portfolio on sign-in, and returns to a fresh sample on sign-out', async () => {
+    const { portfolio, auth } = await start();
+    const sample = portfolio.data!;
+    auth('SIGNED_IN', owner);
+    expect(portfolio.guest).toBe(false);
+    expect(portfolio.demo).toBe(false);
+    expect(portfolio.session).toEqual(owner);
+    expect(portfolio.data).toBeNull();
+    expect(stored.has('portfolio-guest-demo')).toBe(false);
+    await vi.waitFor(() => expect(portfolio.profile?.id).toBe('user-one'));
+    expect(invoke).toHaveBeenCalledWith('portfolio-api', { body: { action: 'read' } });
+    expect(portfolio.data).toEqual(empty());
+
+    signOut.mockImplementationOnce(async () => { auth('SIGNED_OUT', null); return { error: null }; });
+    await portfolio.signOut();
+    await vi.waitFor(() => expect(portfolio.guest).toBe(true));
+    expect(portfolio.demo).toBe(true);
+    expect(portfolio.data).not.toBe(sample);
+    expect(portfolio.data?.positions.length).toBe(sample.positions.length);
+  });
+
+  it('lets a sign-in that finishes while the sample is being built win', async () => {
+    onAuthStateChange.mockImplementationOnce((handler: AuthHandler) => { queueMicrotask(() => handler('SIGNED_IN', owner)); });
+    const { portfolio } = await start();
+    await vi.waitFor(() => expect(portfolio.profile?.id).toBe('user-one'));
+    expect(portfolio.guest).toBe(false);
+    expect(portfolio.demo).toBe(false);
+    expect(portfolio.session).toEqual(owner);
+    expect(portfolio.data).toEqual(empty());
+  });
+
+  it('starts from the sample this tab already changed', async () => {
+    const saved = empty(); saved.accounts.push({ id: 'kept', name: 'Kept account' } as PortfolioData['accounts'][number]);
+    stored.set('portfolio-guest-demo', JSON.stringify({ state: saved, version: 3 }));
+    const { portfolio } = await start();
+    expect(portfolio.guest).toBe(true);
+    expect(portfolio.data?.accounts.map(account => account.id)).toEqual(['kept']);
+    expect(portfolio.version).toBe(3);
   });
 });

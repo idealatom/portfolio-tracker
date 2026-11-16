@@ -20,6 +20,7 @@
       {#if portfolio.error || error}<p class="form-error" role="alert">{error || portfolio.error}</p>{/if}
       <button class="button primary google-button" disabled={!portfolio.configured || portfolio.busy} onclick={onsignin}><span aria-hidden="true">G</span>{portfolio.busy ? 'Connecting…' : 'Continue with Google'}</button>
       <p class="auth-note">New here? Ask the operator for a private invitation. Each invitation expires after seven days.</p>
+      {#if portfolio.guest}<a class="auth-demo-link" href="/">Explore the demo portfolio</a>{/if}
     </div>
   </div>
 </main>

@@ -86,8 +86,13 @@
 <div class="settings-layout">
   <section class="settings-panel">
     <div class="section-heading">
-      <div><h2>Preferences</h2><p class="muted">Signed in as {portfolio.profile?.email ?? 'personal account'}</p></div>
-      <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}>Sign out</button>
+      {#if portfolio.guest}
+        <div><h2>Preferences</h2><p class="muted">Demo portfolio · not signed in</p></div>
+        <a class="button primary small" href="/signin">Sign in</a>
+      {:else}
+        <div><h2>Preferences</h2><p class="muted">Signed in as {portfolio.profile?.email ?? 'personal account'}</p></div>
+        <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}>Sign out</button>
+      {/if}
     </div>
     <div class="settings-inline-form">
       <SearchSelect label="Timezone" bind:value={timezone} options={timezoneOptions} disabled={!portfolio.online} onchange={() => void savePreferences()} required />

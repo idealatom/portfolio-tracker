@@ -50,7 +50,7 @@
 <section class="settings-panel" aria-labelledby="agent-access-heading">
   <div class="section-heading"><div><h2 id="agent-access-heading">AI agents</h2><p class="muted">Connect your AI assistant to this portfolio over MCP</p></div></div>
   {#if portfolio.demo || !portfolio.mcpUrl}
-    <p class="muted">Available after the cloud project is connected.</p>
+    <p class="muted">{portfolio.guest ? 'Sign in to connect an assistant to your own portfolio.' : 'Available after the cloud project is connected.'}</p>
   {:else}
     {#if secret}
       <div class="agent-secret">

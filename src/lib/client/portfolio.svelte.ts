@@ -22,8 +22,12 @@ const regionQuery = region ? `?forceFunctionRegion=${region}` : '';
 const client = configured ? createClient(url!, key!, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true }
 }) : null;
-const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
+/** A local build that keeps the whole app in this browser, without the cloud project (development and browser tests). */
+const localDemo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const demoOwner = '00000000-0000-4000-8000-000000000001';
+const LOCAL_DEMO_KEY = 'portfolio-demo';
+/** A signed-out visitor's copy of the sample portfolio, kept for this tab only. */
+const GUEST_DEMO_KEY = 'portfolio-guest-demo';
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
 /** How long one change-column history serves every view before the next view loads it again. */
 const POSITION_HISTORY_TTL = 10 * 60_000;
@@ -54,7 +58,10 @@ export const portfolio = new class {
   mcpUrlWithToken(secret: string) { return functionsUrl && `${functionsUrl}/mcp/${secret}${regionQuery}`; }
   refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
   configured = configured;
-  demo = demo;
+  /** The portfolio lives in this browser and never reaches the cloud project: the local demo, or a guest's sample. */
+  demo = $state(localDemo);
+  /** A signed-out visitor exploring the sample portfolio until they sign in. */
+  guest = $state(false);
   version = 0;
   /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
   private tag: string | null = null;
@@ -93,7 +100,33 @@ export const portfolio = new class {
     if (response.profile) this.profile = { ...response.profile, email: this.session?.user.email };
     if (typeof response.version === 'number') this.version = response.version;
     if (response.refresh) this.refreshRuns = [{ ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') }];
-    if (this.demo && this.data) sessionStorage.setItem('portfolio-demo', JSON.stringify({ state: this.data, version: this.version }));
+    if (this.demo && this.data) {
+      // Storage can be full or blocked; the demo then keeps its changes until the page is reloaded.
+      try { sessionStorage.setItem(this.guest ? GUEST_DEMO_KEY : LOCAL_DEMO_KEY, JSON.stringify({ state: this.data, version: this.version })); } catch {}
+    }
+  }
+
+  /**
+   * Shows a signed-out visitor the sample portfolio. Nothing reaches the cloud project; changes stay in this tab. A
+   * sign-in replaces it with the visitor's own portfolio.
+   */
+  private async startGuest() {
+    if (this.guest || this.session) return;
+    this.guest = true;
+    this.loading = true;
+    const epoch = this.epoch;
+    try {
+      let saved: { state: PortfolioData; version: number } | null = null;
+      try { saved = JSON.parse(sessionStorage.getItem(GUEST_DEMO_KEY) ?? 'null'); } catch {}
+      if (!saved?.state?.accounts) saved = null;
+      const state = saved ? null : (await import('#lib/domain/demo.ts')).createDemoPortfolio({ stepHours: 6, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      // A sign-in that finished meanwhile wins.
+      if (epoch !== this.epoch || !this.guest) return;
+      this.demo = true;
+      this.session = { user: { id: demoOwner, email: '' } };
+      this.profile = { id: demoOwner, active: true, operator: false };
+      this.accept(saved ?? { state, version: 1 });
+    } finally { this.loading = false; }
   }
 
   private async run(task: () => Promise<void>) {
@@ -124,7 +157,7 @@ export const portfolio = new class {
       if (this.demo) {
         this.session = { user: { id: demoOwner, email: 'demo@example.test' } };
         this.profile = { id: demoOwner, active: true, operator: true, email: 'demo@example.test' };
-        const saved = sessionStorage.getItem('portfolio-demo');
+        const saved = sessionStorage.getItem(LOCAL_DEMO_KEY);
         if (saved) this.accept(JSON.parse(saved));
         else this.data = { accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, observationStartedAt: null } };
       } else if (client) {
@@ -134,9 +167,13 @@ export const portfolio = new class {
         // The change column's history loads alongside the portfolio instead of after the table appears.
         if (this.session) this.loadPositionHistory(trendHistoryDays[savedTrendPeriod()]).catch(() => {});
         client.auth.onAuthStateChange((event, session) => {
-          if (event === 'SIGNED_OUT' || (this.session && session?.user.id !== this.session.user.id)) this.clear();
+          // A guest keeps exploring the sample until a real sign-in replaces it.
+          if (this.guest && !session) return;
+          if (this.guest || event === 'SIGNED_OUT' || (this.session && session?.user.id !== this.session.user.id)) this.clear();
           this.session = session;
           if (session && event !== 'INITIAL_SESSION') setTimeout(() => { void this.load(); }, 0);
+          // Signing out returns to the sample portfolio.
+          if (!session) setTimeout(() => { void this.startGuest(); }, 0);
         });
         if (chart && this.session && navigator.onLine) {
           const to = Date.now(), from = to - 30 * DAY;
@@ -144,8 +181,10 @@ export const portfolio = new class {
           snapshots.catch(() => {});
           this.startHistory = { from, to, snapshots };
         }
-        await this.load();
-        if (this.profile?.active) void this.refresh(undefined, 'open');
+        if (this.session) {
+          await this.load();
+          if (this.profile?.active) void this.refresh(undefined, 'open');
+        } else await this.startGuest();
       }
     } catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.'; }
     finally { this.loading = false; }
@@ -270,6 +309,11 @@ export const portfolio = new class {
 
   private clear() {
     this.epoch++;
+    if (this.guest) {
+      this.guest = false;
+      this.demo = localDemo;
+      try { sessionStorage.removeItem(GUEST_DEMO_KEY); } catch {}
+    }
     this.positionHistory = null;
     this.data = null;
     this.profile = null;
@@ -324,7 +368,7 @@ export const portfolio = new class {
   async refresh(accountId?: string, trigger: 'manual' | 'open' = 'manual') {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
-      if (this.demo) { toasts.info('Demo mode uses manual values. Connect Supabase to refresh market data.', { key: 'refresh' }); return; }
+      if (this.demo) { toasts.info(this.guest ? 'The demo uses sample prices. Sign in to track live market data.' : 'Demo mode uses manual values. Connect Supabase to refresh market data.', { key: 'refresh' }); return; }
       const response = await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
       this.accept(response);
       if (trigger !== 'manual') return;
