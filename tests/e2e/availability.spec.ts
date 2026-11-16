@@ -37,9 +37,9 @@ test('shows an honest availability split and sorted locks that open the existing
   await expect(locks.getByRole('button').first()).toContainText('Listed locked stock');
   await expect(locks.getByRole('button').first()).toContainText('3 days left');
   await expect(locks.getByRole('button').last()).toContainText('Unlock date unknown');
-  await page.screenshot({ path: `/private/tmp/portfolio-availability-${testInfo.project.name}.png`, fullPage: true });
-  await chart.screenshot({ path: `/private/tmp/portfolio-availability-chart-${testInfo.project.name}.png` });
-  await locks.screenshot({ path: `/private/tmp/portfolio-availability-locks-${testInfo.project.name}.png` });
+  await page.screenshot({ path: testInfo.outputPath('availability.png'), fullPage: true });
+  await chart.screenshot({ path: testInfo.outputPath('availability-chart.png') });
+  await locks.screenshot({ path: testInfo.outputPath('availability-locks.png') });
   await locks.getByRole('button').first().click();
   await expect(page.getByRole('dialog')).toContainText('Invested');
   await expect(page.getByRole('dialog')).toContainText('$100.00');
