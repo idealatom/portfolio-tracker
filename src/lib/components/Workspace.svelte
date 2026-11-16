@@ -35,8 +35,6 @@
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
-  /** The sign-in page: for anyone signed out, and for a guest who asks for it or follows an invitation. */
-  let signingIn = $derived((!portfolio.session && !portfolio.demo) || (portfolio.guest && (section === 'signin' || section === 'join')));
   /** Nothing held now or ever: the overview offers a first account or asset instead of a chart. */
   let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.history.holdings);
 
@@ -49,8 +47,6 @@
 
   // History now lives on the overview chart; old links still land there.
   $effect(() => { if (section === 'history') void goto('/', { replaceState: true }); });
-  // Someone already signed in has nothing to sign in to.
-  $effect(() => { if (section === 'signin' && portfolio.session && !portfolio.guest) void goto('/', { replaceState: true }); });
 
   onMount(() => {
     const update = () => {
@@ -98,11 +94,11 @@
   const loadHistory = (from: string, to: string, details: boolean) => portfolio.loadHistory(from, to, details);
 </script>
 
-<svelte:head><title>{signingIn ? 'Sign in' : active.label} · Portfolio</title><meta name="description" content="A private overview of your accounts, assets and portfolio history." /></svelte:head>
+<svelte:head><title>{active.label} · Portfolio</title><meta name="description" content="A private overview of your accounts, assets and portfolio history." /></svelte:head>
 <a class="skip-link" href="#main-content">Skip to content</a>
 {#if portfolio.loading && !portfolio.data}
   <main id="main-content" class="loading-screen" aria-busy="true"><div class="brand dark"><span class="brand-mark">P</span>portfolio<span class="brand-dot">.</span></div><div class="skeleton wide-skeleton"></div><div class="skeleton"></div><p>Loading your saved portfolio…</p></main>
-{:else if signingIn}
+{:else if !portfolio.session && !portfolio.demo}
   <SignIn joining={section === 'join'} onsignin={() => run(() => portfolio.signIn())} />
 {:else}
   <div class="app-shell">
@@ -129,8 +125,7 @@
             <div class="inline-actions"><button class="button primary" onclick={addAsset}>+ Add asset</button></div>
           {/if}
         </div>
-        {#if portfolio.guest}<div class="demo-banner guest-banner"><p><strong>Demo portfolio</strong> Sample data to explore. Changes stay in this browser tab.</p><a class="button primary small" href="/signin">Sign in</a></div>
-        {:else if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Configure Supabase for private cloud persistence.</div>{/if}
+        {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Configure Supabase for private cloud persistence.</div>{/if}
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
