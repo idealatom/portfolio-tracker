@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import { Decimal } from '../../src/lib/domain/decimal';
@@ -65,6 +65,12 @@ it('says why an item needs attention and names protocol-only DeFi positions', ()
   expect(attentionReason({ ...item, source: 'debank' }, { stale: true, source: 'debank' }, now)).toBe('Not in the latest DeBank sync');
   expect(attentionReason({ ...item, stale: false }, undefined, now)).toBe('Balance confirmed 23 days ago');
   expect(attentionReason({ ...item, valueUsd: null }, undefined, now)).toBe('Missing valuation');
+  // The asset list marks a stale price or synced amount beside that figure and keeps a hand-entered value's text.
+  expect([staleSubject(item, undefined, now), staleLabel(item, undefined, now)]).toEqual(['value', 'Needs confirmation']);
+  expect([staleSubject({ ...item, source: 'market' }, undefined, now), staleLabel({ ...item, source: 'market' }, undefined, now)]).toEqual(['price', 'Price outdated']);
+  expect([staleSubject({ ...item, source: 'debank' }, { stale: true, source: 'debank' }, now), staleLabel({ ...item, source: 'debank' }, { stale: true, source: 'debank' }, now)]).toEqual(['amount', 'Not in latest sync']);
+  // A wallet token priced within the last day is stale because of its DeBank amount, not its price.
+  expect(staleSubject({ ...item, source: 'market', priceObservedAt: '2026-11-13T11:00:00Z' }, { stale: false, source: 'debank' }, now)).toBe('amount');
   expect(positionName({ name: 'DeFi position', kind: 'defi', protocol: 'Aave V3' })).toBe('Aave V3');
   expect(positionName({ name: 'WBTC', kind: 'defi', protocol: 'Aave V3' })).toBe('WBTC');
 });

@@ -238,10 +238,17 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
   return `Last price ${ago(item.priceObservedAt)}`;
 }
 
+/** What made a stale value stale: a synced amount, a market price, or a hand-entered value awaiting confirmation. */
+export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' {
+  if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
+  return item.source === 'manual' ? 'value' : 'price';
+}
+
 /** Short status for a stale value in asset lists. */
 export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
-  if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
-  return item.source === 'manual' ? 'Needs confirmation' : 'Price outdated';
+  const subject = staleSubject(item, position, now);
+  if (subject === 'amount') return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
+  return subject === 'value' ? 'Needs confirmation' : 'Price outdated';
 }
 
 /** Midnight on 1 January of the current year in a time zone, as epoch milliseconds. */

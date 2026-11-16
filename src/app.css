@@ -377,7 +377,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .mobile-asset-name{flex:1;min-width:0}
   .mobile-asset-title>strong{display:block;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
   .mobile-asset small{display:block;font-size:11px;color:var(--muted);margin-top:4px}
-  .mobile-asset>.number>strong{font-size:14px;font-weight:550}
+  .mobile-asset>.number>.figure>strong{font-size:14px;font-weight:550}
   .mobile-asset>.number{max-width:41%;white-space:normal;overflow-wrap:anywhere}
   .section-heading{align-items:flex-start;flex-wrap:wrap}
   .section-heading>.inline-actions{width:100%;margin-top:6px}
@@ -501,6 +501,23 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .allocation-tooltip>span:last-of-type,.allocation-tooltip>small{grid-column:2}
 .allocation-tooltip>small{color:var(--muted)}
 .allocation-tooltip[data-state=closed]{visibility:hidden}
+.table-settings{min-width:40px;height:40px;color:var(--muted)}
+.table-settings[data-state=open]{background:var(--hover);color:var(--ink)}
+.table-settings svg,.stale-mark svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.table-settings svg{stroke-width:1.8}
+.table-settings-menu{z-index:60;min-width:200px;max-width:calc(100vw - 24px);background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-pop);padding:12px 16px 10px}
+.table-settings-menu fieldset{border:0;margin:0;padding:0;display:grid}
+.table-settings-menu legend{padding:0;margin-bottom:4px;color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.4px;text-transform:uppercase}
+.table-settings-menu .check-label{min-height:36px;font-size:13px}
+.table-settings-menu .check-label:has(input:disabled){color:var(--muted)}
+.table-settings-menu .button{margin-top:6px;padding-inline:0}
+.stale-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;border:0;padding:2px;margin:-2px;background:transparent;color:var(--warning);border-radius:50%;cursor:help}
+.stale-mark svg{stroke-width:2.2}
+.stale-mark:focus-visible{outline:2px solid var(--warning);outline-offset:1px}
+.stale-tooltip{z-index:100;display:grid;gap:3px;max-width:min(280px,calc(100vw - 24px));background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-pop);padding:9px 12px;font-size:12px;line-height:1.45}
+.stale-tooltip strong{color:var(--warning-ink);font-weight:650}
+.stale-tooltip span{color:var(--muted)}
+.stale-tooltip[data-state=closed]{visibility:hidden}
 .group-toggle{border:0;background:transparent;color:inherit;font:inherit;padding:0;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;text-align:left}
 .group-total{display:block;text-align:right}
 .mobile-asset-group{border-inline-end:0;width:100%;text-align:left}
