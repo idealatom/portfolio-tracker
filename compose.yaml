@@ -11,7 +11,7 @@ services:
     volumes:
       - portfolio-db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "portfolio", "-d", "portfolio"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "portfolio", "-d", "portfolio"]
       interval: 3s
       timeout: 3s
       retries: 40
@@ -26,6 +26,7 @@ services:
       PORTFOLIO_PASSWORD: ${PORTFOLIO_PASSWORD:?Set PORTFOLIO_PASSWORD in .env}
       # The address the app is opened at. Requests from any other origin are refused.
       ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-}
       BITCOIN_ESPLORA_URL: ${BITCOIN_ESPLORA_URL:-}
       # The browser that reads wallet pages from DeBank: the Chrome below unless told otherwise.
       BROWSER_URL: ${BROWSER_URL-http://browser:9222}

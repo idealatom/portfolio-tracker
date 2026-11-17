@@ -1,4 +1,5 @@
-import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, validateImport, parsePositionCsv } from '../domain/index.ts';
+import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, previewImport, validateImport, parsePositionCsv } from '../domain/index.ts';
+import { hash, timingSafeEqual } from 'node:crypto';
 import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
@@ -23,7 +24,7 @@ export type StoredPortfolio = PortfolioData & { version: number };
 /** Who is calling: the signed-in web app, or the owner's AI agent holding a personal access token. */
 type Caller = { kind: 'session' } | { kind: 'agent'; access: AgentAccess };
 /** The server's request handler, plus the scheduled refresh that the process runs on a timer. */
-export type PortfolioHandler = ((request: Request) => Promise<Response>) & { cron(): Promise<Record<string, unknown>> };
+export type PortfolioHandler = ((request: Request, clientAddress?: string) => Promise<Response>) & { cron(): Promise<Record<string, unknown>> };
 
 export const MIN_PASSWORD_LENGTH = 12;
 export const SESSION_COOKIE = 'portfolio_session';
@@ -204,12 +205,12 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       if (input.timezone !== undefined && typeof input.timezone !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid time zone.');
       return { preview: parsePositionCsv(input.csv, await state(ownerId), input.timezone as string | undefined) };
     }
-    if (action === 'preview_import' || action === 'import_json') {
-      const validation = validateImport(input.backup);
-      if (action === 'preview_import') return { preview: { valid: validation.issues.length === 0, issues: validation.issues, accounts: validation.data?.accounts.length ?? 0, positions: validation.data?.positions.length ?? 0, snapshots: validation.data?.snapshots.length ?? 0 } };
-      if (!validation.data || validation.issues.length) throw new RequestError('INVALID_DATA', validation.issues[0]?.message ?? 'Invalid backup.', 422);
-      const restored = remapImport(validation.data, ownerId, () => crypto.randomUUID());
+    if (action === 'preview_import') return { preview: { ...previewImport(input.backup), canRestore: await rpc<boolean>('can_restore_portfolio', { p_owner_id: ownerId }) } };
+    if (action === 'import_json') {
+      const { data: backup, issues } = validateImport(input.backup);
+      if (!backup) throw new RequestError('INVALID_DATA', issues[0]?.message ?? 'Invalid backup.', 422);
       await commitAction(input, ownerId, async (current) => {
+        const restored = remapImport(backup, ownerId, () => crypto.randomUUID(), current.instruments);
         if (!restored.snapshots.length) restored.snapshots.push(createSnapshot({ ...restored, quotes: current.quotes }, { id: crypto.randomUUID(), ownerId, timestamp: new Date().toISOString(), reason: 'import', idempotencyKey: input.idempotencyKey as string, detailed: true }));
         return rpc('restore_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_data: restored });
       });
@@ -274,11 +275,10 @@ export function createHandler(config: ServerConfig, database: Database, transpor
   const sessionToken = (request: Request) => new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([\\da-f]{64})(?:;|$)`).exec(request.headers.get('cookie') ?? '')?.[1];
   const sessionCookie = (request: Request, token: string | null) =>
     `${SESSION_COOKIE}=${token ?? ''}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? SESSION_SECONDS : 0}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
-  // One process serves one owner, so wrong passwords are counted for the instance, not per visitor.
-  let failedSignIns = 0;
-  let signInAllowedAt = 0;
+  const passwordDigest = hash('sha256', config.password, 'buffer');
+  const failures = new Map<string, { count: number; time: number }>();
 
-  const handle = async (request: Request): Promise<Response> => {
+  const handle = async (request: Request, clientAddress = 'unknown'): Promise<Response> => {
     const mcp = MCP_PATH.exec(new URL(request.url).pathname);
     if (mcp) return serveMcp(request, mcp[1]);
     const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' };
@@ -288,30 +288,47 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       const origin = request.headers.get('origin');
       if (origin && origin !== new URL(request.url).origin) throw new RequestError('FORBIDDEN', 'This origin is not allowed.', 403);
       if (request.method !== 'POST') throw new RequestError('METHOD_NOT_ALLOWED', 'Use POST for this endpoint.', 405);
-      let input: Record<string, unknown>;
-      try { input = JSON.parse(await readBoundedText(request, maxBytes)); }
-      catch { throw new RequestError('INVALID_REQUEST', 'Provide a JSON object smaller than 64 MB.'); }
-      if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || 'ownerId' in input || 'owner_id' in input) throw new RequestError('INVALID_REQUEST', 'Invalid request.');
       // An agent that calls the app's endpoint instead of the MCP one would otherwise read that it is signed out.
       if (/^Bearer ptk_/.test(request.headers.get('authorization') ?? '')) throw new RequestError('UNAUTHORIZED', 'Access tokens work only with the MCP endpoint: connect your agent to this server\'s /mcp URL.', 401);
+      const token = sessionToken(request);
+      const tokenHash = token && await sessionHash(token);
+      const resolveSession = () => tokenHash ? rpc<{ ownerId: string } | null>('resolve_session', { p_token_hash: tokenHash }) : null;
+      const smallBody = 8192;
+      const length = request.headers.get('content-length');
+      // A larger or streaming upload needs a session before it can use the full body limit.
+      const allowLargeBody = (length === null || Number(length) > smallBody) && await resolveSession();
+      let input: Record<string, unknown>;
+      try { input = JSON.parse(await readBoundedText(request, allowLargeBody ? maxBytes : smallBody)); }
+      catch { throw new RequestError('INVALID_REQUEST', `Provide a JSON object no larger than ${allowLargeBody ? '64 MiB' : '8 KiB'}.`); }
+      if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || 'ownerId' in input || 'owner_id' in input) throw new RequestError('INVALID_REQUEST', 'Invalid request.');
       if (input.action === 'sign_in') {
-        const wait = signInAllowedAt - Date.now();
-        if (wait > 0) return reply({ error: { code: 'TOO_MANY_ATTEMPTS', message: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} seconds.` } }, 429, { 'retry-after': String(Math.ceil(wait / 1000)) });
-        if (typeof input.password !== 'string' || input.password.length > 1024 || !(await constantTimeEqual(input.password, config.password))) {
-          failedSignIns++;
-          if (failedSignIns >= FREE_ATTEMPTS) signInAllowedAt = Date.now() + Math.min(15 * 60_000, 30_000 * 2 ** (failedSignIns - FREE_ATTEMPTS));
+        const now = Date.now();
+        // The map is in last-failure order. Discard inactive addresses before enforcing the size cap.
+        for (const [address, entry] of failures) {
+          if (now - entry.time < 60 * 60_000) break;
+          failures.delete(address);
+        }
+        const previous = failures.get(clientAddress);
+        const count = previous?.count ?? 0;
+        const pause = count < FREE_ATTEMPTS ? 0 : Math.min(15 * 60_000, 30_000 * 2 ** (count - FREE_ATTEMPTS));
+        const wait = Math.ceil(((previous?.time ?? 0) + pause - now) / 1000);
+        if (wait > 0) return reply({ error: { code: 'TOO_MANY_ATTEMPTS', message: `Too many wrong passwords. Try again in ${wait} seconds.` } }, 429, { 'retry-after': String(wait) });
+        // Check and record the result synchronously so simultaneous sign-ins see the same backoff.
+        failures.delete(clientAddress);
+        if (typeof input.password !== 'string' || input.password.length > 1024 || !timingSafeEqual(hash('sha256', input.password, 'buffer'), passwordDigest)) {
+          failures.set(clientAddress, { count: count + 1, time: now });
+          if (failures.size > 4096) failures.delete(failures.keys().next().value!);
           throw new RequestError('WRONG_PASSWORD', 'Wrong password.', 401);
         }
-        failedSignIns = 0;
         const token = hex(crypto.getRandomValues(new Uint8Array(32)));
         const session = await rpc<{ ownerId: string }>('create_session', { p_token_hash: await sessionHash(token) });
         return reply(await appState(session.ownerId), 200, { 'set-cookie': sessionCookie(request, token) });
       }
-      const token = sessionToken(request);
-      const session = token ? await rpc<{ ownerId: string } | null>('resolve_session', { p_token_hash: await sessionHash(token) }) : null;
+      // Other devices can end this session while the request body is still arriving.
+      const session = await resolveSession();
       if (input.action === 'sign_out') {
-        if (token && session) await rpc('end_session', { p_token_hash: await sessionHash(token) });
-        return reply({ signedOut: true }, 200, { 'set-cookie': sessionCookie(request, null) });
+        if (session) await rpc('end_session', { p_token_hash: tokenHash });
+        return reply({ signedOut: true }, 200, session ? { 'set-cookie': sessionCookie(request, null) } : {});
       }
       if (!session) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
       if (input.action === 'sign_out_everywhere') {
@@ -353,10 +370,4 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     if (current.version !== input.expectedVersion) throw new RequestError('VERSION_CONFLICT', 'Your portfolio changed on another device. Reload and try again.', 409);
     await commit(current);
   }
-}
-
-async function constantTimeEqual(left: string, right: string): Promise<boolean> {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(right), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(left));
-  return crypto.subtle.verify('HMAC', key, signature, new TextEncoder().encode(right));
 }

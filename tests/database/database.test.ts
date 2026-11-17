@@ -62,6 +62,17 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     await expect(db.query('select get_portfolio($1)', [UNKNOWN])).rejects.toThrow(/FORBIDDEN/);
   });
 
+  it.each(['cron', 'open', 'manual'])('distinguishes an empty %s refresh when checking restore eligibility', async trigger => {
+    const owner = crypto.randomUUID();
+    const run = crypto.randomUUID();
+    const key = `refresh:${run}`;
+    await db.query('insert into profiles(id) values($1)', [owner]);
+    await db.query('insert into refresh_runs(id,owner_id,trigger) values($1,$2,$3)', [run, owner, trigger]);
+    const point = { ...snapshot(owner, crypto.randomUUID()), reason: 'refresh', totalCount: 0, valuedCount: 0, valueUsd: '0', assetsUsd: '0' };
+    await db.query('select commit_portfolio($1,0,$2,$3,$4,$5)', [owner, key, JSON.stringify({ accounts: [], positions: [] }), JSON.stringify(point), 'refresh']);
+    expect((await db.query('select can_restore_portfolio($1) as allowed', [owner])).rows).toEqual([{ allowed: trigger !== 'manual' }]);
+  });
+
   it('does not allow JSON restore to overwrite an existing portfolio', async () => {
     await expect(db.query('select restore_portfolio($1,$2,$3,$4)', [A, 1, 'restore', JSON.stringify({ accounts: [], positions: [], snapshots: [] })])).rejects.toThrow(/PORTFOLIO_NOT_EMPTY/);
   });

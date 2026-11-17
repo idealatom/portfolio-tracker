@@ -1,7 +1,7 @@
 import { currencies } from '../catalog.ts';
 import { Decimal } from '../domain/decimal.ts';
 import type { Instrument, PortfolioData, Quote } from '../domain/types.ts';
-import { instrumentIdentity } from '../domain/validation.ts';
+import { instrumentIdentity, yahooSymbolPattern } from '../domain/validation.ts';
 import { readBoundedText } from './http.ts';
 import { retryAfter, SourceError } from './sources.ts';
 
@@ -11,8 +11,6 @@ export interface StockSearchResult {
   exchange: string | null;
   assetType: 'equity' | 'fund';
 }
-
-const symbolPattern = /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/;
 
 function stockType(type: unknown): StockSearchResult['assetType'] | null {
   return type === 'EQUITY' ? 'equity' : type === 'ETF' || type === 'MUTUALFUND' ? 'fund' : null;
@@ -53,7 +51,7 @@ export async function searchStocks(query: string, fetchImpl: typeof fetch = fetc
   for (const row of data.quotes) {
     if (!row || typeof row !== 'object') continue;
     const assetType = stockType(row.quoteType);
-    if (!assetType || typeof row.symbol !== 'string' || !symbolPattern.test(row.symbol) || seen.has(row.symbol)) continue;
+    if (!assetType || typeof row.symbol !== 'string' || !yahooSymbolPattern.test(row.symbol) || seen.has(row.symbol)) continue;
     const name = [row.longname, row.shortname].find(value => typeof value === 'string' && value.trim());
     const exchange = [row.exchDisp, row.exchange].find(value => typeof value === 'string' && value.trim());
     seen.add(row.symbol);
@@ -82,7 +80,7 @@ function behindMarket(meta: Record<string, unknown>, tradedAt: number, now: Date
 
 export async function fetchStock(symbol: string, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<{ instrument: Instrument; quote: Quote }> {
   symbol = symbol.trim().toUpperCase();
-  if (!symbolPattern.test(symbol)) throw new SourceError('stock_invalid_symbol');
+  if (!yahooSymbolPattern.test(symbol)) throw new SourceError('stock_invalid_symbol');
   const data = await requestYahoo(`/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`, fetchImpl, now);
   const chart = data.chart as { error?: unknown; result?: { meta?: Record<string, unknown> }[] } | undefined;
   const meta = chart && !chart.error && Array.isArray(chart.result) && chart.result.length === 1 ? chart.result[0]?.meta : undefined;
@@ -114,11 +112,11 @@ export async function fetchStock(symbol: string, fetchImpl: typeof fetch = fetch
 
 /**
  * About a month of hourly prices for a held ticker, oldest first, in the instrument's quote currency: Yahoo returns
- * roughly seven bars per trading day. A response for another symbol or currency is rejected.
+ * roughly seven bars per trading day. Only prices for the same listing are accepted.
  */
-export async function fetchStockHistory(instrument: Pick<Instrument, 'providerId' | 'currency'>, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<{ at: string; price: string }[]> {
+export async function fetchStockHistory(instrument: Instrument, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<{ at: string; price: string }[]> {
   const symbol = instrument.providerId?.trim().toUpperCase() ?? '';
-  if (!symbolPattern.test(symbol)) throw new SourceError('stock_invalid_symbol');
+  if (!yahooSymbolPattern.test(symbol)) throw new SourceError('stock_invalid_symbol');
   const data = await requestYahoo(`/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1h&range=1mo`, fetchImpl, now);
   const chart = data.chart as { error?: unknown; result?: { meta?: Record<string, unknown>; timestamp?: unknown; indicators?: { quote?: { close?: unknown }[] } }[] } | undefined;
   const result = chart && !chart.error && Array.isArray(chart.result) && chart.result.length === 1 ? chart.result[0] : undefined;
@@ -126,6 +124,8 @@ export async function fetchStockHistory(instrument: Pick<Instrument, 'providerId
   const minorCurrency = typeof meta?.currency === 'string' ? ({ GBp: 'GBP', ZAc: 'ZAR', ILA: 'ILS' } as Record<string, string>)[meta.currency] : undefined;
   const closes = result?.indicators?.quote?.[0]?.close;
   if (!meta || meta.symbol !== symbol || (minorCurrency ?? meta.currency) !== instrument.currency || !Array.isArray(result.timestamp) || !Array.isArray(closes) || closes.length !== result.timestamp.length) throw new SourceError('stock_invalid_response');
+  if (stockType(meta.instrumentType) !== instrument.assetType || typeof meta.exchangeName !== 'string'
+    || meta.exchangeName.trim().toUpperCase() !== instrument.exchange?.toUpperCase() || !new Decimal(instrument.quoteUnitFactor).eq(1)) throw new SourceError('stock_identity_changed');
   const points = new Map<string, string>();
   result.timestamp.forEach((timestamp: unknown, index: number) => {
     const close = closes[index];

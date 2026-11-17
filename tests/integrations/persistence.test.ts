@@ -19,7 +19,8 @@ let handler: ReturnType<typeof createHandler>;
 
 /** Each scenario below has a portfolio of its own, so the session of a call is taken to belong to that portfolio. */
 const sessionToken = (caller: string) => caller.replaceAll('-', '').repeat(2);
-const portfolios = [owner, second, third, preferencesOwner];
+const deletedOwner = '55555555-5555-4555-8555-555555555555';
+const portfolios = [owner, second, third, preferencesOwner, deletedOwner];
 
 beforeAll(async () => {
   database = await openTestDatabase(portfolios);
@@ -142,10 +143,21 @@ describe('HTTP to real PostgreSQL persistence', () => {
     // The instance's portfolio is the oldest one; this database holds several only to keep the scenarios apart.
     expect((await read.json()).profile.id).toBe((await database.query<{ id: string }>('select session_owner() id')).rows[0].id);
     expect((await database.query<{ stored: boolean }>('select exists(select 1 from sessions where token_hash=$1) stored', [cookie.split('=')[1]])).rows[0].stored).toBe(false);
+    expect(read.headers.get('set-cookie')).toBeNull();
+    // Using a session near the end of its lifetime leaves both the cookie and the stored deadline alone.
+    const before = await database.query<{ expires_at: Date }>("update sessions set created_at=now()-interval '89 days', last_used_at=now()-interval '2 hours', expires_at=now()+interval '1 day' returning expires_at");
+    const late = await post({ action: 'read' }, cookie);
+    expect(late.status).toBe(200);
+    expect(late.headers.get('set-cookie')).toBeNull();
+    expect((await database.query('select expires_at from sessions')).rows).toEqual(before.rows);
     // A server restarted with another password no longer knows the session.
     expect((await server('a different long password')({ action: 'read' }, cookie)).status).toBe(401);
     expect((await post({ action: 'sign_out' }, cookie)).status).toBe(200);
     expect((await post({ action: 'read' }, cookie)).status).toBe(401);
+    expect((await post({ action: 'sign_out' }, cookie)).headers.get('set-cookie')).toBeNull();
+    const expired = await signIn();
+    await database.query("update sessions set expires_at=now()-interval '1 second'");
+    expect((await post({ action: 'read' }, expired)).status).toBe(401);
     const [phone, laptop] = [await signIn(), await signIn()];
     expect((await post({ action: 'sign_out_everywhere' }, phone)).status).toBe(200);
     expect((await post({ action: 'read' }, laptop)).status).toBe(401);
@@ -155,11 +167,15 @@ describe('HTTP to real PostgreSQL persistence', () => {
   it('restores a backup into a portfolio that has only recorded its own emptiness, and into no other', async () => {
     // A new instance a minute after its first start: the schedule has saved one snapshot of an empty portfolio.
     const fresh = await (await call({ action: 'read' }, second)).json();
-    const emptyDay = createSnapshot(fresh.state, { id: crypto.randomUUID(), ownerId: second, timestamp: new Date().toISOString(), reason: 'daily', idempotencyKey: 'daily:first', detailed: true });
-    await database.query('select commit_portfolio($1,$2,$3,$4::jsonb,$5::jsonb,$6)', [second, fresh.version, 'daily:first', JSON.stringify(fresh.state), JSON.stringify(emptyDay), 'daily']);
+    const dailyKey = `daily:${second}:${new Date().toISOString().slice(0, 10)}`;
+    const emptyDay = createSnapshot(fresh.state, { id: crypto.randomUUID(), ownerId: second, timestamp: new Date().toISOString(), reason: 'daily', idempotencyKey: dailyKey, detailed: true });
+    await database.query('select commit_portfolio($1,$2,$3,$4::jsonb,$5::jsonb,$6)', [second, fresh.version, dailyKey, JSON.stringify(fresh.state), JSON.stringify(emptyDay), 'daily']);
+    await database.query("insert into portfolio_operations(owner_id,idempotency_key,action,result) values($1,'unrelated-request','test','{}')", [second]);
     const started = await (await call({ action: 'read' }, second)).json();
     expect(started.history).toEqual({ snapshots: true, holdings: false });
     const backup = JSON.parse((await (await call({ action: 'export_json' })).json()).backup);
+    for (const point of backup.snapshots) point.timestamp = new Date(Date.parse(point.timestamp) - 86_400_000).toISOString();
+    expect((await (await call({ action: 'preview_import', backup }, second)).json()).preview.canRestore).toBe(true);
     const restored = await call({ action: 'import_json', backup, expectedVersion: started.version, idempotencyKey: 'restore-into-new' }, second);
     expect(restored.status, JSON.stringify(await restored.clone().json())).toBe(200);
     const state = (await restored.json()).state;
@@ -170,10 +186,32 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect(saved).toHaveLength(backup.snapshots.length);
     expect(saved.some(snapshot => snapshot.id === emptyDay.id)).toBe(false);
     expect(state.settings.observationStartedAt).toBe(saved[0].timestamp);
+    const marker = (await database.query<{ last_daily_at: Date }>('select last_daily_at from profiles where id=$1', [second])).rows[0].last_daily_at;
+    expect(marker.toISOString()).toBe(backup.snapshots.find((point: { reason: string }) => point.reason === 'daily').timestamp);
+    expect((await database.query("select action from portfolio_operations where owner_id=$1 and idempotency_key='unrelated-request'", [second])).rows).toHaveLength(1);
+    const current = await (await call({ action: 'read' }, second)).json();
+    current.state.accounts[0].name = 'Wallet updated today';
+    current.state.accounts[0].version++;
+    const day = createSnapshot(current.state, { id: crypto.randomUUID(), ownerId: second, timestamp: emptyDay.timestamp, reason: 'daily', idempotencyKey: dailyKey, detailed: true });
+    const daily = await database.query<{ commit_portfolio: { snapshotId: string; replayed: boolean } }>('select commit_portfolio($1,$2,$3,$4,$5,$6)', [second, current.version, dailyKey, JSON.stringify(current.state), JSON.stringify(day), 'daily']);
+    expect(daily.rows[0].commit_portfolio).toMatchObject({ snapshotId: day.id, replayed: false });
+    expect((await (await call({ action: 'read' }, second)).json()).state.accounts[0].name).toBe('Wallet updated today');
     // What it now holds is not replaced by another restore.
     const again = await call({ action: 'import_json', backup, expectedVersion: (await (await call({ action: 'read' }, second)).json()).version, idempotencyKey: 'restore-again' }, second);
     expect(again.status).toBe(409);
     expect((await again.json()).error.code).toBe('PORTFOLIO_NOT_EMPTY');
+  });
+
+  it('preserves zero-holding history after an empty account was deleted', async () => {
+    const backup = JSON.parse((await (await call({ action: 'export_json' })).json()).backup);
+    const account = { ...backup.accounts[0], id: crypto.randomUUID(), ownerId: deletedOwner, version: 0 };
+    const saved = await (await call({ action: 'save_account', account, expectedVersion: 0, idempotencyKey: 'create-empty' }, deletedOwner)).json();
+    const deleted = await (await call({ action: 'delete_account', id: account.id, version: 1, expectedVersion: saved.version, idempotencyKey: 'delete-empty' }, deletedOwner)).json();
+    expect(deleted.state.accounts).toHaveLength(0);
+    expect(deleted.history).toEqual({ snapshots: true, holdings: false });
+    expect((await (await call({ action: 'preview_import', backup }, deletedOwner)).json()).preview.canRestore).toBe(false);
+    expect((await call({ action: 'import_json', backup, expectedVersion: deleted.version, idempotencyKey: 'replace-empty-history' }, deletedOwner)).status).toBe(409);
+    expect(await history(deletedOwner)).toHaveLength(2);
   });
 
   it('offers approved public metadata to an empty portfolio without exposing another portfolio\'s restored metadata', async () => {

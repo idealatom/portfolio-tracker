@@ -1,5 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import WebSocket from 'ws';
 import { DEBANK_SYNC_LIMIT } from '../domain/accounts.ts';
 import { readBoundedText } from './http.ts';
 import { retryAfter } from './sources.ts';
@@ -60,8 +62,8 @@ const thrown = (error: unknown): { kind: 'timeout' | 'blocked'; code: string } =
 /** The part of a WebSocket that the DevTools connection uses; tests supply their own. */
 export interface DevToolsSocket {
   send(data: string): void;
-  close(): void;
-  addEventListener(type: 'open' | 'message' | 'close' | 'error', listener: (event: { data?: unknown }) => void): void;
+  terminate(): void;
+  on(type: 'open' | 'message' | 'close' | 'error', listener: (data?: unknown) => void): void;
 }
 
 interface ChromeOptions {
@@ -83,31 +85,44 @@ interface ChromeOptions {
 export function chromeRenderer(options: ChromeOptions): PageRenderer {
   const navigationMs = options.navigationMs ?? 15_000;
   const settleMs = options.settleMs ?? 15_000;
-  const connect = options.connect ?? ((url: string) => new WebSocket(url) as unknown as DevToolsSocket);
+  const connect = options.connect ?? ((url: string) => new WebSocket(url));
   const resolve = options.resolve ?? (async (hostname: string) => (await lookup(hostname, { family: 4 })).address);
   return {
     name: 'chrome', dailyLimitSeconds: null, walletLimit: null,
     async render(url, { transport = fetch } = {}) {
       const started = Date.now();
       const elapsed = () => Date.now() - started;
-      let socket: DevToolsSocket | null = null;
-      try {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const timeout = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      const timer = setTimeout(() => controller.abort(new DOMException('The browser took too long.', 'TimeoutError')), navigationMs + settleMs + 15_000);
+      let socket: DevToolsSocket | undefined;
+      const read = async () => {
         // Chrome answers DevTools requests only when they name it by IP address or as localhost.
         const origin = new URL(options.endpoint);
         if (!isIP(origin.hostname) && origin.hostname !== 'localhost') origin.hostname = await resolve(origin.hostname);
-        const version = await (await transport(`${origin.origin}/json/version`, { signal: AbortSignal.timeout(5_000), redirect: 'error' })).json() as { webSocketDebuggerUrl?: string };
-        if (typeof version.webSocketDebuggerUrl !== 'string') return { error: { kind: 'blocked', code: 'provider_unavailable' }, browserMs: elapsed() };
+        signal.throwIfAborted();
+        const discovery = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+        const response = await transport(`${origin.origin}/json/version`, { signal: discovery, redirect: 'error' });
+        const version = await response.json() as { webSocketDebuggerUrl?: string };
+        discovery.throwIfAborted();
+        if (typeof version.webSocketDebuggerUrl !== 'string') throw new Error('Chrome did not provide a DevTools URL.');
         const address = new URL(version.webSocketDebuggerUrl);
         address.host = origin.host;
         socket = connect(address.href);
         const devtools = await openDevTools(socket);
-        const page = await withTimeout(readPage(devtools, url, navigationMs, settleMs), navigationMs + settleMs + 15_000);
+        signal.throwIfAborted();
+        return readPage(devtools, url, navigationMs, settleMs, signal);
+      };
+      try {
+        const page = await Promise.race([timeout, read()]);
         if (Buffer.byteLength(page.html) > MAX_HTML_BYTES) return { error: { kind: 'invalid', code: 'provider_invalid_response' }, browserMs: elapsed() };
         return { html: page.html, finalUrl: page.url, browserMs: elapsed() };
       } catch (error) {
         return { error: thrown(error), browserMs: elapsed() };
       } finally {
-        try { socket?.close(); } catch { /* The page is already read or lost. */ }
+        clearTimeout(timer);
+        socket?.terminate();
       }
     }
   };
@@ -123,24 +138,26 @@ function openDevTools(socket: DevToolsSocket): Promise<DevTools> {
     let nextId = 0;
     const pending = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
     const listeners: Parameters<DevTools['on']>[0][] = [];
+    let connectionError: Error | undefined;
     const fail = () => {
-      const error = new Error('The browser connection closed.');
+      const error = connectionError ??= new Error('The browser connection closed.');
       reject(error);
       for (const call of pending.values()) call.reject(error);
       pending.clear();
     };
-    socket.addEventListener('error', fail);
-    socket.addEventListener('close', fail);
-    socket.addEventListener('message', (event) => {
-      const message = JSON.parse(String(event.data));
+    socket.on('error', fail);
+    socket.on('close', fail);
+    socket.on('message', (data) => {
+      const message = JSON.parse(String(data));
       const call = pending.get(message.id);
       if (!call) { for (const listener of listeners) listener(message); return; }
       pending.delete(message.id);
       if (message.error) call.reject(new Error(String(message.error.message ?? 'The browser refused a command.')));
       else call.resolve(message.result as never);
     });
-    socket.addEventListener('open', () => resolve({
+    socket.on('open', () => resolve({
       send: (method, params = {}, sessionId) => new Promise((done, failed) => {
+        if (connectionError) { failed(connectionError); return; }
         const id = ++nextId;
         pending.set(id, { resolve: done as (value: never) => void, reject: failed });
         socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -151,7 +168,7 @@ function openDevTools(socket: DevToolsSocket): Promise<DevTools> {
 }
 
 /** Opens `url` in a fresh context, waits for it to load and go quiet, lets it settle, and returns what it shows. */
-async function readPage(devtools: DevTools, url: string, navigationMs: number, settleMs: number): Promise<{ html: string; url: string }> {
+async function readPage(devtools: DevTools, url: string, navigationMs: number, settleMs: number, signal: AbortSignal): Promise<{ html: string; url: string }> {
   const { browserContextId } = await devtools.send<{ browserContextId: string }>('Target.createBrowserContext', { disposeOnDetach: true });
   try {
     const { targetId } = await devtools.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -179,21 +196,15 @@ async function readPage(devtools: DevTools, url: string, navigationMs: number, s
         quietSince ??= Date.now();
         if (Date.now() - quietSince >= 500) break;
       } else quietSince = null;
-      await sleep(Math.min(100, navigationMs));
+      await sleep(Math.min(100, navigationMs), undefined, { signal });
     }
-    await sleep(settleMs);
+    await sleep(settleMs, undefined, { signal });
     const { result } = await devtools.send<{ result: { value?: string } }>('Runtime.evaluate', { expression: 'JSON.stringify({ html: document.documentElement.outerHTML, url: location.href })', returnByValue: true }, sessionId);
     return JSON.parse(String(result.value)) as { html: string; url: string };
   } finally {
     await devtools.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
   }
 }
-
-const sleep = (milliseconds: number) => new Promise<void>(done => setTimeout(done, milliseconds));
-const withTimeout = <T>(work: Promise<T>, milliseconds: number): Promise<T> => new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(Object.assign(new Error('The browser took too long.'), { name: 'TimeoutError' })), milliseconds);
-  work.then(resolve, reject).finally(() => clearTimeout(timer));
-});
 
 /**
  * The renderer the environment asks for. `DEBANK_RENDERER` names one (`chrome`, `cloudflare` or `off`); without it

@@ -53,7 +53,8 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
       // Older clients may omit the pause setting on an edit; keep the saved choice.
       if (account.source === 'debank' && account.syncPaused === undefined && previous?.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
-      if (canSyncWallet(account) && !(previous && canSyncWallet(previous)) && !debank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
+      const gainsSync = canSyncWallet(account) && !(previous && canSyncWallet(previous));
+      if (gainsSync && !debank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
       if (account.kind === 'bitcoin') {
         let key;
         try { key = bitcoinAccountKey(account.bitcoinXpub); }
@@ -86,7 +87,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active Bitcoin wallets.', 422);
       }
       const walletLimit = debank?.walletLimit ?? null;
-      if (walletLimit !== null && state.accounts.filter(canSyncWallet).length > walletLimit) throw new RequestError('PORTFOLIO_LIMIT', walletLimitMessage(walletLimit), 422);
+      if (gainsSync && walletLimit !== null && state.accounts.filter(canSyncWallet).length > walletLimit) throw new RequestError('PORTFOLIO_LIMIT', walletLimitMessage(walletLimit), 422);
       break;
     }
     case 'save_position': {

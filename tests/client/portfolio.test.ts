@@ -7,6 +7,7 @@ vi.mock('$app/env/public', () => ({ PUBLIC_DEMO_MODE: 'false' }));
 /** The server, as the app sees it: `api` receives each request's body and returns the reply's. An `error` reply is not 2xx. */
 vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
   const reply = await api(JSON.parse(String(init.body)));
+  if (reply instanceof Response) return reply;
   return Response.json(reply ?? null, { status: reply?.error ? reply.error.status ?? 400 : 200 });
 });
 
@@ -24,6 +25,15 @@ describe('client session and concurrent reads', () => {
     portfolio.signedIn = true;
     portfolio.data = empty();
     return portfolio;
+  }
+
+  function delayedBody(status = 200) {
+    const parsing = Promise.withResolvers<void>();
+    const body = Promise.withResolvers<unknown>();
+    const response = new Response(null, { status });
+    vi.spyOn(response, 'json').mockImplementation(() => { parsing.resolve(); return body.promise; });
+    api.mockResolvedValueOnce(response);
+    return { parsing: parsing.promise, finish: body.resolve };
   }
 
   it('does not roll back a successful save when an older read finishes later', async () => {
@@ -140,6 +150,59 @@ describe('client session and concurrent reads', () => {
     expect(portfolio.signedIn).toBe(true);
     expect(portfolio.data).not.toBeNull();
     expect(portfolio.error).toBe('Unable to sign out.');
+  });
+
+  it('keeps the new session when an old response body finishes after signing back in', async () => {
+    const portfolio = await signedIn();
+    const old = delayedBody(401);
+    const read = portfolio.load();
+    await old.parsing;
+    api.mockResolvedValueOnce({ signedOut: true });
+    await portfolio.signOut();
+    api.mockResolvedValueOnce({ state: empty(), version: 3 }).mockResolvedValueOnce({ state: empty(), version: 3 });
+    expect(await portfolio.signIn('correct horse battery')).toBe(true);
+    old.finish({ error: { code: 'UNAUTHORIZED' } });
+    await read;
+    expect(portfolio.signedIn).toBe(true);
+    expect(portfolio.version).toBe(3);
+  });
+
+  it('discards an unfinished export when the user signs out', async () => {
+    const portfolio = await signedIn();
+    const download = vi.spyOn(URL, 'createObjectURL');
+    try {
+      const old = delayedBody();
+      const exporting = portfolio.exportJson();
+      await old.parsing;
+      api.mockResolvedValueOnce({ signedOut: true });
+      await portfolio.signOut();
+      old.finish({ backup: '{}' });
+      expect(await exporting).toBe(false);
+      expect(download).not.toHaveBeenCalled();
+      expect(portfolio.error).toBe('');
+    } finally { download.mockRestore(); }
+  });
+
+  it('can sign back in while an old backup file is still being read', async () => {
+    const portfolio = await signedIn();
+    const file = new File(['{}'], 'backup.json');
+    const text = Promise.withResolvers<string>();
+    vi.spyOn(file, 'text').mockReturnValue(text.promise);
+    const preview = portfolio.previewImport(file);
+    api.mockResolvedValueOnce({ signedOut: true });
+    await portfolio.signOut();
+    expect(portfolio.busy).toBe(false);
+    const login = delayedBody();
+    const signingIn = portfolio.signIn('correct horse battery');
+    await login.parsing;
+    text.resolve('{}');
+    expect(await preview).toBe(false);
+    expect(portfolio.busy).toBe(true);
+    expect(api.mock.calls.map(([body]) => body.action)).toEqual(['sign_out', 'sign_in']);
+    api.mockResolvedValueOnce({ state: empty(), version: 1 });
+    login.finish({ state: empty(), version: 1 });
+    expect(await signingIn).toBe(true);
+    expect(portfolio.importPreview).toBeNull();
   });
 
   it('returns to the sign-in page, without an error toast, when the server no longer knows the session', async () => {

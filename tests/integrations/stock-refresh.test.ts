@@ -86,6 +86,19 @@ describe('held stock refresh', () => {
     expect(h.saved.instruments[0].name).toBe('Private investment name');
   });
 
+  it('refreshes legacy UUID listings only when live metadata confirms the holding', async () => {
+    const h = harness(['AAPL', 'MSFT']);
+    h.saved.instruments.forEach((row, index) => {
+      row.id = h.saved.positions[index].instrumentId = crypto.randomUUID();
+      row.name = 'Private name';
+    });
+    h.saved.instruments[1].exchange = 'LSE';
+    h.saved.quotes = [];
+    expect(await h.run('cron')).toMatchObject({ status: 'partial', errors: [{ symbol: 'MSFT', code: 'stock_identity_changed' }] });
+    expect(h.saved.quotes).toMatchObject([{ id: h.saved.instruments[0].id, instrumentId: h.saved.instruments[0].id, price: '150' }]);
+    expect(h.writes.find(write => write.name === 'store_quotes')?.params.p_instruments).toEqual([{ ...instrument('AAPL'), id: h.saved.instruments[0].id }]);
+  });
+
   it('excludes closed, archived, manual-price and non-Yahoo holdings', async () => {
     const h = harness(['CLOSED', 'MANUAL', 'OTHER', 'ARCHIVED']);
     h.saved.positions[0].closed = true;
@@ -303,6 +316,16 @@ describe('hourly stock history', () => {
       p_points: [{ instrumentId: 'yahoo:VOD.L', at: '2026-10-09T14:30:00.000Z', price: '70' }, { instrumentId: 'yahoo:VOD.L', at: '2026-10-09T16:30:00.000Z', price: '71' }],
       p_completed: ['yahoo:VOD.L']
     });
+  });
+
+  it('does not backfill a restored listing with prices from a different exchange', async () => {
+    const meta = { symbol: 'AAPL', instrumentType: 'EQUITY', exchangeName: 'NMS', currency: 'USD', regularMarketPrice: 150, regularMarketTime: Date.parse(now) / 1000 };
+    const h = harness(['AAPL'], async input => Response.json({ chart: { result: [String(input).includes('interval=1h')
+      ? { meta: { ...meta, exchangeName: 'LSE' }, timestamp: [meta.regularMarketTime], indicators: { quote: [{ close: [150] }] } } : { meta }] } }));
+    const id = h.saved.positions[0].instrumentId = h.saved.instruments[0].id = crypto.randomUUID();
+    h.controls.backfill = [id];
+    expect(await h.run('cron')).toMatchObject({ status: 'partial', errors: [{ symbol: 'AAPL', code: 'stock_identity_changed' }] });
+    expect(h.writes.some(write => write.name === 'store_price_history')).toBe(false);
   });
 
   it('loads every held ticker’s history in one run, stored in parts below the database limit', async () => {

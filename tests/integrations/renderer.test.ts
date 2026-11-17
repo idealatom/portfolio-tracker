@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
+import { describe, expect, it, vi } from 'vitest';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { chromeRenderer, rendererFromEnv, type DevToolsSocket, type PageRenderer } from '../../src/lib/server/renderer.ts';
 import { fetchDeBank } from '../../src/lib/server/sources.ts';
 
@@ -11,11 +16,11 @@ function fakeChrome(options: { navigationError?: string; html?: string; finalUrl
   let closed = 0;
   const connect = (url: string): DevToolsSocket => {
     connections.push(url);
-    const listeners: Record<string, ((event: { data?: unknown }) => void)[]> = {};
-    const emit = (type: string, data?: unknown) => queueMicrotask(() => { for (const listener of listeners[type] ?? []) listener({ data: data === undefined ? undefined : JSON.stringify(data) }); });
+    const listeners: Record<string, ((data?: unknown) => void)[]> = {};
+    const emit = (type: string, data?: unknown) => queueMicrotask(() => { for (const listener of listeners[type] ?? []) listener(JSON.stringify(data)); });
     return {
-      addEventListener(type, listener) { (listeners[type] ??= []).push(listener); if (type === 'open') emit('open'); },
-      close() { closed++; },
+      on(type, listener) { (listeners[type] ??= []).push(listener); if (type === 'open') emit('open'); },
+      terminate() { closed++; },
       send(data) {
         const command = JSON.parse(data) as Command;
         commands.push(command);
@@ -63,6 +68,66 @@ describe('the server\'s own Chrome', () => {
     const unreachable = fakeChrome();
     expect(await unreachable.renderer.render('https://debank.com/profile/0xabc', { transport: async () => { throw new TypeError('connect ECONNREFUSED'); } })).toMatchObject({ error: { kind: 'blocked', code: 'provider_unavailable' } });
     expect(unreachable.connections).toEqual([]);
+  });
+
+  it.each(['handshake', 'command'])('times out and closes the socket when DevTools stalls on a %s', async stalled => {
+    const server = createServer((_request, response) => {
+      response.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://localhost/devtools/browser/test' }));
+    });
+    const sockets = new WebSocketServer({ noServer: true });
+    let peer: Duplex | undefined;
+    let connection: WebSocket | undefined;
+    const waiting = new Promise<void>(resolve => server.once('upgrade', (request, socket, head) => {
+      peer = socket;
+      if (stalled === 'handshake') {
+        socket.resume();
+        resolve();
+      } else {
+        sockets.handleUpgrade(request, socket, head, client => {
+          connection = client;
+          client.once('message', () => resolve());
+        });
+      }
+    }));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const renderer = chromeRenderer({ endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+      const rendered = renderer.render('https://debank.com/profile/0xabc');
+      await waiting;
+      const options = { signal: AbortSignal.timeout(1_000) };
+      const closed = connection ? once(connection, 'close', options) : once(peer!, 'end', options);
+      closed.catch(() => {});
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(await Promise.race([rendered, Promise.resolve('pending')])).toMatchObject({ error: { kind: 'timeout', code: 'provider_timeout' } });
+      // An open peer receives EOF without having to answer a WebSocket close frame.
+      const [reason] = await closed;
+      if (connection) expect(reason).toBe(1006);
+    } finally {
+      vi.useRealTimers();
+      peer?.destroy();
+      sockets.close();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('does not open a socket if DNS resolution finishes after the render deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const dns = Promise.withResolvers<string>();
+      const chrome = fakeChrome();
+      const renderer = chromeRenderer({ endpoint: 'http://browser:9222', resolve: () => dns.promise });
+      const rendered = renderer.render('https://debank.com/profile/0xabc', { transport: chrome.transport });
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(await Promise.race([rendered, Promise.resolve('pending')])).toMatchObject({ error: { kind: 'timeout', code: 'provider_timeout' } });
+      dns.resolve('127.0.0.1');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(chrome.requests).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses a page too large to be a wallet', async () => {

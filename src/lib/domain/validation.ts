@@ -26,6 +26,14 @@ export function normalizeAddress(value: string): string {
 
 export function checksumAddress(value: string): string { return getAddress(normalizeAddress(value)); }
 
+export const yahooSymbolPattern = /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/;
+
+export function isYahooListing(row: Instrument) {
+  return row.provider === 'yahoo' && (row.assetType === 'equity' || row.assetType === 'fund')
+    && row.providerId === row.symbol && yahooSymbolPattern.test(row.symbol) && !!row.exchange?.trim()
+    && (row.id === `yahoo:${row.symbol}` || /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(row.id));
+}
+
 export function instrumentIdentity(instrument: Instrument): string {
   if (typeof instrument.id !== 'string' || !instrument.id || typeof instrument.name !== 'string' || !instrument.name || typeof instrument.symbol !== 'string' || typeof instrument.native !== 'boolean') throw new Error('Invalid instrument metadata');
   for (const field of ['provider', 'providerId', 'exchange', 'isin', 'chainId', 'contractAddress', 'iconUrl'] as const)

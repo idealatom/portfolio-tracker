@@ -143,6 +143,33 @@ describe('JSON transfer', () => {
     expect(data.positions[0].ownerId).toBe('owner');
   });
 
+  it.each(['equity', 'fund'] as const)('keeps a Yahoo %s linked to live prices across restore', assetType => {
+    const data = backup();
+    const listing = { ...data.instruments[0], id: 'yahoo:EXAMPLE', provider: 'yahoo', assetType };
+    data.instruments = [listing];
+    Object.assign(data.positions[0], { instrumentId: listing.id, assetType });
+    data.quotes[0].instrumentId = listing.id;
+    data.snapshots = [snapshot()];
+    data.snapshots[0].items[0].instrumentId = listing.id;
+    expect(validateImport(data).issues).toEqual([]);
+    for (const existing of [[listing], [], [{ ...listing, exchange: 'LSE' }]]) {
+      const restored = remapImport(data, 'new-owner', () => crypto.randomUUID(), existing);
+      const id = restored.instruments[0].id;
+      if (existing[0] === listing) expect(id).toBe(listing.id);
+      else expect(id).toMatch(/^[a-f0-9-]{36}$/);
+      expect(restored.positions[0].instrumentId).toBe(id);
+      expect(restored.snapshots[0].items[0].instrumentId).toBe(id);
+      expect(restored.quotes).toEqual([]);
+    }
+  });
+
+  it('rejects a backup that associates a Yahoo listing ID with a different ticker', () => {
+    const data = backup();
+    Object.assign(data.instruments[0], { id: 'yahoo:DIFFERENT', provider: 'yahoo' });
+    data.positions[0].instrumentId = data.quotes[0].instrumentId = data.instruments[0].id;
+    expect(validateImport(data).issues).toContainEqual({ path: 'instruments.0', message: expect.stringContaining('ticker') });
+  });
+
   it('preserves historical identity and remaps snapshot references consistently', () => {
     const data = backup();
     data.snapshots = [snapshot()];

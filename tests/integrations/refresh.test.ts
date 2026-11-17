@@ -121,6 +121,41 @@ describe('one persisted refresh coordinator', () => {
     expect(result).toMatchObject(explained ? { status: 'complete', errors: [] } : { status: 'partial', errors: [{ source: 'debank', accountId: account.id, code: 'details_incomplete' }] });
   });
 
+  it('uses stable Cloudflare slots for scheduled and requested syncs without changing saved preferences', async () => {
+    const saved = state();
+    const accounts: Account[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, ownerId: owner, name: `Wallet ${index + 1}`, kind: 'evm',
+      address: `0x${String(index + 1).padStart(40, '0')}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: null,
+      totalObservedAt: null, observationId: null, detailComplete: false, stale: true, archived: false, version: 1
+    }));
+    saved.accounts = [...accounts].reverse();
+    const reserved: unknown[] = [];
+    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      if (name === 'get_portfolio') return structuredClone(saved) as T;
+      if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 20 } as T;
+      if (name === 'claim_quote_refresh') return false as T;
+      if (name === 'reserve_browser_attempt') {
+        reserved.push(params.p_account_id);
+        return { status: 'deferred', reason: 'frequency' } as T;
+      }
+      if (name === 'commit_portfolio') throw new Error('Wallet preferences must be preserved.');
+      return {} as T;
+    };
+    const run = (trigger: 'cron' | 'manual', accountId?: string) => runRefresh(owner, trigger, { accountId }, rpc,
+      { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) },
+      async () => { throw new Error('No browser attempt allowed'); });
+    await run('cron');
+    expect(reserved).toEqual([accounts[0].id]);
+    expect(await run('manual', accounts[10].id)).toMatchObject({
+      status: 'deferred', errors: [{ accountId: accounts[10].id, code: 'wallet_limit', message: expect.stringContaining('Pause') }]
+    });
+    expect(reserved).toHaveLength(1);
+
+    accounts[0].syncPaused = true;
+    await run('manual', accounts[10].id);
+    expect(reserved).toEqual([accounts[0].id, accounts[10].id]);
+  });
+
   it('advances past a wallet at its frequency limit so the next wallet is not starved', async () => {
     const saved = state();
     saved.accounts = [1, 2].map((index) => ({ id: `${index}1111111-1111-4111-8111-111111111111`, ownerId: owner, name: `Wallet ${index}`, kind: 'evm', address: `0x${String(index).repeat(40)}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: true, archived: false, version: 1 }));

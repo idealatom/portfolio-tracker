@@ -1,7 +1,7 @@
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
-import { isDecimal, isIsoDate, validatePortfolio, validatePosition } from './validation.ts';
+import { instrumentIdentity, isDecimal, isIsoDate, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
 import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, VALUATION_MODES } from './types.ts';
 import type { Instrument, PortfolioData, PortfolioExport, Position, ValidationIssue } from './types.ts';
@@ -146,6 +146,9 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       ids.add(row.id);
     });
   }
+  data.instruments.forEach((row, index) => {
+    if (row.provider === 'yahoo' && !isYahooListing(row)) issues.push({ path: `instruments.${index}`, message: 'The Yahoo listing must identify the same stock or fund ticker.' });
+  });
   issues.push(...validatePortfolio(data));
   const observations = new Map(data.observations.map((row) => [row.id, row]));
   for (const [field, rows] of Object.entries({ accounts: data.accounts, positions: data.positions })) {
@@ -184,6 +187,11 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   return { data: issues.length ? null : data, issues };
 }
 
+export function previewImport(input: unknown) {
+  const { data, issues } = validateImport(input);
+  return { valid: !!data, issues, accounts: data?.accounts.length ?? 0, positions: data?.positions.length ?? 0, snapshots: data?.snapshots.length ?? 0 };
+}
+
 export function exportPortfolioJson(data: PortfolioData, ownerId: string, exportedAt = new Date().toISOString()): string {
   const accounts = data.accounts.filter((row) => row.ownerId === ownerId);
   const accountIds = new Set(accounts.map((row) => row.id));
@@ -204,7 +212,7 @@ export function exportPortfolioJson(data: PortfolioData, ownerId: string, export
   });
 }
 
-export function remapImport(data: PortfolioExport, ownerId: string, idFactory: () => string): PortfolioData {
+export function remapImport(data: PortfolioExport, ownerId: string, idFactory: () => string, existingInstruments: Instrument[] = []): PortfolioData {
   const result = structuredClone(data);
   const ids = new Map<string, string>();
   const mapped = (id: string): string => {
@@ -221,11 +229,18 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
     row.id = mapped(row.id);
     row.ownerId = ownerId;
   }
-  result.instruments.forEach((row) => { row.id = mapped(row.id); });
+  const existing = new Map(existingInstruments.map(row => [row.id, row]));
+  const instrumentIds = new Map(result.instruments.map(row => {
+    const id = row.id;
+    const known = existing.get(id);
+    if (!known || id !== `yahoo:${row.symbol}` || !isYahooListing(row) || !isYahooListing(known) || instrumentIdentity(known) !== instrumentIdentity(row)) row.id = mapped(id);
+    return [id, row.id];
+  }));
+  const instrumentRef = (id: string | null) => id === null ? null : instrumentIds.get(id) ?? mapped(id);
   result.accounts.forEach((row) => { row.observationId = reference(row.observationId); row.version = 1; });
   result.positions.forEach((row) => {
     row.accountId = mapped(row.accountId);
-    row.instrumentId = reference(row.instrumentId);
+    row.instrumentId = instrumentRef(row.instrumentId);
     row.observationId = reference(row.observationId);
     row.version = 1;
     if (row.privateInstrument) row.privateInstrument.id = mapped(row.privateInstrument.id);
@@ -243,7 +258,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
       item.key = key(item.key);
       item.accountId = mapped(item.accountId);
       item.positionId = reference(item.positionId);
-      item.instrumentId = reference(item.instrumentId);
+      item.instrumentId = instrumentRef(item.instrumentId);
       item.instrumentKey = identity(item.instrumentKey);
     });
     if (row.detailed) {

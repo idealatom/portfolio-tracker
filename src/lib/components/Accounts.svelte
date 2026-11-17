@@ -5,7 +5,7 @@
   import { BITCOIN_SYNC_INTERVAL_MS, bitcoinFormatLabels } from '#lib/domain/bitcoin.ts';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { accountsWithSameName, canSyncWallet, checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
+  import { accountsWithSameName, canSyncWallet, checksumAddress, groupValuation, unitemizedRemainder, walletsOutsideSyncLimit } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
@@ -95,7 +95,8 @@
     const next = `${window.location.pathname}${query ? `?${query}` : ''}`;
     if (next !== `${window.location.pathname}${window.location.search}`) replaceState(next, page.state);
   });
-  let syncingCount = $derived(data.accounts.filter(canSyncWallet).length);
+  let outsideSyncLimit = $derived(walletsOutsideSyncLimit(data.accounts, portfolio.debank?.walletLimit ?? null));
+  let syncingCount = $derived(data.accounts.filter(canSyncWallet).length - outsideSyncLimit.size);
   let hasDeBank = $derived(data.accounts.some((account) => account.source === 'debank'));
   let archivedCount = $derived(data.accounts.filter((account) => account.archived).length);
   async function run(action: () => Promise<void>) { try { await action(); } catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' }); } }
@@ -110,7 +111,7 @@
   <div class="accounts-toolbar">
     <div class="account-filters">
       <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts{archivedCount ? ` (${archivedCount})` : ''}</label>
-      {#if hasDeBank}<small aria-live="polite">{!portfolio.debank ? 'DeBank sync is not set up on this server' : portfolio.debank.walletLimit === null ? `${syncingCount} ${syncingCount === 1 ? 'wallet syncs' : 'wallets sync'} with DeBank` : `${syncingCount} of ${portfolio.debank.walletLimit} DeBank sync slots in use`}</small>{/if}
+      {#if hasDeBank}<small aria-live="polite">{!portfolio.debank ? 'DeBank sync is not set up on this server' : portfolio.debank.walletLimit === null ? `${syncingCount} ${syncingCount === 1 ? 'wallet syncs' : 'wallets sync'} with DeBank` : `${syncingCount} of ${portfolio.debank.walletLimit} DeBank sync slots in use`}{outsideSyncLimit.size ? ` · ${outsideSyncLimit.size} deferred` : ''}</small>{/if}
     </div>
     <div class="inline-actions account-add-actions">
       <button class="button secondary" onclick={() => onadd('bitcoin')}>Add Bitcoin wallet</button>
@@ -124,9 +125,11 @@
         <thead><tr><th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th><th scope="col" aria-sort={ariaSort('type')}>{@render sortHeading('type')}</th><th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th><th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
         {#each accounts as { account, value, positions, lastSync, updated } (account.id)}
           {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
-          {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
-          {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
-          {@const retryAfter = deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
+          {@const lastError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
+          {@const sourceError = lastError?.code === 'wallet_limit' ? undefined : lastError}
+          {@const withoutSlot = outsideSyncLimit.has(account.id)}
+          {@const deferred = withoutSlot || (refresh?.status === 'deferred' && ((currentError && currentError.code !== 'wallet_limit') || !refresh.errors?.length))}
+          {@const retryAfter = withoutSlot ? null : deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
           {@const unitemized = unitemizedRemainder(valuation, account.id)}
           {@const syncEnabled = canSyncWallet(account)}
           {@const syncsBalances = syncEnabled || (account.source === 'bitcoin' && !account.archived)}
@@ -138,14 +141,15 @@
               <td class="name-cell"><button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button></td>
               <td class="type-cell">{accountLabels[account.kind]}
                 {#if sameNames.length}<small class="account-warning">Possible duplicate name</small>{/if}
-                {#if syncEnabled}<small class="sync-enabled">DeBank sync on</small>
+                {#if withoutSlot}<small class="account-warning">DeBank sync deferred</small>
+                {:else if syncEnabled}<small class="sync-enabled">DeBank sync on</small>
                 {:else if account.syncPaused && !account.archived}<small class="account-warning">DeBank sync paused</small>{/if}
               </td>
               <td class="value-cell">
                 <strong>{account.archived ? 'Archived' : estimateMoney(account.kind === 'bitcoin' && value?.missingCount ? null : value?.valueUsd ?? null, value)}</strong>
                 {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
                 {#if account.stale || (account.kind === 'bitcoin' && !!account.totalObservedAt && Date.now() - Date.parse(account.totalObservedAt) > BITCOIN_SYNC_INTERVAL_MS)}<small class="account-warning">Stale value</small>{/if}
-                {#if syncsBalances && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
+                {#if syncsBalances && !withoutSlot && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
                 {:else if !account.archived && unitemized}<small class="account-warning">Partial breakdown</small>{/if}
               </td>
               <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
@@ -177,7 +181,8 @@
                     {#if account.source !== 'manual'}
                       <div class="sync-status" aria-live="polite">
                         <span class="status-badge" class:warning={syncsBalances && (!!sourceError || !!deferred)}>{syncStatus}</span>
-                        {#if syncsBalances && syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: account.source, code: sourceError.code })}</small>{/if}
+                        {#if withoutSlot}<small>{refreshProblemMessage({ source: 'debank', code: 'wallet_limit' })}</small>
+                        {:else if syncsBalances && syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: account.source, code: sourceError.code })}</small>{/if}
                         <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
                         {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
                         {#if syncEnabled && retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
@@ -187,7 +192,7 @@
                   </div>
                   <div class="inline-actions account-detail-actions">
                     <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
-                    {#if syncsBalances}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => sync(account.id)}>{syncing === account.id ? 'Syncing…' : account.source === 'bitcoin' ? 'Sync Bitcoin' : 'Sync DeBank'}</button>
+                    {#if syncsBalances}<button class="button secondary small" disabled={busy || syncing !== null || withoutSlot} onclick={() => sync(account.id)}>{syncing === account.id ? 'Syncing…' : account.source === 'bitcoin' ? 'Sync Bitcoin' : 'Sync DeBank'}</button>
                     {:else if account.kind === 'evm' && account.source === 'manual' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>Confirm value manually</button>{/if}
                     {#if account.source === 'debank' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => run(() => onsyncchange(account))}>{account.syncPaused ? 'Resume sync' : 'Pause sync'}</button>{/if}
                     <button class="button text small" onclick={() => confirming = { id: account.id, action: 'archive' }}>{account.archived ? 'Restore' : 'Archive'}</button>

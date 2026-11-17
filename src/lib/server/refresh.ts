@@ -1,7 +1,7 @@
 import { BITCOIN_SYNC_INTERVAL_MS } from '../domain/bitcoin.ts';
 import { refreshBitcoinWallet } from './bitcoin.ts';
 import { currencies } from '../catalog.ts';
-import { canSyncWallet, createSnapshot, debankObservationStale, Decimal } from '../domain/index.ts';
+import { canSyncWallet, createSnapshot, debankObservationStale, Decimal, isYahooListing, walletsOutsideSyncLimit } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
 import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
@@ -39,7 +39,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
   const backfillPrices = async (state: StoredPortfolio) => {
     const heldIds = new Set(state.positions.filter(position => !position.closed && position.valuationMode === 'market' && position.instrumentId).map(position => position.instrumentId!));
     const candidates = state.instruments.filter(instrument => heldIds.has(instrument.id) && (instrument.provider === 'defillama'
-      || (instrument.provider === 'yahoo' && instrument.id === `yahoo:${instrument.providerId}`)));
+      || isYahooListing(instrument)));
     if (!candidates.length || INVOCATION_BUDGET_MS - (Date.now() - startedAt) < 10_000) return;
     try {
       const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: candidates.length }));
@@ -74,8 +74,9 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const requested = options.accountId ? initial.accounts.find(account => account.id === options.accountId && !account.archived) : undefined;
     if (options.accountId && !requested) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
     if (requested?.syncPaused) throw new RequestError('SYNC_PAUSED', refreshProblemMessage({ source: 'debank', code: 'sync_paused' }), 409);
-    // DeBank wallets that are not paused and active Bitcoin wallets take turns.
-    const accounts = initial.accounts.filter(account => canSyncWallet(account) || (account.source === 'bitcoin' && !account.archived)).sort((left, right) => left.id.localeCompare(right.id));
+    const outsideSyncLimit = walletsOutsideSyncLimit(initial.accounts, config.renderer?.walletLimit ?? null);
+    const accounts = initial.accounts.filter(account => (canSyncWallet(account) && !outsideSyncLimit.has(account.id))
+      || (account.source === 'bitcoin' && !account.archived)).sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
     const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
@@ -87,10 +88,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const hourStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     const quoteDue = (id: string) => trigger === 'manual' ? Date.now() - (fetchedAt.get(id) ?? 0) >= 60_000 : (fetchedAt.get(id) ?? 0) < hourStart;
     // Every held ticker in one run, oldest first; only the request budget below limits it.
-    const stocks = options.accountId || browserTurn ? [] : [...new Map(initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'yahoo'
-      && instrument.providerId && instrument.id === `yahoo:${instrument.providerId}` && (instrument.assetType === 'equity' || instrument.assetType === 'fund')
-      && quoteDue(instrument.id))
-      .map(instrument => [instrument.providerId!, instrument])).values()]
+    const stocks = options.accountId || browserTurn ? [] : initial.instruments.filter(instrument => held.has(instrument.id) && isYahooListing(instrument) && quoteDue(instrument.id))
       .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0));
     // Held DefiLlama tokens and DeBank-valued wallet tokens that may now have a market price, in one hourly request.
     const cryptoHeld = options.accountId || browserTurn ? [] : [...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
@@ -117,6 +115,9 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         await Promise.all(stocks.slice(offset, offset + 4).map(async instrument => {
           try {
             const fetched = await fetchStock(instrument.providerId!, stockTransport);
+            // Older restores assigned a UUID to the listing. Keep its references and check the provider's identity
+            // against the held metadata at that ID before storing the provider's instrument and price.
+            fetched.instrument.id = fetched.quote.id = fetched.quote.instrumentId = instrument.id;
             const result = stockQuoteForPortfolio(fetched, initial);
             if (result.quote !== fetched.quote) return;
             await rpc('store_quotes', { p_quotes: [result.quote], p_instruments: [result.instrument] });
@@ -151,6 +152,9 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       else if (!config.renderer) {
         if (!options.accountId) cursor = nextWalletCursor;
         errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
+      } else if (outsideSyncLimit.has(account.id)) {
+        deferred = true;
+        errors.push({ source: 'debank', accountId: account.id, code: 'wallet_limit' });
       } else {
         cursor = walletIndex * 2;
         const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id, p_daily_limit_seconds: config.renderer.dailyLimitSeconds });

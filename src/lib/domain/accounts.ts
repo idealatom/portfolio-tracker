@@ -7,6 +7,12 @@ export function canSyncWallet(account: Account): boolean {
   return account.kind === 'evm' && account.source === 'debank' && !account.archived && account.syncPaused !== true;
 }
 
+/** A metered renderer uses the first slots in account ID order without changing saved preferences. */
+export function walletsOutsideSyncLimit(accounts: Account[], limit: number | null): Set<string> {
+  return new Set(limit === null ? [] : accounts.filter(canSyncWallet)
+    .sort((left, right) => left.id.localeCompare(right.id)).slice(limit).map(account => account.id));
+}
+
 export function accountWithAddress(account: Account, accounts: Account[]): Account | undefined {
   if (account.kind !== 'evm' || !account.address) return undefined;
   const address = account.address.toLowerCase();

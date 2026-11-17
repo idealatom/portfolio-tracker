@@ -8,6 +8,7 @@ export type RefreshProblem = { source: string; code: string; symbol?: string };
 const debank: Record<string, string> = {
   frequency: 'Automatic sync follows its schedule. Manual sync has no fixed cooldown; source retry times still apply.',
   daily_budget: 'The daily sync allowance has been used. Try again after it resets.',
+  wallet_limit: 'This wallet is outside the Cloudflare sync slots. Pause sync on a wallet that has a slot to move this wallet closer to the front of the queue.',
   executor_busy: 'Another wallet sync is using the browser. Try again after the indicated time.',
   quota_deferred: 'The wallet sync was postponed to stay within the daily allowance. It runs again later.',
   source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',

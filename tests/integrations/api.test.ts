@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type ServerConfig, type StoredPortfolio } from '../../src/lib/server/api.ts';
 import { createSnapshot, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
 import type { Account } from '../../src/lib/domain/types.ts';
@@ -28,7 +28,10 @@ function harness(state = empty(), options: { signedIn?: boolean; replayAction?: 
     writes.push({ name, body });
     return Response.json({ version: 1, snapshotId: 'snapshot' });
   });
-  const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://edge.example', { method: 'POST', headers: { cookie: SESSION.cookie, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }));
+  const call = (body: unknown, headers: Record<string, string> = {}, address = '192.0.2.1') => {
+    const json = JSON.stringify(body);
+    return handler(new Request('https://edge.example', { method: 'POST', headers: { cookie: SESSION.cookie, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(json)), ...headers }, body: json }), address);
+  };
   return { call, writes, handler };
 }
 
@@ -535,6 +538,26 @@ describe('password sign-in', () => {
     expect(response.headers.get('set-cookie')).not.toContain('Secure');
   });
 
+  it('reserves large request bodies for signed-in clients', async () => {
+    const { call } = harness(empty(), { signedIn: false });
+    const response = await call({ action: 'sign_in', password: PASSWORD, padding: ' '.repeat(8192) });
+    expect(response.status).toBe(400);
+    expect(response.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('honours session revocation between admitting a file upload and processing it', async () => {
+    let admitted = false;
+    const { call } = harness(empty(), { rpc: name => {
+      if (name !== 'resolve_session') return;
+      const session = admitted ? null : { ownerId: owner };
+      admitted = true;
+      return Response.json(session);
+    } });
+    const response = await call({ action: 'preview_csv', csv: 'USD,1\n'.repeat(1600) });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error.code).toBe('UNAUTHORIZED');
+  });
+
   it('refuses a wrong password and pauses sign-in after repeated failures, the right password included', async () => {
     const { call, writes } = harness();
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -548,6 +571,15 @@ describe('password sign-in', () => {
     expect(Number(paused.headers.get('retry-after'))).toBeGreaterThan(0);
     expect((await paused.json()).error.code).toBe('TOO_MANY_ATTEMPTS');
     expect(writes).toHaveLength(0);
+    const otherDevice = await call({ action: 'sign_in', password: PASSWORD }, { cookie: '' }, '192.0.2.2');
+    expect(otherDevice.status).toBe(200);
+    expect((await signIn(call, PASSWORD)).status).toBe(429);
+    const later = Date.now() + 61 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      expect((await signIn(call, 'mistyped')).status).toBe(401);
+      expect((await signIn(call, PASSWORD)).status).toBe(200);
+    } finally { clock.mockRestore(); }
   });
 
   it('ends this session on sign out and every session on request', async () => {

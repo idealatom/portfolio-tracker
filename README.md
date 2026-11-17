@@ -116,13 +116,14 @@ The app is published on `127.0.0.1` only. To open it from a phone or another com
 
 - Put it behind HTTPS: a reverse proxy on the same machine (Caddy, Traefik, nginx) that forwards your domain to `127.0.0.1:3000`. A platform such as Coolify does this for a Compose project and manages the certificate: give the `app` service your domain and port 3000.
 - Set `APP_ORIGIN` to exactly the address you open, for example `https://portfolio.example.com`, and run `docker compose up -d` again. The server refuses requests from any other origin, and marks its session cookie secure when the address is HTTPS.
-- Or keep it off the public internet and reach it over a private network such as Tailscale or WireGuard.
+- Have your trusted reverse proxy overwrite `X-Real-IP` with the client's IP address and set `ADDRESS_HEADER=X-Real-IP` in `.env`. Keep the app reachable only through that proxy so clients cannot supply this header themselves. With no address header configured, the app uses the peer address of the connection.
+- For a private network such as Tailscale or WireGuard, use an HTTPS proxy reachable only on that network.
 
 ### The password and sessions
 
 - `PORTFOLIO_PASSWORD` is the only way in from a browser. There are no user accounts, sign-ups or invitations.
-- After sign-in the browser holds a session cookie that scripts cannot read. It lasts 90 days from its last use, so your phone and your computer each sign in once.
-- Five wrong passwords in a row pause sign-in for 30 seconds; each further one doubles the pause, up to 15 minutes.
+- After sign-in the browser holds a session cookie that scripts cannot read. Each device's session lasts 90 days from sign-in.
+- Five wrong passwords from the same client address pause sign-in from that address for 30 seconds. Further failures double the pause, up to 15 minutes.
 - **Settings → Sign out everywhere** ends every session. Changing `PORTFOLIO_PASSWORD` and restarting the app does the same.
 - AI agents do not use the password: see [AI agents (MCP)](#ai-agents-mcp).
 
@@ -137,21 +138,47 @@ Back up first. New files in `db/migrations` are applied when the app starts, eac
 
 ### Back up and restore
 
-The portfolio is the `portfolio-db` volume; the server keeps nothing else. Take a dump of the whole database, agent tokens and price history included:
+Take a dump of the database, including agent tokens and price history, from the directory of the running instance. Keep its configuration with the dump because browser sessions are tied to the password.
 
 ```sh
-docker compose exec -T db pg_dump -U portfolio -d portfolio --format=custom > portfolio.dump
+umask 077
+mkdir -p "$HOME/Backups/portfolio-tracker"
+backup_dir=$(mktemp -d "$HOME/Backups/portfolio-tracker/backup.XXXXXX")
+docker compose exec -T db pg_dump -U portfolio -d portfolio --format=custom > "$backup_dir/portfolio.dump.partial" &&
+  mv "$backup_dir/portfolio.dump.partial" "$backup_dir/portfolio.dump" &&
+  install -m 600 .env "$backup_dir/instance.env"
 ```
 
-Restore it into a new instance before its app starts:
+Keep a private copy of both files off the host. Test the dump in a separate Compose project. On the same Docker host, another checkout still uses the original project name unless you pass `-p`. Use a new project name and an unused local port, and set `backup_dir` to the saved directory if restoring in a new shell.
 
 ```sh
-docker compose up -d db
-docker compose exec -T db pg_restore -U portfolio -d portfolio --clean --if-exists --single-transaction < portfolio.dump
-docker compose up -d
+(
+  set -eu
+  restore_project="portfolio-restore-$(date -u +%Y%m%dt%H%M%Sz)"
+  restore_port=3001
+  restore() {
+    APP_ORIGIN="http://127.0.0.1:$restore_port" PORTFOLIO_PORT="$restore_port" ADDRESS_HEADER= \
+      docker compose -p "$restore_project" --env-file "$backup_dir/instance.env" "$@"
+  }
+
+  test -s "$backup_dir/portfolio.dump"
+  containers=$(restore ps --all --quiet)
+  volumes=$(docker volume ls --quiet --filter "name=$restore_project")
+  test -z "$containers$volumes"
+  restore up -d --wait db
+  volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$(restore ps -q db)")
+  test "$volume" = "${restore_project}_portfolio-db"
+  tables=$(restore exec -T db psql -XAt -v ON_ERROR_STOP=1 -U portfolio -d portfolio \
+    -c "select count(*) from pg_tables where schemaname='public'")
+  test "$tables" = 0
+  printf 'Restoring into project %s, volume %s\n' "$restore_project" "$volume"
+  restore exec -T db pg_restore -U portfolio -d portfolio --exit-on-error --single-transaction < "$backup_dir/portfolio.dump"
+  restore up -d --build --wait
+  printf 'Open http://127.0.0.1:%s\n' "$restore_port"
+)
 ```
 
-Keep `.env` with the dump: sessions are tied to the password. Store both somewhere private and off the machine.
+Sign in to the restored instance and check the accounts, balances and history against the original before switching traffic. Keep the original volume and the backup until you have verified the new instance.
 
 **Settings → Backup & import → Download JSON** saves the portfolio and its history as one file, which another instance restores from the same screen. It carries no agent tokens and no market price history; the server loads recent price history again by itself.
 
@@ -159,7 +186,7 @@ Keep `.env` with the dump: sessions are tied to the password. Store both somewhe
 
 1. In the hosted app, open **Settings → Backup & import → Download JSON**.
 2. Start your own instance and sign in. Its portfolio is empty.
-3. Under **Settings → Backup & import**, choose the file, preview it and confirm. A backup is restored only into a portfolio that holds no accounts and never held any.
+3. Under **Settings → Backup & import**, choose the file, preview it and confirm. A fresh portfolio can accept a backup even if opening it or running the scheduler has recorded an empty snapshot. Existing accounts, positions or other saved history block the restore.
 4. Create new tokens under **Settings → AI agents** and reconnect your agents to the new address. The old tokens stay with the hosted instance.
 
 ## The browser for DeBank
@@ -177,7 +204,7 @@ When `DEBANK_RENDERER` is unset, the server uses its own Chrome if `BROWSER_URL`
 - Each wallet is read automatically once a day, one wallet per scheduled run, and at any time with **Sync DeBank**. A read takes about 20 seconds.
 - The app accepts a page only when DeBank reports its data as less than five minutes old. DeBank refreshes a profile when it is opened after a while, so the daily read gets fresh data. A profile opened again within a few minutes still shows its earlier data: the sync then reports stale source data and keeps the previous balances.
 - The server's own Chrome opens each page in a browser context of its own and discards it. Compose limits the container to 1.5 GB of memory. Nothing of it is published outside the Compose network.
-- If DeBank turns away your server's address, switch to Cloudflare with the settings above. Nothing else changes.
+- If DeBank turns away your server's address, switch to Cloudflare with the settings above. If more than ten wallets have sync enabled, Cloudflare takes the first ten in a fixed order. Pause a wallet in that group to free a slot for another.
 - Without EVM wallets the `browser` service sits idle. Remove it from `compose.yaml`, or set `DEBANK_RENDERER=off`, to do without it.
 
 ## AI agents (MCP)

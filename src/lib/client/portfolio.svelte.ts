@@ -1,7 +1,7 @@
 import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
 import { DEBANK_SYNC_LIMIT } from '#lib/domain/accounts.ts';
-import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
+import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, previewImport, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
@@ -66,14 +66,18 @@ export const portfolio = new class {
   private currentValuation = $derived(this.data ? evaluatePortfolio(this.data, clock.now) : null);
   get valuation() { return this.currentValuation; }
 
+  private checkSession(epoch: number) {
+    if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
+  }
+
   private async request(action: string, payload: Record<string, unknown> = {}) {
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
     const epoch = this.epoch;
     let response: Response;
     try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }); }
     catch { throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' }); }
-    if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
     const data = await response.json().catch(() => null);
+    this.checkSession(epoch);
     const failure = data?.error ?? (response.ok && data ? null : transportFailure(response.status));
     if (failure) {
       // The session ended, here or on the server: back to the sign-in page.
@@ -102,11 +106,15 @@ export const portfolio = new class {
 
   private async run(task: () => Promise<void>) {
     if (this.busy) return false;
+    const epoch = this.epoch;
     this.busy = true;
     this.error = '';
     try { await task(); return true; }
-    catch (error) { this.error = error instanceof Error ? error.message : 'Something went wrong. Please try again.'; return false; }
-    finally { this.busy = false; }
+    catch (error) {
+      if (epoch === this.epoch) this.error = error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+      return false;
+    }
+    finally { if (epoch === this.epoch) this.busy = false; }
   }
 
   /** Starts the portfolio; `chart` says the page opens on a chart, whose default range is then read alongside it. */
@@ -257,6 +265,7 @@ export const portfolio = new class {
 
   private clear() {
     this.epoch++;
+    this.busy = false;
     this.positionHistory = null;
     this.data = null;
     this.profile = null;
@@ -349,6 +358,10 @@ export const portfolio = new class {
     });
   }
 
+  private get demoCanRestore() {
+    return !!this.data && !this.data.accounts.length && !this.data.positions.length && !this.history.snapshots;
+  }
+
   previewImport(file: File, timezone?: string) {
     return this.run(async () => {
       this.importBackup = null;
@@ -356,7 +369,9 @@ export const portfolio = new class {
       this.importCsv = null;
       this.importTimezone = timezone;
       if (file.size > 64 * 1024 * 1024) throw new Error('Backup exceeds the 64 MiB import limit.');
+      const epoch = this.epoch;
       const text = await file.text();
+      this.checkSession(epoch);
       if (file.name.toLowerCase().endsWith('.csv')) {
         if (!this.data) throw new Error('Load your portfolio before importing.');
         this.importCsv = text;
@@ -367,15 +382,9 @@ export const portfolio = new class {
       }
       try { this.importBackup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
       this.importingVersion = this.version;
-      if (this.demo) {
-        const result = validateImport(this.importBackup);
-        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.holdings);
-        this.importPreview = { ...result, format: 'json', errors: result.issues, canConfirm: !!result.data && !result.issues.length && !nonempty, warnings: nonempty ? ['A backup can only be restored into an empty portfolio. This one holds accounts or history.'] : [] };
-      } else {
-        const preview = (await this.request('preview_import', { backup: this.importBackup })).preview;
-        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.holdings);
-        this.importPreview = { ...preview, format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && !nonempty, warnings: nonempty ? ['A backup can only be restored into an empty portfolio. This one holds accounts or history.'] : [] };
-      }
+      const preview = this.demo ? { ...previewImport(this.importBackup), canRestore: this.demoCanRestore }
+        : (await this.request('preview_import', { backup: this.importBackup })).preview;
+      this.importPreview = { format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && preview.canRestore, warnings: preview.canRestore ? [] : ['A backup can only be restored into an empty portfolio. This one holds accounts or history.'] };
     });
   }
 
@@ -398,7 +407,7 @@ export const portfolio = new class {
         return;
       }
       if (this.demo) {
-        if (this.data?.accounts.length || this.data?.positions.length || this.history.holdings) throw new Error('Restore is available only for an empty portfolio.');
+        if (!this.demoCanRestore) throw new Error('Restore is available only for an empty portfolio.');
         const result = validateImport(this.importBackup);
         if (!result.data || result.issues.length) throw new Error('The backup is not valid.');
         const state = remapImport(result.data, demoOwner, () => crypto.randomUUID());

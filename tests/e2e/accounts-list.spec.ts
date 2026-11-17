@@ -108,14 +108,18 @@ test('opens the Bitcoin form directly and accepts a converted Rotki ypub', async
   await expect(page.getByText('Nested SegWit', { exact: true })).toBeVisible();
 });
 
-test('adds a wallet with sync paused at capacity, then switches the slot without archiving either wallet', async ({ page }) => {
+function debankPortfolio(count: number): PortfolioData {
   const ownerId = '00000000-0000-4000-8000-000000000001';
-  const wallets: Account[] = Array.from({ length: 10 }, (_, index) => ({
+  const wallets: Account[] = Array.from({ length: count }, (_, index) => ({
     id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`, ownerId, name: `Wallet ${index + 1}`, kind: 'evm',
     address: `0x${String(index + 1).padStart(40, '0')}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: '125',
     totalObservedAt: '2026-10-08T07:00:00Z', observationId: null, detailComplete: false, stale: false, archived: false, version: 1
   }));
-  const data: PortfolioData = { accounts: wallets, positions: [], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
+  return { accounts: wallets, positions: [], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
+}
+
+test('adds a wallet with sync paused at capacity, then switches the slot without archiving either wallet', async ({ page }) => {
+  const data = debankPortfolio(10);
   await page.goto('/accounts');
   await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
@@ -143,6 +147,28 @@ test('adds a wallet with sync paused at capacity, then switches the slot without
   await page.reload();
   await expect(row('Wallet 1')).toContainText('DeBank sync paused');
   await expect(row('Backup wallet')).toContainText('DeBank sync on');
+});
+
+test('shows why wallets exceed the DeBank cap and promotes the next wallet when a slot opens', async ({ page }) => {
+  const data = debankPortfolio(12);
+  data.accounts.reverse();
+  await page.goto('/accounts');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  await expect(page.getByText('10 of 10 DeBank sync slots in use · 2 deferred')).toBeVisible();
+  const wallet = page.locator('tbody').filter({ has: page.getByRole('button', { name: 'Wallet 11', exact: true }) });
+  await wallet.getByRole('button', { name: 'Details for Wallet 11' }).click();
+  await expect(wallet.getByText(/Pause sync on a wallet that has a slot/)).toBeVisible();
+  await expect(wallet.getByRole('button', { name: 'Sync DeBank' })).toBeDisabled();
+  await expect(wallet.locator('.value-cell')).toContainText('$125');
+
+  const first = page.locator('tbody').filter({ has: page.getByRole('button', { name: 'Wallet 1', exact: true }) });
+  await first.getByRole('button', { name: 'Details for Wallet 1' }).click();
+  await first.getByRole('button', { name: 'Pause sync' }).click();
+  await expect(first.getByText('DeBank sync paused', { exact: true })).toBeVisible();
+  await expect(page.getByText('10 of 10 DeBank sync slots in use · 1 deferred')).toBeVisible();
+  await expect(wallet.getByRole('button', { name: 'Sync DeBank' })).toBeEnabled();
+  await expect(wallet.locator('.value-cell')).toContainText('$125');
 });
 
 test('warns on matching names and blocks a differently named copy of an archived wallet address', async ({ page }) => {

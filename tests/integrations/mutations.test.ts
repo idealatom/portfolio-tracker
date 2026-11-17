@@ -58,6 +58,15 @@ describe('shared mutations', () => {
     active[0] = { ...active[0], totalValueUsd: '125', totalObservedAt: now };
     const original = { ...state(), accounts: [...active, wallet(11, { archived: true })] };
     const save = (data: PortfolioData, next: Account, configured = true) => applyMutation(data, 'save_account', { account: next }, owner, now, configured ? { walletLimit: 10 } : null).state;
+    const switchToCloudflare = { ...state(), accounts: [...active, wallet(11), wallet(12), account] };
+    const renamed = save(switchToCloudflare, { ...account, name: 'Renamed bank' });
+    expect(renamed.accounts[12].name).toBe('Renamed bank');
+    const windingDown = save(renamed, { ...renamed.accounts[0], syncPaused: true });
+    expect(windingDown.accounts[0].syncPaused).toBe(true);
+    expect(windingDown.accounts.filter(row => row.source === 'debank' && !row.syncPaused)).toHaveLength(11);
+    expect(save(windingDown, { ...windingDown.accounts[11], name: 'Renamed wallet' }).accounts[11].name).toBe('Renamed wallet');
+    expect(() => save(windingDown, { ...windingDown.accounts[0], syncPaused: false })).toThrow('Pause sync on another wallet');
+
     const manual = save(original, wallet(12, { source: 'manual', version: 0 }));
     const added = save(manual, wallet(13, { syncPaused: true, version: 0 }), false);
     expect(added.accounts).toHaveLength(13);

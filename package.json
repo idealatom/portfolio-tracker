@@ -31,7 +31,8 @@
     "flag-icons": "^7.5.0",
     "node-html-parser": "^9.0.4",
     "pg": "^8.23.1",
-    "viem": "^2.37.0"
+    "viem": "^2.37.0",
+    "ws": "8.21.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
@@ -41,6 +42,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
+    "@types/ws": "8.18.2",
     "svelte": "^5.57.2",
     "svelte-check": "^4.3.0",
     "typescript": "^6.0.0",

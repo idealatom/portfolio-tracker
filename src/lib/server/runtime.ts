@@ -14,10 +14,10 @@ export function runtime(): Promise<PortfolioHandler | null> {
 }
 
 /** Serves an API or MCP request, or says that this process has no database to serve it from. */
-export async function serve(request: Request): Promise<Response> {
+export async function serve(request: Request, clientAddress?: string): Promise<Response> {
   const handler = await runtime();
   if (!handler) return Response.json({ error: { code: 'NOT_CONFIGURED', message: 'This server has no database configured. Set DATABASE_URL and PORTFOLIO_PASSWORD, then restart it.' } }, { status: 503 });
-  return handler(request);
+  return handler(request, clientAddress);
 }
 
 async function start(): Promise<PortfolioHandler | null> {
