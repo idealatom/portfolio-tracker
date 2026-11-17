@@ -41,6 +41,14 @@ describe('JSON transfer', () => {
     const invalid = { ...backup(), settings: { ...data.settings, timeFormat: 'bad' } };
     expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.timeFormat', message: 'Invalid timeFormat.' });
   });
+  it('round-trips paused DeBank sync without enabling it on restore', () => {
+    const data = portfolio();
+    data.accounts.push({ ...data.accounts[0], id: 'wallet', kind: 'evm', source: 'debank', address: `0x${'a'.repeat(40)}`, syncPaused: true });
+    const result = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    expect(result.issues).toEqual([]);
+    expect(remapImport(result.data!, 'new-owner', () => crypto.randomUUID()).accounts[1].syncPaused).toBe(true);
+  });
+
   it('restores history that names an account deleted since', () => {
     const data = { ...portfolio(), snapshots: [snapshot(), { ...compactSnapshot(), id: 'compact' }] };
     data.accounts = [];

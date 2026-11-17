@@ -12,7 +12,7 @@ const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: 'manual|debank', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
+    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url', syncPaused: '~boolean'
   },
   instruments: {
     id: 'id', assetType: assetTypes, name: 'id', symbol: 'text', currency: 'currency', quoteUnitFactor: 'decimal',

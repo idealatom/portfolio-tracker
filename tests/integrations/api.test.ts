@@ -141,7 +141,7 @@ describe('authenticated portfolio endpoint', () => {
     const save = (handler: ReturnType<typeof harness>) => handler.call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'limit-1' });
     const limit = await save(failing('ADDRESS_LIMIT_REACHED'));
     expect(limit.status).toBe(422);
-    expect((await limit.json()).error).toMatchObject({ code: 'ADDRESS_LIMIT_REACHED', message: expect.stringContaining('archived wallets do not count') });
+    expect((await limit.json()).error).toMatchObject({ code: 'ADDRESS_LIMIT_REACHED', message: expect.stringContaining('Pause sync on another wallet') });
     const duplicate = await save(failing('duplicate key value violates unique constraint "accounts_owner_id_normalized_address_key"', '23505'));
     expect((await duplicate.json()).error).toMatchObject({ code: 'ADDRESS_EXISTS', message: expect.stringContaining('Restore or delete') });
   });
