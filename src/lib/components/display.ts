@@ -6,7 +6,7 @@ export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', p
 export const classLabels = { cash: 'Cash & equivalents', equity: 'Stocks', crypto: 'Crypto', private: 'Private investments', other: 'Other' };
 export const availabilityLabels = { available: 'Available', locked: 'Locked', unknown: 'Unknown availability' };
 export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
-export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
+export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', bitcoin: 'Bitcoin wallet', other: 'Other' };
 
 /** Shown when an icon has no image: short text on a colored chip. */
 export interface IconFallback { text: string; color: string }
@@ -250,6 +250,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
+  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
   if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
@@ -257,6 +258,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
 
 /** What made a stale value stale: a synced amount, a market price, or a hand-entered value awaiting confirmation. */
 export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' {
+  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   return item.source === 'manual' ? 'value' : 'price';
 }
@@ -348,4 +350,22 @@ export function matchOptions<T extends { label: string }>(options: T[], query: s
     return 2;
   };
   return options.map(option => ({ option, rank: rank(option.label) })).filter(item => item.rank >= 0).sort((a, b) => a.rank - b.rank).map(item => item.option);
+}
+
+/** Orders known values either way and keeps unknown ones (null or undefined) last in both directions. */
+export function compareKnown<T>(a: T | null | undefined, b: T | null | undefined, compare: (left: T, right: T) => number, descending: boolean) {
+  return a == null ? b == null ? 0 : 1 : b == null ? -1 : compare(a, b) * (descending ? -1 : 1);
+}
+
+/** Orders decimal amounts such as USD values, with unvalued ones last. */
+export const compareAmounts = (a: string | null | undefined, b: string | null | undefined, descending: boolean) =>
+  compareKnown(a, b, (left, right) => new Decimal(left).cmp(right), descending);
+
+/** Orders names A to Z, ignoring case and reading digits as numbers ("Wallet 2" before "Wallet 10"). */
+export const compareNames = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+
+/** A timestamp in milliseconds, or null when it is missing or not a valid date. */
+export function knownTime(value: string | null | undefined) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : null;
 }

@@ -1,3 +1,5 @@
+import { base58 } from '@scure/base';
+import { HDKey } from '@scure/bip32';
 import { test, expect } from '@playwright/test';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
@@ -69,6 +71,43 @@ test('deletes an archived wallet for good after confirmation and keeps the other
   expect(saved.positions).toEqual([]);
 });
 
+test('adds an xpub wallet in automatic mode and shows when its balance is pending', async ({ page }) => {
+  const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(1)).derive("m/84'/0'/0'").publicExtendedKey;
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: '+ Add account' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: 'Bitcoin wallet' }).check();
+  await dialog.getByLabel('Account name').fill('Cold storage');
+  await dialog.getByLabel('Bitcoin account public key').fill(xpub);
+  await expect(dialog.getByLabel('Address format')).toHaveValue('auto');
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Cold storage', exact: true }) });
+  await expect(row).toContainText('Awaiting first sync');
+  await expect(row).not.toContainText('$0.00');
+  const icon = row.locator('.account-name img');
+  await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
+  await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Details for Cold storage' }).click();
+  await expect(page.getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
+  await expect(page.getByText(xpub, { exact: true })).toHaveCount(0);
+});
+
+test('opens the Bitcoin form directly and accepts a converted Rotki ypub', async ({ page }) => {
+  const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(2)).derive("m/49'/0'/0'").publicExtendedKey;
+  const converted = base58.decode(xpub);
+  new DataView(converted.buffer).setUint32(0, 0x049d7cb2);
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add Bitcoin wallet', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: 'Bitcoin wallet' })).toBeChecked();
+  await dialog.getByLabel('Account name').fill('Old savings');
+  await dialog.getByLabel('Bitcoin account public key').fill(base58.encode(converted));
+  await expect(dialog.getByText(/Nested SegWit.*Original xpub checksum verified/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await page.getByRole('button', { name: 'Details for Old savings' }).click();
+  await expect(page.getByText('Nested SegWit', { exact: true })).toBeVisible();
+});
+
 test('adds a wallet with sync paused at capacity, then switches the slot without archiving either wallet', async ({ page }) => {
   const ownerId = '00000000-0000-4000-8000-000000000001';
   const wallets: Account[] = Array.from({ length: 10 }, (_, index) => ({
@@ -133,4 +172,55 @@ test('warns on matching names and blocks a differently named copy of an archived
   await expect(page.getByText('Possible duplicate name', { exact: true })).toHaveCount(1);
   await page.getByLabel('Show archived accounts').check();
   await expect(page.getByText('Possible duplicate name', { exact: true })).toHaveCount(2);
+});
+
+test('sorts accounts by each displayed column, keeps unavailable values last and remembers the sort', async ({ page, isMobile }) => {
+  await page.goto('/accounts');
+  await page.evaluate(() => {
+    const base = { ownerId: 'owner', address: null, observationId: null, detailComplete: false, stale: false, version: 1 };
+    const saved = { version: 1, state: { accounts: [] as unknown[], positions: [] as unknown[], observations: [] as unknown[], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } } };
+    saved.state.accounts = [
+      { ...base, id: 'a', name: 'Zebra', kind: 'bank', valuationMode: 'account_total', totalValueUsd: '9', totalObservedAt: '2026-01-01T00:00:00Z', source: 'manual', archived: false },
+      { ...base, id: 'b', name: 'Alpha', kind: 'broker', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: '2026-02-01T00:00:00Z', source: 'manual', archived: false },
+      { ...base, id: 'c', name: 'Missing', kind: 'bank', valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: null, archived: false }
+    ];
+    saved.state.positions = []; saved.state.observations = [];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const names = page.locator('.account-row .name-cell .account-name > span:last-child');
+  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
+  if (isMobile) await expect(page.getByRole('group', { name: 'Sort accounts' })).toBeVisible();
+  // Names A to Z is the default and keeps the address clean.
+  await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await expect(page).toHaveURL(/\/accounts$/);
+  await sort('Name');
+  await expect(names).toHaveText(['Zebra', 'Missing', 'Alpha']);
+  await expect(page).toHaveURL(/\/accounts\?order=desc$/);
+  await sort('Type');
+  await expect(names).toHaveText(['Missing', 'Zebra', 'Alpha']);
+  await expect(page).toHaveURL(/\/accounts\?sort=type$/);
+  // Value and update time start largest and newest first; the address names the order only when it is reversed.
+  await sort('Value (USD)');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=value$/);
+  await sort('Value (USD)');
+  await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=value&order=asc$/);
+  await sort('Updated');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await sort('Updated');
+  await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
+  // The sort stays for the session, also when the page opens without it in the address.
+  await page.goto('/accounts');
+  await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
+  await expect(page.getByRole('button', { name: 'Updated', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
+  // A copied address wins over the remembered sort; an unknown column falls back to names.
+  await page.goto('/accounts?sort=value');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await page.goto('/accounts?sort=toString');
+  await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await expect(page).toHaveURL(/\/accounts$/);
 });

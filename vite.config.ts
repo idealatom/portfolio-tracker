@@ -14,5 +14,12 @@ export default defineConfig({
       'connect-src': ['self', 'https://*.supabase.co', 'wss://*.supabase.co'], 'font-src': ['self'], 'base-uri': ['self'], 'form-action': ['self']
     } }
   })],
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 30_000 }
+  test: {
+    testTimeout: 30_000,
+    projects: [
+      { extends: true, test: { name: 'node', include: ['tests/**/*.test.ts'], exclude: ['tests/**/*.svelte.test.ts'] } },
+      // Tests of runes run on Svelte's browser build, where `$derived` caches and tracks as it does in the app.
+      { extends: true, resolve: { conditions: ['browser'] }, test: { name: 'svelte-client', include: ['tests/**/*.svelte.test.ts'], environment: './tests/client/browser-runtime.ts' } }
+    ]
+  }
 });

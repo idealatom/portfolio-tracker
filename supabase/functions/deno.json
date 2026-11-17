@@ -2,7 +2,11 @@
   "imports": {
     "decimal.js": "npm:decimal.js@10.6.0",
     "node-html-parser": "npm:node-html-parser@9.0.4",
-    "viem": "npm:viem@2.57.4"
+    "viem": "npm:viem@2.57.4",
+    "@noble/hashes/ripemd160": "npm:@noble/hashes@1.8.0/ripemd160",
+    "@noble/hashes/sha256": "npm:@noble/hashes@1.8.0/sha256",
+    "@scure/base": "npm:@scure/base@1.2.6",
+    "@scure/bip32": "npm:@scure/bip32@1.7.0"
   },
   "compilerOptions": {
     "strict": true,

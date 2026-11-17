@@ -137,7 +137,8 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
-    || (position.valuationMode === 'market' && marketPriceStale(market, now))
+    || (position.source === 'bitcoin' && olderThan(position.observedAt, now, 1))
+    || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType) : 1))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
   let investment;
@@ -231,7 +232,17 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     }
     const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, now) : null;
     if (remainder) accountItems.push(remainder);
-    if (account.valuationMode === 'account_total') {
+    if (account.kind === 'bitcoin' && !accountItems.length) {
+      accountItems.push({
+        key: `unallocated:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
+        positionId: null, instrumentId: null, instrumentKey: null, name: 'Awaiting Bitcoin sync', assetType: 'crypto',
+        category: 'crypto', assetClass: 'crypto', kind: 'unallocated', direction: 'asset', availability: 'unknown',
+        chainId: null, protocol: null, valueUsd: null, quantity: null, unitPrice: null, quoteUnitFactor: '1',
+        fxRate: '1', currency: 'USD', includedInTotal: true, includedInAllocation: true,
+        observedAt: null, priceObservedAt: null, priceKind: 'missing', source: 'market', stale: true
+      });
+    }
+    if (account.valuationMode === 'account_total' && account.source !== 'bitcoin') {
       const observation = data.observations.find(observation => observation.id === account.observationId);
       const total: ValuedItem = {
         key: `account:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,

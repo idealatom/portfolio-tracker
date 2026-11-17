@@ -27,10 +27,13 @@ test('uses the full address to color wallet icons with matching prefixes', async
   ]);
   const icons = page.locator('.account-row .wallet-icon');
   await expect(icons).toHaveCount(4);
-  await expect(icons.nth(0)).toHaveText('6A');
-  await expect(icons.nth(1)).toHaveText('6A');
+  // Accounts are listed by name, so find the two wallets that share a prefix by name.
+  const icon = (name: string) => page.locator('.account-row', { hasText: name }).locator('.wallet-icon');
+  await expect(icon('Travel wallet')).toHaveText('6A');
+  await expect(icon('Savings wallet')).toHaveText('6A');
+  const background = (name: string) => icon(name).evaluate(node => getComputedStyle(node).backgroundColor);
+  expect(await background('Travel wallet')).not.toBe(await background('Savings wallet'));
   const colors = await icons.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
-  expect(colors[0]).not.toBe(colors[1]);
   await page.screenshot({ path: testInfo.outputPath('wallet-icons.png'), fullPage: true });
   await page.reload();
   expect(await icons.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor))).toEqual(colors);
