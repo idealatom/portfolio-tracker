@@ -25,6 +25,7 @@
     /** Compact overview list: top holdings by value, without filters. */
     limit?: number;
   } = $props();
+  let mayAdd = $derived(!accountId || data.accounts.find(account => account.id === accountId)?.source === 'manual');
   let compact = $derived(limit !== undefined);
   let search = $state('');
   /** Selected asset classes (the "Asset class" filter). */
@@ -436,7 +437,7 @@
   {#if compact}
     <div class="section-heading"><h2>Top holdings</h2><div class="heading-actions">{@render tableSettings()}<a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div></div>
   {:else}
-  {#if accountId}<div class="section-heading"><h2>Account positions</h2><button class="button primary" onclick={onadd}>+ Add asset</button></div>{/if}
+  {#if accountId}<div class="section-heading"><h2>Account positions</h2>{#if mayAdd}<button class="button primary" onclick={onadd}>+ Add asset</button>{/if}</div>{/if}
   <div class="asset-toolbar" class:expanded={filtersOpen}>
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={search} placeholder="Search name, symbol or protocol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={filtersOpen} onclick={toggleFilters}>Filters{filterCount ? ` · ${filterCount}` : ''}</button>
@@ -457,7 +458,7 @@
     </div>
   </div>
   {/if}
-  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if hasPositions && hideSmall}<button class="button secondary" onclick={() => setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
+  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && hasFilters}<button class="button secondary" onclick={clearFilters}>Clear filters</button>{:else if hasPositions && hideSmall}<button class="button secondary" onclick={() => setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions && mayAdd}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
     <!-- One table for the overview and the Assets page: the overview shows the top rows by value, without filters or sorting. -->
     <div class="table-scroll asset-table"><table aria-busy={historyLoading}><thead><tr><th aria-sort={ariaSort('name')}>{@render columnHeading('name')}</th>{#each columns as column}<th class:number={column !== 'account'} class:trend-heading={column === 'change'} class:share-heading={column === 'share'} aria-sort={ariaSort(column)}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{@render columnHeading(column)}</span>{:else}{@render columnHeading(column)}{/if}</th>{/each}</tr></thead><tbody>

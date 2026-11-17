@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
+  import { BITCOIN_SYNC_INTERVAL_MS, bitcoinFormatLabels } from '#lib/domain/bitcoin.ts';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import { accountsWithSameName, canSyncWallet, checksumAddress, DEBANK_SYNC_LIMIT, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
@@ -10,7 +11,7 @@
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
   import { accountLabels, compareAmounts, compareKnown, compareNames, dateTime, estimateMoney, knownTime } from './display';
-  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onsyncchange, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onsyncchange: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
+  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onsyncchange, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: (kind?: Account['kind']) => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onsyncchange: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
   let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
   let syncing = $state<string | null>(null);
@@ -32,12 +33,14 @@
     const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed);
     const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
     const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-    return { account, value, positions, observations, updated };
+    // The value the list shows: archived accounts and Bitcoin wallets with unvalued holdings show none.
+    const shownValue = account.archived || (account.kind === 'bitcoin' && value?.missingCount) ? null : value?.valueUsd ?? null;
+    return { account, value, shownValue, positions, observations, updated };
   }).sort((a, b) => {
     // Unvalued accounts, archived ones (shown as "Archived") and accounts never observed stay last either way.
     const order = sortColumn === 'name' ? compareNames(a.account.name, b.account.name) * (descending ? -1 : 1)
       : sortColumn === 'type' ? compareNames(accountLabels[a.account.kind], accountLabels[b.account.kind]) * (descending ? -1 : 1)
-      : sortColumn === 'value' ? compareAmounts(a.account.archived ? null : a.value?.valueUsd, b.account.archived ? null : b.value?.valueUsd, descending)
+      : sortColumn === 'value' ? compareAmounts(a.shownValue, b.shownValue, descending)
       : compareKnown(knownTime(a.updated), knownTime(b.updated), (left, right) => left - right, descending);
     return order || compareNames(a.account.name, b.account.name) || a.account.id.localeCompare(b.account.id);
   }));
@@ -98,7 +101,10 @@
       <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts{archivedCount ? ` (${archivedCount})` : ''}</label>
       {#if hasDeBank}<small aria-live="polite">{syncingCount} of {DEBANK_SYNC_LIMIT} DeBank sync slots in use</small>{/if}
     </div>
-    <button class="button primary" onclick={() => onadd()}>+ Add account</button>
+    <div class="inline-actions account-add-actions">
+      <button class="button secondary" onclick={() => onadd('bitcoin')}>Add Bitcoin wallet</button>
+      <button class="button primary" onclick={() => onadd()}>+ Add account</button>
+    </div>
   </div>
   {#if accounts.length}
     <div class="accounts-list">
@@ -106,13 +112,14 @@
       <table aria-label="Accounts" class="accounts-table">
         <thead><tr><th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th><th scope="col" aria-sort={ariaSort('type')}>{@render sortHeading('type')}</th><th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th><th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
         {#each accounts as { account, value, positions, observations, updated } (account.id)}
-          {@const lastSync = observations.find((item) => item.source === 'debank')}
+          {@const lastSync = observations.find((item) => item.source === account.source && account.source !== 'manual')}
           {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
           {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
           {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
           {@const retryAfter = deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
           {@const unitemized = unitemizedRemainder(valuation, account.id)}
           {@const syncEnabled = canSyncWallet(account)}
+          {@const syncsBalances = syncEnabled || (account.source === 'bitcoin' && !account.archived)}
           {@const sameNames = accountsWithSameName(account, data.accounts)}
           {@const syncStatus = account.archived ? 'Archived' : account.syncPaused ? 'Sync paused' : syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? unitemized ? 'Partial breakdown' : 'Last sync successful' : 'Awaiting first sync'}
           {@const detailsOpen = expanded.includes(account.id)}
@@ -125,10 +132,10 @@
                 {:else if account.syncPaused && !account.archived}<small class="account-warning">DeBank sync paused</small>{/if}
               </td>
               <td class="value-cell">
-                <strong>{account.archived ? 'Archived' : estimateMoney(value?.valueUsd ?? null, value)}</strong>
+                <strong>{account.archived ? 'Archived' : estimateMoney(account.kind === 'bitcoin' && value?.missingCount ? null : value?.valueUsd ?? null, value)}</strong>
                 {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
-                {#if account.stale}<small class="account-warning">Stale value</small>{/if}
-                {#if syncEnabled && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
+                {#if account.stale || (account.kind === 'bitcoin' && !!account.totalObservedAt && Date.now() - Date.parse(account.totalObservedAt) > BITCOIN_SYNC_INTERVAL_MS)}<small class="account-warning">Stale value</small>{/if}
+                {#if syncsBalances && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
                 {:else if !account.archived && unitemized}<small class="account-warning">Partial breakdown</small>{/if}
               </td>
               <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
@@ -149,10 +156,18 @@
                     {/if}
                     {#if sameNames.length}<p>Same name as {sameNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. Compare the account details before deleting anything.</p>{/if}
                     <p>Last observation: {dateTime(updated, data.settings)}</p>
-                    {#if account.source === 'debank'}
+                    {#if account.source === 'bitcoin'}
+                      <p>Confirmed BTC on Bitcoin mainnet · scans receive and change addresses</p>
+                      {#if account.bitcoinScanMode === 'auto' && lastSync}
+                        <p>{lastSync.bitcoinFormats?.length ? `Activity found: ${lastSync.bitcoinFormats.map(format => bitcoinFormatLabels[format]).join(', ')}` : 'No confirmed activity found within the scan gap'}</p>
+                      {:else if account.bitcoinScanMode && account.bitcoinScanMode !== 'auto'}
+                        <p>{bitcoinFormatLabels[account.bitcoinScanMode]}</p>
+                      {/if}
+                    {/if}
+                    {#if account.source !== 'manual'}
                       <div class="sync-status" aria-live="polite">
-                        <span class="status-badge" class:warning={syncEnabled && (!!sourceError || !!deferred)}>{syncStatus}</span>
-                        {#if syncEnabled && syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: 'debank', code: sourceError.code })}</small>{/if}
+                        <span class="status-badge" class:warning={syncsBalances && (!!sourceError || !!deferred)}>{syncStatus}</span>
+                        {#if syncsBalances && syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: account.source, code: sourceError.code })}</small>{/if}
                         <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
                         {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
                         {#if syncEnabled && retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
@@ -162,7 +177,7 @@
                   </div>
                   <div class="inline-actions account-detail-actions">
                     <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
-                    {#if syncEnabled}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => sync(account.id)}>{syncing === account.id ? 'Syncing…' : 'Sync DeBank'}</button>
+                    {#if syncsBalances}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => sync(account.id)}>{syncing === account.id ? 'Syncing…' : account.source === 'bitcoin' ? 'Sync Bitcoin' : 'Sync DeBank'}</button>
                     {:else if account.kind === 'evm' && account.source === 'manual' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>Confirm value manually</button>{/if}
                     {#if account.source === 'debank' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => run(() => onsyncchange(account))}>{account.syncPaused ? 'Resume sync' : 'Pause sync'}</button>{/if}
                     <button class="button text small" onclick={() => confirming = { id: account.id, action: 'archive' }}>{account.archived ? 'Restore' : 'Archive'}</button>
@@ -222,7 +237,8 @@
   }
   @media (max-width: 700px) {
     .mobile-account-sort { display: flex; }
-    .accounts-toolbar { gap: 10px; }
+    .accounts-toolbar { gap: 10px; flex-wrap: wrap; }
+    .account-add-actions { flex-wrap: wrap; }
     .accounts-toolbar .check-label { max-width: 150px; }
     .accounts-table, tbody { display: block; }
     thead { display: none; }
