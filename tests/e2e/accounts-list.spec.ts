@@ -83,6 +83,9 @@ test('adds an xpub wallet in automatic mode and shows when its balance is pendin
   const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Cold storage', exact: true }) });
   await expect(row).toContainText('Awaiting first sync');
   await expect(row).not.toContainText('$0.00');
+  const icon = row.locator('.account-name img');
+  await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
+  await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Details for Cold storage' }).click();
   await expect(page.getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
   await expect(page.getByText(xpub, { exact: true })).toHaveCount(0);
