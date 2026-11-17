@@ -47,8 +47,8 @@ After startup, sign in, compare account and position counts, spot-check historic
 ## Copy an existing portfolio without changing the source
 
 1. At the source, open **Settings → Backup & import → Download JSON**. Save an untouched copy of the export in private storage. Record the source account and position counts and a few historical dates to compare.
-2. Start the destination instance and sign in to a fresh, empty portfolio. Under **Settings → Backup & import**, select the source JSON file. Preview it and confirm that validation succeeds and the account, position and snapshot counts are as expected.
+2. Start a destination release that understands the source account and position types, including Bitcoin and Binance if present in the export. Sign in to a fresh, empty portfolio. Under **Settings → Backup & import**, select the source JSON file. Preview it and confirm that validation succeeds and the account, position and snapshot counts are as expected.
 3. Confirm the import once. Check account names, balances, positions and snapshots against the source. The destination assigns its own ownership and record IDs. Live quotes may differ as providers refresh them.
 4. Take a database backup of the new instance once verified. Keep the original account and JSON export. If you need another independent instance, repeat the import there from the same preserved file.
 
-JSON transfers portfolio records, not login credentials, invitations or MCP access tokens. Create the new login and issue any new MCP tokens on the destination. If an export exceeds the app's 64 MiB limit or preview reports an incompatibility, leave the source and destination in place and resolve the issue before retrying.
+JSON transfers portfolio records. Login credentials, invitations, MCP access tokens and provider credentials stay on the source instance. Create the new login and issue any new MCP tokens on the destination. If an export exceeds the app's 64 MiB limit or preview reports an incompatibility, leave the source and destination in place and resolve the issue before retrying.

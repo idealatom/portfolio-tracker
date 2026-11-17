@@ -46,4 +46,6 @@ Before updating, take a [database backup](self-hosted-backup.md). Check out the 
 
 Yahoo Finance, DefiLlama and FX providers still need outbound internet. DeBank is optional and continues to use Cloudflare Browser Rendering. Enable it only after verifying the provider, with `DEBANK_IMPORT_VERIFIED=true`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_BROWSER_TOKEN` in the server's `.env`.
 
+On releases that include Bitcoin wallet tracking, set `BITCOIN_ESPLORA_URL` to use your own Esplora endpoint. On releases that include Binance balance sync, set `PORTFOLIO_BINANCE_OWNER_ID` to the account owner's Portfolio Tracker UUID and set `PORTFOLIO_BINANCE_API_KEY` and `PORTFOLIO_BINANCE_SECRET` to a read-only Binance HMAC key. Set these values in the server's private `.env`, then run `docker compose up -d api` to recreate the API container with the new settings.
+
 See [backup, recovery and portfolio transfer](self-hosted-backup.md).
