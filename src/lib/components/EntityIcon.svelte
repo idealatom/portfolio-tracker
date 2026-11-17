@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { Instrument } from '#lib/domain/types.ts';
   import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '#lib/shared/icon-origins.ts';
+  import type { IconFallback } from './display';
   import { nativeTokens, networkIcons, tokenIcons } from './icons';
 
-  /** A chosen website's favicon comes first, then the automatic logo, then initials. */
-  let { label, url, website, chainId, instrument }: { label: string; url?: string | null; website?: string | null; chainId?: string | null; instrument?: Instrument } = $props();
+  /** A chosen website's favicon comes first, then the automatic logo, then the fallback (such as a wallet's address icon) or initials. */
+  let { label, url, website, chainId, instrument, fallback }: { label: string; url?: string | null; website?: string | null; chainId?: string | null; instrument?: Instrument; fallback?: IconFallback | null } = $props();
   let failed = $state<string[]>([]);
   let light = $state<string[]>([]);
   const logoService = 'https://images.financialmodelingprep.com/';
@@ -21,7 +22,7 @@
   });
   let source = $derived(sources.find((url) => !failed.includes(url)));
   // Numeric tickers such as 688801.SS make poor initials; use the first letters of the name instead.
-  let initials = $derived((/^[a-z]/i.test(label) ? label : label.replace(/^[^a-z]+/i, '') || label).slice(0, 2).toUpperCase());
+  let initials = $derived(fallback?.text ?? (/^[a-z]/i.test(label) ? label : label.replace(/^[^a-z]+/i, '') || label).slice(0, 2).toUpperCase());
 
   /** True for a mostly white logo on a transparent background, which disappears on the light icon chip. */
   function lightLogo(image: HTMLImageElement) {
@@ -51,7 +52,7 @@
   }
 </script>
 
-<span class="entity-icon" class:light-logo={!!source && light.includes(source)} aria-hidden="true">
+<span class="entity-icon" class:light-logo={!!source && light.includes(source)} class:wallet-icon={!source && !!fallback} style:background={source ? undefined : fallback?.color} aria-hidden="true">
   {#if source}<img src={source} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" crossorigin={source.startsWith(logoService) ? 'anonymous' : undefined}
     onload={(event) => loaded(event.currentTarget as HTMLImageElement)}
     onerror={() => { if (source) failed = [...failed, source]; }} />

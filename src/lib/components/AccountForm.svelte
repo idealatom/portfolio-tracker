@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { accountWithAddress, accountsWithSameName, canSyncWallet, DEBANK_SYNC_LIMIT, duplicateAddressMessage, evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
-  import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay } from './display';
+  import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   let { account, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
@@ -73,7 +73,7 @@
       {/if}
     {/if}
   {/if}
-  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />
+  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} fallback={draft.kind === 'evm' ? walletIcon(draft.address) : null} />
   {#if changingMode}
     <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
