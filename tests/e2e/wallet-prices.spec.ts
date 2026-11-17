@@ -62,7 +62,8 @@ test('shows a bundled Bitcoin logo for the DefiLlama instrument used by Bitcoin 
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
-  const bitcoin = page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'Bitcoin' });
+  // On phones the icon sits beside the title button, inside the row.
+  const bitcoin = page.locator('.asset-name-button:visible, .mobile-asset:visible').filter({ hasText: 'Bitcoin' });
   const icon = bitcoin.locator('.asset-icon img');
   await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
   await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
