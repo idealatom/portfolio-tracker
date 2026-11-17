@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Decimal from 'decimal.js';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import { checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
@@ -14,10 +15,43 @@
   let expanded = $state<string[]>([]);
   let refresh = $derived(refreshRuns[0]);
   let accountValues = $derived(groupValuation(valuation, 'account'));
-  let accounts = $derived(data.accounts.filter((account) => archived || !account.archived));
+  const labels = { name: 'Name', type: 'Type', value: 'Value (USD)', updated: 'Updated' };
+  type SortColumn = keyof typeof labels;
+  let sortColumn = $state<SortColumn>('name');
+  let descending = $state(false);
+  let accounts = $derived(data.accounts.filter((account) => archived || !account.archived).map(account => {
+    const value = accountValues.find(item => item.key === account.id);
+    const positions = data.positions.filter(position => position.accountId === account.id && !position.closed);
+    const observations = data.observations.filter(item => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
+    const updated = account.valuationMode === 'account_total' ? observations.find(item => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map(position => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    return { account, value, positions, observations, updated };
+  }).sort((a, b) => {
+    let comparison = 0;
+    if (sortColumn === 'name' || sortColumn === 'type') {
+      const left = sortColumn === 'name' ? a.account.name : accountLabels[a.account.kind];
+      const right = sortColumn === 'name' ? b.account.name : accountLabels[b.account.kind];
+      comparison = left.localeCompare(right, 'en', { sensitivity: 'base', numeric: true }) * (descending ? -1 : 1);
+    } else {
+      const left = sortColumn === 'value' ? (a.account.archived ? null : a.value?.valueUsd) : a.updated;
+      const right = sortColumn === 'value' ? (b.account.archived ? null : b.value?.valueUsd) : b.updated;
+      const leftValid = left != null && (sortColumn !== 'updated' || Number.isFinite(Date.parse(left)));
+      const rightValid = right != null && (sortColumn !== 'updated' || Number.isFinite(Date.parse(right)));
+      comparison = !leftValid ? (rightValid ? 1 : 0) : !rightValid ? -1 : (sortColumn === 'value' ? new Decimal(left!).cmp(right!) : Date.parse(left!) - Date.parse(right!)) * (descending ? -1 : 1);
+    }
+    return comparison || a.account.name.localeCompare(b.account.name, 'en', { sensitivity: 'base', numeric: true }) || a.account.id.localeCompare(b.account.id);
+  }));
+  function sortBy(column: SortColumn) {
+    descending = sortColumn === column ? !descending : column === 'value' || column === 'updated';
+    sortColumn = column;
+  }
+  const ariaSort = (column: SortColumn) => sortColumn === column ? descending ? 'descending' : 'ascending' : 'none';
   async function run(action: () => Promise<void>) { try { await action(); } catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' }); } }
   async function sync(id: string) { syncing = id; await run(() => onrefresh(id)); syncing = null; }
 </script>
+
+{#snippet sortHeading(column: SortColumn)}
+  <button class="table-sort" aria-pressed={sortColumn === column} title={sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : 'Sort by ' + labels[column]} onclick={() => sortBy(column)}>{labels[column]}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
+{/snippet}
 
 <section aria-label="Accounts">
   <div class="accounts-toolbar">
@@ -25,15 +59,12 @@
     <button class="button primary" onclick={() => onadd()}>+ Add account</button>
   </div>
   {#if accounts.length}
+    <div class="mobile-account-sort" aria-label="Sort accounts">{#each Object.keys(labels) as column}{@render sortHeading(column as SortColumn)}{/each}</div>
     <div class="accounts-list">
       <table aria-label="Accounts" class="accounts-table">
-        <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col" class="value-cell">Value (USD)</th><th scope="col">Updated</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
-        {#each accounts as account (account.id)}
-          {@const value = accountValues.find((item) => item.key === account.id)}
-          {@const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed)}
-          {@const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt))}
+        <thead><tr><th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th><th scope="col" aria-sort={ariaSort('type')}>{@render sortHeading('type')}</th><th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th><th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
+        {#each accounts as { account, value, positions, observations, updated } (account.id)}
           {@const lastSync = observations.find((item) => item.source === 'debank')}
-          {@const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0]}
           {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
           {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
           {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
@@ -102,6 +133,7 @@
 </section>
 
 <style>
+  .mobile-account-sort { display: none; }
   .accounts-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   .accounts-toolbar .check-label { color: var(--muted); font-size: 11px; }
   .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -135,6 +167,7 @@
     .account-detail-actions { justify-content: flex-start; }
   }
   @media (max-width: 700px) {
+    .mobile-account-sort { display: flex; gap: 16px; overflow-x: auto; }
     .accounts-toolbar { gap: 10px; }
     .accounts-toolbar .check-label { max-width: 150px; }
     .accounts-table, tbody { display: block; }

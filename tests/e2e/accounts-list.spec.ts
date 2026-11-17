@@ -68,3 +68,34 @@ test('deletes an archived wallet for good after confirmation and keeps the other
   expect(saved.accounts.map((account) => account.id)).toEqual([bank.id]);
   expect(saved.positions).toEqual([]);
 });
+
+test('sorts accounts by each displayed column and keeps unavailable values last', async ({ page }) => {
+  await page.goto('/accounts');
+  await page.evaluate(() => {
+    const base = { ownerId: 'owner', address: null, observationId: null, detailComplete: false, stale: false, version: 1 };
+    const saved = { version: 1, state: { accounts: [] as unknown[], positions: [] as unknown[], observations: [] as unknown[], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } } };
+    saved.state.accounts = [
+      { ...base, id: 'a', name: 'Zebra', kind: 'bank', valuationMode: 'account_total', totalValueUsd: '9', totalObservedAt: '2026-01-01T00:00:00Z', source: 'manual', archived: false },
+      { ...base, id: 'b', name: 'Alpha', kind: 'broker', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: '2026-02-01T00:00:00Z', source: 'manual', archived: false },
+      { ...base, id: 'c', name: 'Missing', kind: 'bank', valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: null, archived: false }
+    ];
+    saved.state.positions = []; saved.state.observations = [];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const names = page.locator('.account-row .name-cell .account-name > span:last-child');
+  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
+  await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await sort('Name');
+  await expect(names).toHaveText(['Zebra', 'Missing', 'Alpha']);
+  await sort('Type');
+  await expect(names).toHaveText(['Missing', 'Zebra', 'Alpha']);
+  await sort('Value (USD)');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await sort('Value (USD)');
+  await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await sort('Updated');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await sort('Updated');
+  await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+});
