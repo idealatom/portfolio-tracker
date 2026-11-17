@@ -1,25 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { createHandler, type ServerConfig, type StoredPortfolio } from '../../src/lib/server/api.ts';
+import { type ServerConfig, type StoredPortfolio } from '../../src/lib/server/api.ts';
 import { createSnapshot, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
 import type { Account } from '../../src/lib/domain/types.ts';
+import { PASSWORD, SESSION, stubHandler } from './support.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const accountId = '22222222-2222-4222-8222-222222222222';
-const config = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public-key', serviceRoleKey: 'private-key', allowedOrigin: 'https://portfolio.example', cronSecret: 'server-cron-secret' };
-const empty = (): StoredPortfolio => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 0, profile: { id: owner, active: true, operator: false } });
+const config = { password: PASSWORD };
+const empty = (): StoredPortfolio => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 0 });
 const account = (): Account => ({ id: accountId, ownerId: owner, name: 'Savings', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 0 });
 
-function harness(state = empty(), options: { active?: boolean; replayAction?: string; authStatus?: number; activationError?: string; config?: ServerConfig; rpc?: (name: string, body: Record<string, unknown>) => Response | undefined } = {}) {
+function harness(state = empty(), options: { signedIn?: boolean; replayAction?: string; config?: ServerConfig; rpc?: (name: string, body: Record<string, unknown>) => Response | undefined } = {}) {
   const writes: { name: string; body: Record<string, unknown> }[] = [];
-  const handler = createHandler(options.config ?? config, async (input, init) => {
+  const handler = stubHandler(options.config ?? config, async (input, init) => {
     const url = String(input);
-    if (url.endsWith('/auth/v1/user')) return Response.json({ id: owner }, { status: options.authStatus ?? 200 });
     const name = url.split('/').at(-1)!;
     const body = JSON.parse(String(init?.body ?? '{}'));
     const response = options.rpc?.(name, body);
     if (response) return response;
-    if (name === 'redeem_invitation' && options.activationError) return Response.json({ message: options.activationError }, { status: 400 });
-    if (name === 'get_profile') return Response.json({ activated: options.active ?? true, isOperator: false });
+    if (name === 'resolve_session') return Response.json(options.signedIn === false ? null : { ownerId: owner });
+    if (name === 'create_session') { writes.push({ name, body }); return Response.json({ ownerId: owner }); }
     if (name === 'get_portfolio') return Response.json(state);
     if (name === 'get_refresh_status') return Response.json(null);
     if (name === 'get_history_status') return Response.json({ snapshots: state.snapshots.length > 0, holdings: state.snapshots.some((snapshot) => snapshot.totalCount > 0) });
@@ -27,14 +27,14 @@ function harness(state = empty(), options: { active?: boolean; replayAction?: st
     writes.push({ name, body });
     return Response.json({ version: 1, snapshotId: 'snapshot' });
   });
-  const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization: 'Bearer user-token', 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }));
+  const call = (body: unknown, headers: Record<string, string> = {}) => handler(new Request('https://edge.example', { method: 'POST', headers: { cookie: SESSION.cookie, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }));
   return { call, writes, handler };
 }
 
 describe('authenticated portfolio endpoint', () => {
   it('rejects anonymous and unauthorized origins before database access', async () => {
     const { handler, call, writes } = harness();
-    expect((await handler(new Request('https://edge.example', { method: 'POST', body: '{}' }))).status).toBe(401);
+    expect((await handler(new Request('https://edge.example', { method: 'POST', body: '{"action":"read"}' }))).status).toBe(401);
     expect((await call({ action: 'read' }, { origin: 'https://attacker.example' })).status).toBe(403);
     expect(writes).toHaveLength(0);
   });
@@ -91,12 +91,6 @@ describe('authenticated portfolio endpoint', () => {
     expect((writes[0].body.p_state as StoredPortfolio).accounts).toEqual([{ ...wallet, name: 'Renamed wallet', version: 2 }]);
   });
 
-  it('does not issue invitations to ordinary users', async () => {
-    const { call, writes } = harness();
-    expect((await call({ action: 'create_invitation' })).status).toBe(403);
-    expect(writes).toHaveLength(0);
-  });
-
   it('keeps an invalid input from reaching mutation RPCs', async () => {
     const { call, writes } = harness();
     expect((await call({ action: 'save_account', account: { ...account(), name: '' }, expectedVersion: 0, idempotencyKey: 'invalid' })).status).toBe(422);
@@ -117,10 +111,9 @@ describe('authenticated portfolio endpoint', () => {
     let committed = false;
     let writes = 0;
     const saved = { ...empty(), version: 1, accounts: [{ ...account(), version: 1 }] };
-    const handler = createHandler(config, async (input) => {
+    const handler = stubHandler(config, async (input) => {
       const name = String(input).split('/').at(-1);
-      if (name === 'user') return Response.json({ id: owner });
-      if (name === 'get_profile') return Response.json({ activated: true, isOperator: false });
+      if (name === 'resolve_session') return Response.json({ ownerId: owner });
       if (name === 'get_refresh_status') return Response.json(null);
       if (name === 'get_history_status') return Response.json({ snapshots: false, holdings: false });
       if (name === 'get_portfolio' || name === 'get_operation_result') {
@@ -133,7 +126,7 @@ describe('authenticated portfolio endpoint', () => {
       return Response.json({ version: 1 });
     });
     const response = await handler(new Request('https://edge.example', {
-      method: 'POST', headers: { authorization: 'Bearer user-token' },
+      method: 'POST', headers: { cookie: SESSION.cookie },
       body: JSON.stringify({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'concurrent-duplicate' })
     }));
     expect(response.status).toBe(200);
@@ -196,7 +189,7 @@ describe('authenticated portfolio endpoint', () => {
         if (name === 'get_portfolio') throw new TypeError('boom');
         return undefined;
       } });
-      const response = await handler(new Request('https://edge.example/functions/v1/portfolio-api/mcp', { method: 'POST', headers: { authorization: `Bearer ptk_${'a'.repeat(64)}`, 'content-type': 'application/json', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_portfolio', arguments: {} } }) }));
+      const response = await handler(new Request('https://portfolio.example/mcp', { method: 'POST', headers: { authorization: `Bearer ptk_${'a'.repeat(64)}`, 'content-type': 'application/json', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_portfolio', arguments: {} } }) }));
       const { result } = await response.json();
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toMatch(/^Something went wrong on the server \(reference [\da-f]{8}\)\. Call get_portfolio/);
@@ -209,18 +202,19 @@ describe('authenticated portfolio endpoint', () => {
     expect(writes).toHaveLength(0);
   });
 
-  it('keeps an uninvited OAuth user away from portfolio data', async () => {
-    const { call, writes } = harness(empty(), { active: false });
-    const response = await call({ action: 'read' });
-    expect(await response.json()).toMatchObject({ state: null, profile: { active: false } });
-    expect((await call({ action: 'export_json' })).status).toBe(403);
+  it('keeps a browser without a valid session away from portfolio data', async () => {
+    const { call, writes } = harness(empty(), { signedIn: false });
+    for (const action of ['read', 'export_json', 'sign_out_everywhere']) {
+      const response = await call({ action });
+      expect(response.status).toBe(401);
+      expect((await response.json()).error.code).toBe('UNAUTHORIZED');
+    }
     expect(writes).toHaveLength(0);
   });
 
-  it('rejects an invalid JWT and a public key posing as the scheduler secret', async () => {
-    const { call, writes } = harness(empty(), { authStatus: 401 });
-    expect((await call({ action: 'read' })).status).toBe(401);
-    expect((await call({ action: 'cron' }, { 'x-cron-secret': config.anonKey })).status).toBe(401);
+  it('does not offer the scheduled refresh as an action', async () => {
+    const { call, writes } = harness();
+    expect((await call({ action: 'cron' })).status).toBe(400);
     expect(writes).toHaveLength(0);
   });
 
@@ -247,13 +241,6 @@ describe('authenticated portfolio endpoint', () => {
     expect(data.quotes).toContainEqual(expect.objectContaining({ currency: 'EUR', price: '1.25' }));
     expect(writes.find((write) => write.name === 'commit_portfolio')?.body.p_snapshot).toMatchObject({ reason: 'refresh' });
     expect(writes.find((write) => write.name === 'finish_refresh')?.body).toMatchObject({ p_status: 'success', p_errors: [] });
-  });
-
-  it('continues to reject an unexpected empty HTTP 200 database response', async () => {
-    const { call } = harness(empty(), { rpc: (name) => name === 'get_portfolio' ? new Response(null, { status: 200 }) : undefined });
-    const response = await call({ action: 'read' });
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_UNAVAILABLE' } });
   });
 
   it('keeps persisted wallet results in an app-open refresh response', async () => {
@@ -288,13 +275,6 @@ describe('authenticated portfolio endpoint', () => {
     expect(commit?.p_snapshot).toMatchObject({ valueUsd: '0', reason: 'refresh' });
     expect(commit?.p_observations).toEqual([expect.objectContaining({ accountId, source: 'debank', totalValueUsd: '0' })]);
     expect(writes.find((write) => write.name === 'finish_refresh')?.body).toMatchObject({ p_status: 'success', p_errors: [] });
-  });
-
-  it.each(['REGISTRATIONS_PAUSED', 'USER_LIMIT_REACHED'])('reports %s as a capacity decision instead of a generic server outage', async (code) => {
-    const { call } = harness(empty(), { active: false, activationError: code });
-    const result = await call({ action: 'activate_invitation', token: 'a'.repeat(64) });
-    expect(result.status).toBe(409);
-    expect((await result.json()).error.code).toBe(code);
   });
 });
 
@@ -374,7 +354,6 @@ describe('bounded portfolio export', () => {
 
   it.each([['canonical backup metadata', 1], ['restore request envelope', -128]] as const)('includes %s in the restorable size limit', async (_label, overflow) => {
     const data = empty();
-    delete data.profile;
     data.accounts = [{ ...account(), version: 1 }];
     data.positions = [{ id: crypto.randomUUID(), ownerId: owner, accountId, instrumentId: null, name: 'USD cash', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-01T00:00:00.000Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 }];
     const encoder = new TextEncoder();
@@ -454,7 +433,7 @@ describe('the app\'s current state', () => {
     const body = await (await call({ action: 'read' })).json();
     expect(body.state.snapshots).toEqual([]);
     expect(body.state.accounts).toHaveLength(1);
-    expect(body).toMatchObject({ version: 0, history: { snapshots: true, holdings: false }, profile: { id: owner, active: true }, refresh: { runId: 'run-1' }, tag: expect.stringMatching(/^[\da-f]{64}$/) });
+    expect(body).toMatchObject({ version: 0, history: { snapshots: true, holdings: false }, profile: { id: owner }, refresh: { runId: 'run-1' }, tag: expect.stringMatching(/^[\da-f]{64}$/) });
     expect(log.filter((entry) => entry.event === 'start' && entry.name === 'get_portfolio').map((entry) => entry.body)).toEqual([{ p_owner_id: owner, ...NO_HISTORY }]);
   });
 
@@ -473,22 +452,22 @@ describe('the app\'s current state', () => {
     expect(await (await call({ action: 'read', known: 'some-other-tag' })).json()).toMatchObject({ state: { settings: { timezone: 'Asia/Bangkok' } }, tag: changed.tag });
   });
 
-  it('reads the state, refresh status and history status in parallel, with the profile read once', async () => {
+  it('reads the state, refresh status and history status in parallel, with the session read once', async () => {
     const { call, log } = ranged();
     await call({ action: 'read' });
     const reads = ['get_portfolio', 'get_refresh_status', 'get_history_status'];
     const firstEnd = log.findIndex((entry) => entry.event === 'end');
     expect(log.slice(0, firstEnd).filter((entry) => reads.includes(entry.name)).map((entry) => entry.name).sort()).toEqual([...reads].sort());
-    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'get_profile')).toHaveLength(1);
+    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'resolve_session')).toHaveLength(1);
   });
 
-  it('still reads a chart\'s range with its history, without reading the profile again', async () => {
+  it('still reads a chart\'s range with its history, with the session read once', async () => {
     const { call, log } = ranged();
     const from = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const body = await (await call({ action: 'read', from })).json();
     expect(body.state.snapshots).toHaveLength(1);
     expect(body).not.toHaveProperty('tag');
-    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'get_profile')).toHaveLength(1);
+    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'resolve_session')).toHaveLength(1);
     expect(log.find((entry) => entry.name === 'get_portfolio')!.body).toEqual({ p_owner_id: owner, p_history_from: from });
   });
 
@@ -518,7 +497,7 @@ describe('change-column history', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ snapshots, prices });
     const range = { p_owner_id: owner, p_from: '2026-10-13T00:00:00.000Z' };
-    expect(calls.filter(entry => entry.name !== 'get_profile')).toEqual([{ name: 'get_position_history', body: range }, { name: 'get_price_history', body: range }]);
+    expect(calls.filter(entry => entry.name !== 'resolve_session')).toEqual([{ name: 'get_position_history', body: range }, { name: 'get_price_history', body: range }]);
   });
 
   it('rejects a missing or malformed start before reading', async () => {
@@ -529,6 +508,58 @@ describe('change-column history', () => {
       expect(response.status).toBe(400);
       expect((await response.json()).error.code).toBe('INVALID_REQUEST');
     }
-    expect(calls.filter(name => name !== 'get_profile')).toEqual([]);
+    expect(calls.filter(name => name !== 'resolve_session')).toEqual([]);
+  });
+});
+
+describe('password sign-in', () => {
+  const signIn = (call: ReturnType<typeof harness>['call'], password: unknown) => call({ action: 'sign_in', password }, { cookie: '' });
+
+  it('opens a session with the password and keeps its token in a cookie scripts cannot read', async () => {
+    const { call, writes } = harness();
+    const response = await signIn(call, PASSWORD);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ state: { accounts: [] }, profile: { id: owner } });
+    const cookie = response.headers.get('set-cookie')!;
+    expect(cookie).toMatch(/^portfolio_session=[\da-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=7776000; Secure$/);
+    const session = writes.find(write => write.name === 'create_session')!;
+    // The database holds a hash, never the token the browser sends.
+    expect(session.body.p_token_hash).toMatch(/^[\da-f]{64}$/);
+    expect(cookie).not.toContain(session.body.p_token_hash as string);
+  });
+
+  it('does not mark the cookie secure on a plain local address', async () => {
+    const { handler } = harness();
+    const response = await handler(new Request('http://localhost:3000/api', { method: 'POST', body: JSON.stringify({ action: 'sign_in', password: PASSWORD }) }));
+    expect(response.headers.get('set-cookie')).not.toContain('Secure');
+  });
+
+  it('refuses a wrong password and pauses sign-in after repeated failures, the right password included', async () => {
+    const { call, writes } = harness();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const response = await signIn(call, attempt % 2 ? 'wrong password' : undefined);
+      expect(response.status).toBe(401);
+      expect((await response.json()).error.code).toBe('WRONG_PASSWORD');
+      expect(response.headers.get('set-cookie')).toBeNull();
+    }
+    const paused = await signIn(call, PASSWORD);
+    expect(paused.status).toBe(429);
+    expect(Number(paused.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await paused.json()).error.code).toBe('TOO_MANY_ATTEMPTS');
+    expect(writes).toHaveLength(0);
+  });
+
+  it('ends this session on sign out and every session on request', async () => {
+    const { call, writes } = harness();
+    const out = await call({ action: 'sign_out' });
+    expect(out.headers.get('set-cookie')).toMatch(/^portfolio_session=; .*Max-Age=0/);
+    expect(writes.map(write => write.name)).toEqual(['end_session']);
+    const everywhere = await call({ action: 'sign_out_everywhere' });
+    expect(everywhere.status).toBe(200);
+    expect(writes.map(write => write.name)).toEqual(['end_session', 'end_all_sessions']);
+  });
+
+  it('refuses to start with a short password', () => {
+    expect(() => stubHandler({ password: 'short' }, async () => Response.json(null))).toThrow(/at least 12 characters/);
   });
 });

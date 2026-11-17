@@ -3,33 +3,38 @@ import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, EVM_LIMIT_MESSAGE, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
+import type { Database } from './database.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
 import { SourceError } from './sources.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, WRITE_TOOLS, type AgentAccess, type AgentBackend } from './agent-tools.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 
 export interface ServerConfig {
-  supabaseUrl: string;
-  anonKey: string;
-  serviceRoleKey: string;
-  allowedOrigin: string;
-  cronSecret: string;
+  /** The one password that opens this instance's portfolio in a browser. */
+  password: string;
   cloudflareAccountId?: string;
   cloudflareApiToken?: string;
   debankImportVerified?: boolean;
   bitcoinEsploraUrl?: string;
 }
 
-export type Rpc = <T = unknown>(name: string, params?: Record<string, unknown>) => Promise<T>;
-export type StoredPortfolio = PortfolioData & { version: number; profile?: { id: string; active: boolean; operator: boolean } };
+export type Rpc = Database;
+export type StoredPortfolio = PortfolioData & { version: number };
 /** Who is calling: the signed-in web app, or the owner's AI agent holding a personal access token. */
 type Caller = { kind: 'session' } | { kind: 'agent'; access: AgentAccess };
-type Access = { activated: boolean; isOperator: boolean };
+/** The server's request handler, plus the scheduled refresh that the process runs on a timer. */
+export type PortfolioHandler = ((request: Request) => Promise<Response>) & { cron(): Promise<Record<string, unknown>> };
 
-/** Actions an agent token may run; managing tokens, invitations and restores stays with the signed-in app. */
+export const MIN_PASSWORD_LENGTH = 12;
+export const SESSION_COOKIE = 'portfolio_session';
+const SESSION_SECONDS = 90 * 86_400;
+/** Wrong passwords allowed in a row before sign-in pauses; each further one doubles the pause, up to 15 minutes. */
+const FREE_ATTEMPTS = 5;
+
+/** Actions an agent token may run; managing tokens, sessions and restores stays with the signed-in app. */
 const agentReads = new Set(['read', 'search_stocks', 'export_csv', 'export_json', 'preview_csv']);
 const agentWrites = new Set(['stock_quote', 'refresh', 'save_account', 'archive_account', 'delete_account', 'save_position', 'close_position', 'confirm_position', 'save_settings', 'import_csv']);
-/** `…/portfolio-api/mcp`, optionally followed by the access token for clients that accept only a URL. */
+/** `…/mcp`, optionally followed by the access token for clients that accept only a URL. */
 const MCP_PATH = /\/mcp(?:\/([^/]+))?\/?$/;
 const AGENT_TOKEN = /^ptk_[\da-f]{64}$/;
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -50,31 +55,24 @@ const stockFailures: Record<string, [number, string]> = {
 const failureReference = () => crypto.randomUUID().slice(0, 8);
 /** Agent wording for errors whose app message tells a person to reload or use a screen. */
 const agentMessages: Record<string, string> = {
-  VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.',
-  PROFILE_INACTIVE: 'This portfolio is not active. Its owner has to activate an invitation in the web app first.'
+  VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.'
 };
 const sourceFailure = (error: SourceError) => stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'] as [number, string];
 
-export function createHandler(config: ServerConfig, transport: typeof fetch = fetch) {
-  const base = config.supabaseUrl.replace(/\/$/, '');
+export function createHandler(config: ServerConfig, database: Database, transport: typeof fetch = fetch): PortfolioHandler {
+  if (config.password.length < MIN_PASSWORD_LENGTH) throw new Error(`The password must have at least ${MIN_PASSWORD_LENGTH} characters.`);
   const maxBytes = 64 * 1024 * 1024;
-  const adminHeaders = { apikey: config.serviceRoleKey, 'content-type': 'application/json', ...(config.serviceRoleKey.startsWith('sb_secret_') ? {} : { authorization: `Bearer ${config.serviceRoleKey}` }) };
   const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
-    const response = await transport(`${base}/rest/v1/rpc/${name}`, { method: 'POST', headers: adminHeaders, body: JSON.stringify(params), signal: AbortSignal.timeout(20_000), redirect: 'error' });
-    if (response.status === 204) return undefined as T;
-    const text = await readBoundedText(response, maxBytes);
-    let value;
-    try { value = JSON.parse(text); } catch { throw new RequestError('DATABASE_UNAVAILABLE', 'The database returned an invalid response.', 503); }
-    if (!response.ok) {
-      const message = String(value?.message ?? '');
+    try { return await database<T>(name, params); }
+    catch (error) {
+      const value = error as { message?: unknown; code?: unknown };
+      // PostgreSQL names what it refused with a five-character code. Anything else, a lost connection included, says
+      // nothing about whether the call took effect, so it is reported as a server failure.
+      if (typeof value?.code !== 'string' || !/^[\dA-Z]{5}$/.test(value.code)) throw error;
+      const message = String(value.message ?? '');
       const messages: Record<string, string> = {
-        PROFILE_INACTIVE: 'Activate an invitation to use your portfolio.',
-        PROFILE_ALREADY_ACTIVE: 'Your portfolio is already active. Continue to your workspace.',
         VERSION_CONFLICT: 'Your portfolio changed on another device. Reload and try again.',
-        PORTFOLIO_NOT_EMPTY: 'Replacing a nonempty portfolio requires a verified durable backup and an operator.',
-        INVITATION_INVALID: 'This invitation is invalid, expired, or already used.',
-        USER_LIMIT_REACHED: 'This project has reached its invitation limit.',
-        REGISTRATIONS_PAUSED: 'New registrations are paused. Ask the operator to restore capacity before trying again.',
+        PORTFOLIO_NOT_EMPTY: 'A backup can only be restored into an empty portfolio.',
         FORBIDDEN: 'This operation is not permitted.',
         NOT_FOUND: 'Record not found.',
         IDEMPOTENCY_CONFLICT: 'This request ID was already used for another operation.',
@@ -84,7 +82,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
         POSITION_LIMIT_REACHED: 'A portfolio supports up to 200 current manual positions. Close one first.',
         ACCOUNT_SYNCING: 'This wallet is syncing with DeBank right now. Try again in a minute.'
       };
-      const statuses: Record<string, number> = { FORBIDDEN: 403, PROFILE_INACTIVE: 403, ADDRESS_LIMIT_REACHED: 422, POSITION_LIMIT_REACHED: 422 };
+      const statuses: Record<string, number> = { FORBIDDEN: 403, ADDRESS_LIMIT_REACHED: 422, POSITION_LIMIT_REACHED: 422 };
       const code = Object.keys(messages).find((code) => message.includes(code));
       if (code) throw new RequestError(code, messages[code], statuses[code] ?? 409);
       // An archived or deleted-then-restored account keeps its address: the unique index names the column.
@@ -94,32 +92,30 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       console.error('Database call failed', reference, name, value?.code, message);
       throw new RequestError('DATABASE_ERROR', `The database refused this request, so nothing was changed by it. Try again; if it happens again, report reference ${reference}.`, 503);
     }
-    return value as T;
   };
-  const profile = (ownerId: string) => rpc<{ activated: boolean; isOperator: boolean }>('get_profile', { p_owner_id: ownerId });
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
-  /** The portfolio with the snapshots in `range`, its owner's profile and the latest refresh, read in parallel. */
-  const envelope = async (ownerId: string, range: Record<string, unknown> = {}, known?: Access) => {
-    const [stored, access, refresh] = await Promise.all([state(ownerId, range), known ?? profile(ownerId), rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId })]);
-    const { version, profile: _profile, ...data } = stored;
-    return { state: data, version, profile: { id: ownerId, active: access.activated, operator: access.isOperator }, refresh };
+  /** The portfolio with the snapshots in `range` and the latest refresh, read in parallel. */
+  const envelope = async (ownerId: string, range: Record<string, unknown> = {}) => {
+    const [stored, refresh] = await Promise.all([state(ownerId, range), rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId })]);
+    const { version, ...data } = stored;
+    return { state: data, version, profile: { id: ownerId }, refresh };
   };
   /**
    * What the app shows now: the portfolio without snapshots, since every chart loads its own range, and the two facts
    * about saved history the app needs before it does. The tag identifies everything but the refresh status, so a
    * poll that already has it gets a reply of a few bytes instead.
    */
-  const appState = async (ownerId: string, known?: Access) => {
-    const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY, known), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
+  const appState = async (ownerId: string) => {
+    const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
     const reply = { ...body, history };
     return { ...reply, refresh, tag: await sha256(JSON.stringify(reply)) };
   };
 
-  /** Runs one portfolio action for an authenticated, active owner and returns the response body. */
-  const execute = async (ownerId: string, input: Record<string, unknown>, access: Access, caller: Caller): Promise<any> => {
+  /** Runs one portfolio action for an authenticated caller and returns the response body. */
+  const execute = async (ownerId: string, input: Record<string, unknown>, caller: Caller): Promise<any> => {
     const action = input.action as string;
     // Neither the app nor an agent needs history in the reply to a change: the app's charts reload their own range.
-    const updated = () => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId, access);
+    const updated = () => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId);
     if (caller.kind === 'agent' && !(agentReads.has(action) || (caller.access === 'write' && agentWrites.has(action))))
       throw new RequestError('FORBIDDEN', agentWrites.has(action) ? 'This access token is read-only. Create a token with edit access in Settings → AI agents.' : 'This operation is only available in the web app.', 403);
     if (action === 'list_agent_tokens') return { tokens: await rpc('list_agent_tokens', { p_owner_id: ownerId }) };
@@ -156,9 +152,9 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
       if (input.historyDetails === true) range.p_history_details = true;
       if (caller.kind === 'agent') return await envelope(ownerId, range);
-      if (Object.keys(range).length) return await envelope(ownerId, range, access);
+      if (Object.keys(range).length) return await envelope(ownerId, range);
       // The app's start and its polls: a poll that already has this state gets only the refresh status.
-      const reply = await appState(ownerId, access);
+      const reply = await appState(ownerId);
       return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
     }
     if (action === 'position_history') {
@@ -168,16 +164,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       const [snapshots, prices] = await Promise.all([rpc('get_position_history', range), rpc('get_price_history', range)]);
       return { snapshots, prices };
     }
-    if (action === 'operator_status') {
-      if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can view project quotas.', 403);
-      return { quotas: await rpc('get_operator_status', { p_owner_id: ownerId }) };
-    }
-    if (action === 'create_invitation') {
-      if (!access.isOperator) throw new RequestError('FORBIDDEN', 'Only the operator can issue invitations.', 403);
-      const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-      const invitation = await rpc('issue_invitation', { p_owner_id: ownerId, p_token_hash: await sha256(token) });
-      return { invitation, token, url: `${config.allowedOrigin}/join#token=${token}` };
-    }
+    if (action === 'system_status') return { status: await rpc('get_system_status') };
     if (action === 'refresh') {
       if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
       if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
@@ -269,10 +256,10 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       const caller: Caller = { kind: 'agent', access: grant.access };
       const backend: AgentBackend = {
         portfolio: async (history) => {
-          const { version, profile: _profile, ...data } = await state(grant.ownerId, history ? { p_history_from: history.from, p_history_to: history.to } : { p_history_from: 'infinity', p_history_to: '-infinity' });
+          const { version, ...data } = await state(grant.ownerId, history ? { p_history_from: history.from, p_history_to: history.to } : { p_history_from: 'infinity', p_history_to: '-infinity' });
           return { state: data, version };
         },
-        call: (input) => execute(grant.ownerId, input, { activated: true, isOperator: false }, caller)
+        call: (input) => execute(grant.ownerId, input, caller)
       };
       return await handleMcp(request, { info: { name: 'portfolio-tracker', title: 'Portfolio tracker', version: '1.0.0' }, instructions: AGENT_INSTRUCTIONS, tools: portfolioTools(backend, grant.access), describeError,
         unavailable: (name) => grant.access === 'read' && WRITE_TOOLS.includes(name) ? 'This access token is read-only. Create a token with edit access in Settings → AI agents.' : undefined });
@@ -281,48 +268,56 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
     }
   };
 
-  return async (request: Request): Promise<Response> => {
+  /** A session is found by a hash of its cookie token and the password, so a new password ends every session. */
+  const sessionHash = (token: string) => sha256(`${token}:${config.password}`);
+  const sessionToken = (request: Request) => new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([\\da-f]{64})(?:;|$)`).exec(request.headers.get('cookie') ?? '')?.[1];
+  const sessionCookie = (request: Request, token: string | null) =>
+    `${SESSION_COOKIE}=${token ?? ''}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? SESSION_SECONDS : 0}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+  // One process serves one owner, so wrong passwords are counted for the instance, not per visitor.
+  let failedSignIns = 0;
+  let signInAllowedAt = 0;
+
+  const handle = async (request: Request): Promise<Response> => {
     const mcp = MCP_PATH.exec(new URL(request.url).pathname);
     if (mcp) return serveMcp(request, mcp[1]);
-    const headers = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': config.allowedOrigin, 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info, x-region', 'access-control-allow-methods': 'POST, OPTIONS', vary: 'Origin' };
-    const reply = (body: unknown, status = 200) => Response.json(body, { status, headers });
+    const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' };
+    const reply = (body: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...headers, ...extra } });
     try {
+      // The session cookie is same-site only; a browser request from another origin is refused outright.
       const origin = request.headers.get('origin');
-      if (origin && origin !== config.allowedOrigin) throw new RequestError('FORBIDDEN', 'This origin is not allowed.', 403);
-      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      if (origin && origin !== new URL(request.url).origin) throw new RequestError('FORBIDDEN', 'This origin is not allowed.', 403);
       if (request.method !== 'POST') throw new RequestError('METHOD_NOT_ALLOWED', 'Use POST for this endpoint.', 405);
-      const authorization = request.headers.get('authorization') ?? '';
-      const cron = request.headers.get('x-cron-secret');
-      if (!/^Bearer \S+$/.test(authorization) && !cron) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
       let input: Record<string, unknown>;
       try { input = JSON.parse(await readBoundedText(request, maxBytes)); }
       catch { throw new RequestError('INVALID_REQUEST', 'Provide a JSON object smaller than 64 MB.'); }
       if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || 'ownerId' in input || 'owner_id' in input) throw new RequestError('INVALID_REQUEST', 'Invalid request.');
-      if (input.action === 'cron') {
-        if (!config.cronSecret || !cron || cron.length !== config.cronSecret.length || !(await constantTimeEqual(cron, config.cronSecret))) throw new RequestError('UNAUTHORIZED', 'Scheduler authentication failed.', 401);
-        const owners = await rpc<{ ownerId: string; dailyDue: boolean }[]>('due_users', { p_limit: 1 });
-        const result = owners.length ? await runRefresh(owners[0].ownerId, 'cron', { dailyDue: owners[0].dailyDue }, rpc, config, transport) : { status: 'idle' };
-        return reply({ refresh: result });
+      // An agent that calls the app's endpoint instead of the MCP one would otherwise read that it is signed out.
+      if (/^Bearer ptk_/.test(request.headers.get('authorization') ?? '')) throw new RequestError('UNAUTHORIZED', 'Access tokens work only with the MCP endpoint: connect your agent to this server\'s /mcp URL.', 401);
+      if (input.action === 'sign_in') {
+        const wait = signInAllowedAt - Date.now();
+        if (wait > 0) return reply({ error: { code: 'TOO_MANY_ATTEMPTS', message: `Too many wrong passwords. Try again in ${Math.ceil(wait / 1000)} seconds.` } }, 429, { 'retry-after': String(Math.ceil(wait / 1000)) });
+        if (typeof input.password !== 'string' || input.password.length > 1024 || !(await constantTimeEqual(input.password, config.password))) {
+          failedSignIns++;
+          if (failedSignIns >= FREE_ATTEMPTS) signInAllowedAt = Date.now() + Math.min(15 * 60_000, 30_000 * 2 ** (failedSignIns - FREE_ATTEMPTS));
+          throw new RequestError('WRONG_PASSWORD', 'Wrong password.', 401);
+        }
+        failedSignIns = 0;
+        const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+        const session = await rpc<{ ownerId: string }>('create_session', { p_token_hash: await sessionHash(token) });
+        return reply(await appState(session.ownerId), 200, { 'set-cookie': sessionCookie(request, token) });
       }
-      if (!/^Bearer \S+$/.test(authorization)) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
-      // An agent that calls the app's endpoint instead of the MCP one would otherwise read that its session expired.
-      if (/^Bearer ptk_/.test(authorization)) throw new RequestError('UNAUTHORIZED', 'Access tokens work only with the MCP endpoint: connect your agent to this URL followed by /mcp.', 401);
-      const authentication = await transport(`${base}/auth/v1/user`, { headers: { apikey: config.anonKey, authorization }, signal: AbortSignal.timeout(20_000), redirect: 'error' });
-      if (!authentication.ok) throw new RequestError('UNAUTHORIZED', 'Your session has expired. Sign in again.', 401);
-      const user = JSON.parse(await readBoundedText(authentication, 32_768)) as { id?: string };
-      if (typeof user.id !== 'string' || !UUID.test(user.id)) throw new RequestError('UNAUTHORIZED', 'Invalid session.', 401);
-      const ownerId = user.id;
-      if (input.action === 'activate_invitation') {
-        if (typeof input.token !== 'string' || !/^[\da-f]{64}$/.test(input.token)) throw new RequestError('INVALID_REQUEST', 'Invalid invitation token.');
-        await rpc('redeem_invitation', { p_owner_id: ownerId, p_token_hash: await sha256(input.token) });
-        return reply(await appState(ownerId));
+      const token = sessionToken(request);
+      const session = token ? await rpc<{ ownerId: string } | null>('resolve_session', { p_token_hash: await sessionHash(token) }) : null;
+      if (input.action === 'sign_out') {
+        if (token && session) await rpc('end_session', { p_token_hash: await sessionHash(token) });
+        return reply({ signedOut: true }, 200, { 'set-cookie': sessionCookie(request, null) });
       }
-      const access = await profile(ownerId);
-      if (!access.activated) {
-        if (input.action === 'read') return reply({ state: null, version: 0, profile: { id: ownerId, active: false, operator: false } });
-        throw new RequestError('PROFILE_INACTIVE', 'Activate an invitation to use your portfolio.', 403);
+      if (!session) throw new RequestError('UNAUTHORIZED', 'Sign in to continue.', 401);
+      if (input.action === 'sign_out_everywhere') {
+        await rpc('end_all_sessions');
+        return reply({ signedOut: true }, 200, { 'set-cookie': sessionCookie(request, null) });
       }
-      return reply(await execute(ownerId, input, access, { kind: 'session' }));
+      return reply(await execute(session.ownerId, input, { kind: 'session' }));
     } catch (error) {
       if (error instanceof RequestError) return reply({ error: { code: error.code, message: error.message } }, error.status);
       if (error instanceof SourceError) {
@@ -334,6 +329,13 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       return reply({ error: { code: 'SERVICE_UNAVAILABLE', message: `Something went wrong on the server (reference ${reference}). Reload to see what was saved before trying again.` } }, 503);
     }
   };
+
+  /** The scheduled refresh: prices, wallets and the daily snapshot, whichever are due. */
+  const cron = async (): Promise<Record<string, unknown>> => {
+    const owners = await rpc<{ ownerId: string; dailyDue: boolean }[]>('due_users', { p_limit: 1 });
+    return owners.length ? await runRefresh(owners[0].ownerId, 'cron', { dailyDue: owners[0].dailyDue }, rpc, config, transport) : { status: 'idle' };
+  };
+  return Object.assign(handle, { cron });
 
   async function commitAction(input: Record<string, unknown>, ownerId: string, commit: (current: StoredPortfolio) => Promise<unknown>) {
     if (typeof input.idempotencyKey !== 'string' || !/^[\w-]{6,128}$/.test(input.idempotencyKey) || !Number.isSafeInteger(input.expectedVersion) || (input.expectedVersion as number) < 0) throw new RequestError('INVALID_REQUEST', 'A valid request ID and portfolio version are required.');

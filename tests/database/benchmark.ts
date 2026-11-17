@@ -11,8 +11,7 @@ const detailedDays = process.env.FULL_YEAR_DETAILS === '1' ? 365 : 90;
 const start = performance.now();
 await db.exec(`
   create temporary table benchmark_owners as select gen_random_uuid() id from generate_series(1,10);
-  insert into auth.users select id from benchmark_owners;
-  insert into profiles(id,activated) select id,true from benchmark_owners;
+  insert into profiles(id) select id from benchmark_owners;
   create temporary table benchmark_accounts as select gen_random_uuid() id,id owner_id from benchmark_owners;
   insert into accounts(id,owner_id,version,data) select id,owner_id,1,jsonb_build_object(
     'id',id,'ownerId',owner_id,'name','Benchmark bank','kind','bank','address',null,'valuationMode','detailed','source','manual',

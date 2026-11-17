@@ -15,7 +15,6 @@ const points = async () => (await db.query<{ at: string; price: string }>(`selec
 describe('shared market price history', () => {
   beforeAll(async () => {
     db = await openTestDatabase([A, B]);
-    await db.query('select bootstrap_operator($1)', [A]);
     const account = { id: ACCOUNT, ownerId: A, name: 'Wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'detailed', source: 'debank', totalValueUsd: '10', totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 };
     await db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [ACCOUNT, A, JSON.stringify(account)]);
     const position = { id: '00000000-0000-4000-8000-000000000021', ownerId: A, accountId: ACCOUNT, instrumentId: ETH, name: 'ETH', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, sourceValueUsd: '10', chainId: '1', protocol: null, pool: null, observedAt: '2026-11-14T00:00:00Z', priceObservedAt: null, observationId: null, source: 'debank', stale: false, note: '', unlockAt: null, locked: false, withdrawalRestriction: '', closed: false, version: 1 };
@@ -73,12 +72,8 @@ describe('shared market price history', () => {
   it('returns history only for instruments the owner holds at market prices', async () => {
     const own = (await db.query<{ prices: Record<string, [number, string][]> }>('select get_price_history($1,$2) prices', [A, '2026-11-14T00:00:00Z'])).rows[0].prices;
     expect(own[ETH]).toEqual([[Date.parse('2026-11-14T10:00:00Z') / 1000, '2010'], [Date.parse('2026-11-14T11:00:00Z') / 1000, '2020']]);
-    await expect(db.query('select get_price_history($1,$2)', [B, '2026-11-14T00:00:00Z'])).rejects.toThrow(/PROFILE_INACTIVE/);
+    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [B, '2026-11-14T00:00:00Z'])).rows[0].prices).toEqual({});
     await db.exec(`update positions set data=jsonb_set(data,'{closed}','true') where owner_id='${A}'`);
     expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [A, '2026-11-14T00:00:00Z'])).rows[0].prices).toEqual({});
-    await db.exec(`reset role; set request.jwt.claim.sub = '${B}'; set request.jwt.claim.role = 'authenticated'; set role authenticated;`);
-    await expect(db.query('select get_price_history($1,$2)', [A, '2026-11-14T00:00:00Z'])).rejects.toThrow(/permission denied/);
-    await expect(db.query('select * from price_history')).rejects.toThrow(/permission denied/);
-    await db.exec("reset role; set request.jwt.claim.role = 'service_role';");
   });
 });

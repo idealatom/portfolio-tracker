@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { openTestDatabase } from '../database/harness.ts';
+import { PASSWORD, realDatabase } from './support.ts';
 import { createHandler } from '../../src/lib/server/api.ts';
 import { positionsToCsv } from '../../src/lib/domain/transfer.ts';
 import { createSnapshot } from '../../src/lib/domain/history.ts';
@@ -15,39 +17,25 @@ const positionId = '44444444-4444-4444-8444-444444444444';
 let database: PGlite;
 let handler: ReturnType<typeof createHandler>;
 
+/** Each scenario below has a portfolio of its own, so the session of a call is taken to belong to that portfolio. */
+const sessionToken = (caller: string) => caller.replaceAll('-', '').repeat(2);
+const portfolios = [owner, second, third, preferencesOwner];
+
 beforeAll(async () => {
-  database = await openTestDatabase([owner, second, third, preferencesOwner]);
-  await database.query('select public.bootstrap_operator($1)', [owner]);
-  handler = createHandler({ supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'secret', allowedOrigin: 'https://portfolio.example', cronSecret: 'scheduler-secret' }, async (input, init) => {
-    const url = String(input);
-    if (url.endsWith('/auth/v1/user')) return Response.json({ id: new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') });
-    const name = url.split('/').at(-1)!;
-    const params = JSON.parse(String(init?.body ?? '{}'));
-    const keys = Object.keys(params);
-    try {
-      const result = await database.query<{ result: unknown }>(`select public.${name}(${keys.map((key, index) => `${key} => $${index + 1}`).join(',')}) as result`, keys.map((key) => !['p_snapshot_ids', 'p_instrument_ids'].includes(key) && params[key] && typeof params[key] === 'object' ? JSON.stringify(params[key]) : params[key]));
-      return Response.json(result.rows[0].result);
-    } catch (error) { return Response.json({ message: (error as Error).message }, { status: 400 }); }
-  });
+  database = await openTestDatabase(portfolios);
+  const real = realDatabase(database);
+  const sessions = new Map(portfolios.map(id => [createHash('sha256').update(`${sessionToken(id)}:${PASSWORD}`).digest('hex'), id]));
+  handler = createHandler({ password: PASSWORD }, <T>(name: string, params?: Record<string, unknown>) =>
+    name === 'resolve_session' ? Promise.resolve({ ownerId: sessions.get(params!.p_token_hash as string) } as T) : real<T>(name, params));
 }, 20_000);
 afterAll(async () => { await database?.close(); });
 
-const call = (input: Record<string, unknown>, caller = owner) => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization: `Bearer ${caller}` }, body: JSON.stringify(input) }));
+const call = (input: Record<string, unknown>, caller = owner) => handler(new Request('https://edge.example', { method: 'POST', headers: { cookie: `portfolio_session=${sessionToken(caller)}` }, body: JSON.stringify(input) }));
 /** Every saved snapshot, read the way the app's charts read a range: replies to changes carry none. */
 const history = async (caller = owner) => (await (await call({ action: 'read', from: '1970-01-01T00:00:00Z' }, caller)).json()).state.snapshots as { valueUsd: string }[];
 
 describe('HTTP to real PostgreSQL persistence', () => {
-  it('keeps the history status to the service role and the owner', async () => {
-    const privileges = (await database.query<Record<string, boolean>>(`select
-      has_function_privilege('anon','public.get_history_status(uuid)','execute') anon,
-      has_function_privilege('authenticated','public.get_history_status(uuid)','execute') authenticated,
-      has_function_privilege('service_role','public.get_history_status(uuid)','execute') service`)).rows[0];
-    expect(privileges).toEqual({ anon: false, authenticated: false, service: true });
-  });
-
   it('persists clock settings in PostgreSQL without losing them on an older timezone-only save', async () => {
-    const invitation = await (await call({ action: 'create_invitation' })).json();
-    await call({ action: 'activate_invitation', token: invitation.token }, preferencesOwner);
     const save = (input: Record<string, unknown>) => call(input, preferencesOwner);
     const initial = await (await save({ action: 'read' })).json();
     const saved = await save({ action: 'save_settings', settings: { timezone: 'Asia/Kolkata', timeFormat: '12h' }, expectedVersion: initial.version, idempotencyKey: 'clock-preference' });
@@ -139,33 +127,38 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect((await history(preferencesOwner)).at(-1)!.valueUsd).toBe('4050');
   });
 
-  it('lets an inactive OAuth user read access state and activate once without copying another portfolio', async () => {
-    const inactive = await call({ action: 'read' }, second);
-    expect(inactive.status).toBe(200);
-    expect(await inactive.json()).toMatchObject({ state: null, version: 0, profile: { id: second, active: false, operator: false } });
-    const issued = await (await call({ action: 'create_invitation' })).json();
-    const activated = await call({ action: 'activate_invitation', token: issued.token }, second);
-    expect(activated.status, JSON.stringify(await activated.clone().json())).toBe(200);
-    expect(await activated.json()).toMatchObject({ state: { accounts: [], positions: [], snapshots: [] }, history: { snapshots: false, holdings: false }, profile: { id: second, active: true, operator: false } });
-    const replay = await call({ action: 'activate_invitation', token: issued.token }, second);
-    expect(replay.status).toBe(409);
-    expect((await replay.json()).error.code).toBe('INVITATION_INVALID');
-    const next = await (await call({ action: 'create_invitation' })).json();
-    const alreadyActive = await call({ action: 'activate_invitation', token: next.token }, second);
-    expect(alreadyActive.status).toBe(409);
-    expect((await alreadyActive.json()).error.code).toBe('PROFILE_ALREADY_ACTIVE');
-    const invitation = await database.query<{ used_at: string | null }>('select used_at from invitations where id=$1', [next.invitation.id]);
-    expect(invitation.rows[0].used_at).toBeNull();
+  it('signs in with the password, keeps the session in the database and ends it on sign out or a new password', async () => {
+    const server = (password: string) => {
+      const handle = createHandler({ password }, realDatabase(database));
+      return (input: Record<string, unknown>, cookie = '') => handle(new Request('https://portfolio.example/api', { method: 'POST', headers: { cookie }, body: JSON.stringify(input) }));
+    };
+    const post = server(PASSWORD);
+    expect((await post({ action: 'read' })).status).toBe(401);
+    expect((await post({ action: 'sign_in', password: 'not the password' })).status).toBe(401);
+    const signIn = async () => (await post({ action: 'sign_in', password: PASSWORD })).headers.get('set-cookie')!.split(';')[0];
+    const cookie = await signIn();
+    const read = await post({ action: 'read' }, cookie);
+    expect(read.status).toBe(200);
+    // The instance's portfolio is the oldest one; this database holds several only to keep the scenarios apart.
+    expect((await read.json()).profile.id).toBe((await database.query<{ id: string }>('select session_owner() id')).rows[0].id);
+    expect((await database.query<{ stored: boolean }>('select exists(select 1 from sessions where token_hash=$1) stored', [cookie.split('=')[1]])).rows[0].stored).toBe(false);
+    // A server restarted with another password no longer knows the session.
+    expect((await server('a different long password')({ action: 'read' }, cookie)).status).toBe(401);
+    expect((await post({ action: 'sign_out' }, cookie)).status).toBe(200);
+    expect((await post({ action: 'read' }, cookie)).status).toBe(401);
+    const [phone, laptop] = [await signIn(), await signIn()];
+    expect((await post({ action: 'sign_out_everywhere' }, phone)).status).toBe(200);
+    expect((await post({ action: 'read' }, laptop)).status).toBe(401);
+    expect((await database.query<{ count: number }>('select count(*)::int count from sessions')).rows[0].count).toBe(0);
   });
 
-  it('offers approved public metadata before the new user holds it without exposing restored private metadata', async () => {
+  it('offers approved public metadata to an empty portfolio without exposing another portfolio\'s restored metadata', async () => {
     const instrument = { id: 'native:1', assetType: 'crypto', name: 'Ether', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1', provider: null, providerId: null, exchange: null, isin: null, chainId: '1', contractAddress: null, native: true, iconUrl: null };
     await database.query('select store_quotes($1,$2)', ['[]', JSON.stringify([instrument])]);
     await database.query('update profiles set restored_instruments=$1 where id=$2', [JSON.stringify([{ ...instrument, id: 'owner-private', name: 'Private restored asset' }]), owner]);
-    const invitation = await (await call({ action: 'create_invitation' })).json();
-    const activated = await call({ action: 'activate_invitation', token: invitation.token }, third);
-    expect(activated.status).toBe(200);
-    const data = (await activated.json()).state;
+    const read = await call({ action: 'read' }, third);
+    expect(read.status).toBe(200);
+    const data = (await read.json()).state;
     expect(data.positions).toHaveLength(0);
     expect(data.instruments).toContainEqual(instrument);
     expect(data.instruments.some((row: { id: string }) => row.id === 'owner-private')).toBe(false);

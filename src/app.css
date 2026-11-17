@@ -278,9 +278,6 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .auth-card{max-width:365px;width:100%}
 .auth-card>h2{font-size:28px;line-height:1.3;margin:13px 0 18px;font-weight:500;letter-spacing:-.8px}
 .auth-card>.muted{font-size:13px;line-height:1.9}
-.google-button{width:100%;margin-top:28px;min-height:49px}
-.google-button span{font-size:16px;font-weight:700;margin-right:5px}
-.auth-note{font-size:11px;color:var(--muted);margin-top:24px;line-height:1.9}
 .rotating{display:inline-block;animation:rotate 1s linear infinite}
 @keyframes rotate{
   to{transform:rotate(360deg)}
@@ -425,7 +422,6 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .auth-card{max-width:none}
   .auth-card>h2{font-size:25px}
   .auth-card>.muted{font-size:12px}
-  .auth-note{font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}

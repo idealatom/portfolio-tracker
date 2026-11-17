@@ -1,6 +1,13 @@
 <script lang="ts">
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  let { joining = false, error = '', onsignin }: { joining?: boolean; error?: string; onsignin: () => void } = $props();
+  let password = $state('');
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (portfolio.busy || !password) return;
+    const entered = password;
+    password = '';
+    void portfolio.signIn(entered);
+  }
 </script>
 
 <main class="auth-layout" id="main-content">
@@ -14,12 +21,20 @@
   </div>
   <div class="auth-panel">
     <div class="auth-card">
-      <h2>{joining ? 'Your portfolio starts here' : 'Sign in to your portfolio'}</h2>
-      <p class="muted">{joining ? 'Sign in with Google to activate your one-time invitation and create your private portfolio.' : 'Use your invited Google account to continue on any device.'}</p>
-      {#if !portfolio.configured}<div class="notice warning"><strong>Cloud connection is not configured</strong><p>Set the public Supabase URL and publishable key to enable sign-in. Your service-role key must stay on the server.</p></div>{/if}
-      {#if portfolio.error || error}<p class="form-error" role="alert">{error || portfolio.error}</p>{/if}
-      <button class="button primary google-button" disabled={!portfolio.configured || portfolio.busy} onclick={onsignin}><span aria-hidden="true">G</span>{portfolio.busy ? 'Connecting…' : 'Continue with Google'}</button>
-      <p class="auth-note">New here? Ask the operator for a private invitation. Each invitation expires after seven days.</p>
+      <h2>Sign in to your portfolio</h2>
+      <p class="muted">Enter this server's password. This browser then stays signed in.</p>
+      {#if portfolio.error}<p class="form-error" role="alert">{portfolio.error}</p>{/if}
+      <form class="password-form" onsubmit={submit}>
+        <!-- Password managers file a login under a user name, so one is offered even though the server has a single owner. -->
+        <input class="sr-only" type="text" name="username" autocomplete="username" value="portfolio" readonly tabindex="-1" aria-hidden="true" />
+        <label>Password <input type="password" name="password" autocomplete="current-password" bind:value={password} required /></label>
+        <button class="button primary" disabled={portfolio.busy || !password}>{portfolio.busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>
     </div>
   </div>
 </main>
+
+<style>
+  .password-form { display: grid; gap: 12px; margin-top: 20px; }
+  .password-form label { display: grid; gap: 5px; }
+</style>

@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Instrument, Position, Quote } from '../../src/lib/domain/types.ts';
 import type { Rpc, StoredPortfolio } from '../../src/lib/server/api.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
+import { PASSWORD } from './support.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const accountId = '22222222-2222-4222-8222-222222222222';
 const now = '2026-10-10T12:00:00.000Z';
-const config = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'private', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron' };
+const config = { password: PASSWORD };
 const instrument = (symbol: string): Instrument => ({ id: `yahoo:${symbol}`, assetType: 'equity', name: symbol, symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'yahoo', providerId: symbol, exchange: 'NMS', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null });
 
 function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = owner) {

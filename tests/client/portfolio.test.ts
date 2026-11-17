@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Instrument, PortfolioData, Quote, Snapshot } from '../../src/lib/domain/types.ts';
 
-const { invoke, signOut, getSession } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn(), getSession: vi.fn() }));
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
-vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
-vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut, getSession, onAuthStateChange: vi.fn() } }) }));
+vi.mock('$app/env/public', () => ({ PUBLIC_DEMO_MODE: 'false' }));
+/** The server, as the app sees it: `api` receives each request's body and returns the reply's. An `error` reply is not 2xx. */
+vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+  const reply = await api(JSON.parse(String(init.body)));
+  return Response.json(reply ?? null, { status: reply?.error ? reply.error.status ?? 400 : 200 });
+});
 
 const empty = (): PortfolioData => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
@@ -17,7 +21,7 @@ describe('client session and concurrent reads', () => {
 
   async function signedIn() {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
-    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+    portfolio.signedIn = true;
     portfolio.data = empty();
     return portfolio;
   }
@@ -25,12 +29,12 @@ describe('client session and concurrent reads', () => {
   it('does not roll back a successful save when an older read finishes later', async () => {
     const portfolio = await signedIn();
     let finishRead!: (value: unknown) => void;
-    invoke.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    api.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
     const read = portfolio.load();
     const updated = empty(); updated.settings.timezone = 'Europe/London';
-    invoke.mockResolvedValueOnce({ data: { state: updated, version: 2 }, error: null });
+    api.mockResolvedValueOnce({ state: updated, version: 2 });
     expect(await portfolio.mutate('save_settings', { settings: updated.settings })).toBe(true);
-    finishRead({ data: { state: empty(), version: 1 }, error: null });
+    finishRead({ state: empty(), version: 1 });
     await read;
     expect(portfolio.data?.settings.timezone).toBe('Europe/London');
     expect(portfolio.version).toBe(2);
@@ -40,9 +44,9 @@ describe('client session and concurrent reads', () => {
     const portfolio = await signedIn();
     portfolio.version = 4;
     const historical = empty(); historical.settings.timezone = 'Europe/Paris';
-    invoke.mockResolvedValueOnce({ data: { state: historical, version: 3 }, error: null });
+    api.mockResolvedValueOnce({ state: historical, version: 3 });
     expect(await portfolio.loadHistory('2020-01-01T00:00:00Z', undefined, true)).toEqual([]);
-    expect(invoke).toHaveBeenCalledWith('portfolio-api', { body: { action: 'read', from: '2020-01-01T00:00:00Z', historyDetails: true } });
+    expect(api).toHaveBeenCalledWith({ action: 'read', from: '2020-01-01T00:00:00Z', historyDetails: true });
     expect(portfolio.data?.settings.timezone).toBe('UTC');
     expect(portfolio.version).toBe(4);
   });
@@ -50,30 +54,30 @@ describe('client session and concurrent reads', () => {
   it('shares one change-column history between views and shorter periods, and retries after a failure', async () => {
     const portfolio = await signedIn();
     const history = { snapshots: [{ timestamp: '2026-11-13T00:10:00Z', items: [] }], prices: { eth: [[1794614400, '2000']] } };
-    invoke.mockResolvedValueOnce({ data: history, error: null });
+    api.mockResolvedValueOnce(history);
     const before = Date.now();
     const [first, second] = await Promise.all([portfolio.loadPositionHistory(9), portfolio.loadPositionHistory(9)]);
     expect(first).toEqual(history);
     expect(second).toBe(first);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    const { body } = invoke.mock.calls[0][1] as { body: { action: string; from: string } };
+    expect(api).toHaveBeenCalledTimes(1);
+    const body = api.mock.calls[0][0] as { action: string; from: string };
     expect(body.action).toBe('position_history');
     expect(before - Date.parse(body.from)).toBeGreaterThanOrEqual(9 * 86_400_000 - 1000);
     expect(await portfolio.loadPositionHistory(3)).toBe(first);
-    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(api).toHaveBeenCalledTimes(1);
 
-    invoke.mockResolvedValueOnce({ data: { error: { code: 'DATABASE_ERROR', message: 'Down' } }, error: null });
+    api.mockResolvedValueOnce({ error: { code: 'DATABASE_ERROR', message: 'Down' } });
     await expect(portfolio.loadPositionHistory(32)).rejects.toThrow('Down');
-    invoke.mockResolvedValueOnce({ data: { snapshots: [], prices: {} }, error: null });
+    api.mockResolvedValueOnce({ snapshots: [], prices: {} });
     expect(await portfolio.loadPositionHistory(32)).toEqual({ snapshots: [], prices: {} });
-    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(api).toHaveBeenCalledTimes(3);
   });
 
   it.each(['deferred', 'running', 'partial', 'complete'])('reports the actual refresh outcome (%s) without changing confirmation dates', async (status) => {
     const portfolio = await signedIn();
     const refreshed = empty();
     refreshed.observations.push({ id: 'observation', ownerId: 'user-one', accountId: 'wallet', positionId: null, source: 'debank', observedAt: '2026-10-09T18:46:00Z', fetchedAt: '2026-10-09T18:46:00Z', sourceAge: 'just now', parserVersion: '1', totalValueUsd: '100', detailComplete: true });
-    invoke.mockResolvedValueOnce({ data: { state: refreshed, version: 1, refresh: { status, nextAvailableAt: '2026-10-10T00:46:00Z' } }, error: null });
+    api.mockResolvedValueOnce({ state: refreshed, version: 1, refresh: { status, nextAvailableAt: '2026-10-10T00:46:00Z' } });
     const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
     await portfolio.refresh('wallet');
     expect(toasts.items).toHaveLength(1);
@@ -86,66 +90,68 @@ describe('client session and concurrent reads', () => {
   it('keeps one retryable toast while background reads fail and removes it once a read succeeds', async () => {
     const portfolio = await signedIn();
     const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
-    invoke.mockResolvedValueOnce({ data: { error: 'Service unavailable.' }, error: null }).mockResolvedValueOnce({ data: { error: 'Service unavailable.' }, error: null });
+    api.mockResolvedValueOnce({ error: { message: 'Service unavailable.' } }).mockResolvedValueOnce({ error: { message: 'Service unavailable.' } });
     await portfolio.load();
     await portfolio.load();
     expect(toasts.items).toEqual([expect.objectContaining({ kind: 'error', key: 'load', message: 'Service unavailable.', duration: 0, action: expect.objectContaining({ label: 'Try again' }) })]);
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 1 }, error: null });
+    api.mockResolvedValueOnce({ state: empty(), version: 1 });
     await portfolio.load();
     expect(toasts.items).toEqual([]);
   });
 
-  it('loads an active portfolio even when a stale invitation is present', async () => {
-    const portfolio = await signedIn();
-    vi.stubGlobal('sessionStorage', { getItem: () => 'already-used-token', removeItem: vi.fn() });
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 1, profile: { id: 'user-one', active: true, operator: false } }, error: null });
-    await portfolio.load();
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(portfolio.profile?.active).toBe(true);
-    expect(sessionStorage.removeItem).toHaveBeenCalledWith('portfolio-invitation');
+  it('signs in with the password and shows the portfolio the server answers with', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    api.mockResolvedValueOnce({ error: { code: 'WRONG_PASSWORD', message: 'Wrong password.' } });
+    expect(await portfolio.signIn('guess')).toBe(false);
+    expect(portfolio.signedIn).toBe(false);
+    expect(portfolio.error).toBe('Wrong password.');
+    api.mockResolvedValueOnce({ state: empty(), version: 2, profile: { id: 'user-one' } });
+    api.mockResolvedValueOnce({ state: empty(), version: 2, refresh: { status: 'complete', errors: [] } });
+    expect(await portfolio.signIn('correct horse battery')).toBe(true);
+    expect(api.mock.calls[1][0]).toEqual({ action: 'sign_in', password: 'correct horse battery' });
+    expect(portfolio.signedIn).toBe(true);
+    expect(portfolio.profile).toEqual({ id: 'user-one' });
+    expect(portfolio.version).toBe(2);
     expect(portfolio.error).toBe('');
   });
 
-  it('signs out this device and discards an old in-flight response', async () => {
+  it('signs out this browser, or every browser, and discards an old in-flight response', async () => {
     const portfolio = await signedIn();
     let finishRead!: (value: unknown) => void;
-    invoke.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    api.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
     const read = portfolio.load();
-    signOut.mockResolvedValueOnce({ error: null });
+    api.mockResolvedValueOnce({ signedOut: true });
     await portfolio.signOut();
-    finishRead({ data: { state: empty(), version: 1 }, error: null });
+    finishRead({ state: empty(), version: 1 });
     await read;
-    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(api).toHaveBeenLastCalledWith({ action: 'sign_out' });
     expect(portfolio.data).toBeNull();
-    expect(portfolio.session).toBeNull();
+    expect(portfolio.signedIn).toBe(false);
+    const again = await signedIn();
+    api.mockResolvedValueOnce({ signedOut: true });
+    await again.signOut(true);
+    expect(api).toHaveBeenLastCalledWith({ action: 'sign_out_everywhere' });
   });
 
-  it('clears an invalid invitation while preserving a visible activation error', async () => {
+  it('stays signed in and says so when signing out fails', async () => {
     const portfolio = await signedIn();
-    vi.stubGlobal('sessionStorage', { getItem: () => 'expired-token', removeItem: vi.fn() });
-    invoke.mockResolvedValueOnce({ data: { state: null, version: 0, profile: { id: 'user-one', active: false, operator: false } }, error: null });
-    invoke.mockResolvedValueOnce({ data: { error: { code: 'INVITATION_INVALID', message: 'This invitation has expired.' } }, error: null });
-    await portfolio.load();
-    expect(sessionStorage.removeItem).toHaveBeenCalledWith('portfolio-invitation');
-    expect(portfolio.error).toBe('This invitation has expired.');
-    expect(portfolio.data).toBeNull();
-  });
-
-  it('keeps private data cleared and exposes a sign-out failure', async () => {
-    const portfolio = await signedIn();
-    signOut.mockResolvedValueOnce({ error: new Error('Unable to sign out.') });
+    api.mockResolvedValueOnce({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Unable to sign out.', status: 503 } });
     await expect(portfolio.signOut()).rejects.toThrow('Unable to sign out.');
-    expect(portfolio.data).toBeNull();
+    expect(portfolio.signedIn).toBe(true);
+    expect(portfolio.data).not.toBeNull();
     expect(portfolio.error).toBe('Unable to sign out.');
   });
 
-  it('clears cached data when workspace access has been deactivated', async () => {
+  it('returns to the sign-in page, without an error toast, when the server no longer knows the session', async () => {
     const portfolio = await signedIn();
+    const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
     portfolio.version = 8;
-    invoke.mockResolvedValueOnce({ data: { state: null, version: 0, profile: { id: 'user-one', active: false, operator: false } }, error: null });
+    api.mockResolvedValueOnce({ error: { code: 'UNAUTHORIZED', message: 'Sign in to continue.', status: 401 } });
     await portfolio.load();
+    expect(portfolio.signedIn).toBe(false);
     expect(portfolio.data).toBeNull();
-    expect(portfolio.profile?.active).toBe(false);
+    expect(portfolio.version).toBe(0);
+    expect(toasts.items).toEqual([]);
   });
 
   it('retains the fresher quote when requests finish out of order', async () => {
@@ -154,12 +160,12 @@ describe('client session and concurrent reads', () => {
     const quote: Quote = { id: instrument.id, instrumentId: instrument.id, price: '100', currency: 'USD', kind: 'delayed', source: 'Yahoo Finance', observedAt: '2026-10-09T10:00:00Z', fetchedAt: '2026-10-09T10:00:00Z', dataDate: null, stale: false };
     let older!: (value: unknown) => void;
     let newer!: (value: unknown) => void;
-    invoke.mockImplementationOnce(() => new Promise(resolve => older = resolve)).mockImplementationOnce(() => new Promise(resolve => newer = resolve));
+    api.mockImplementationOnce(() => new Promise(resolve => older = resolve)).mockImplementationOnce(() => new Promise(resolve => newer = resolve));
     const first = portfolio.loadStock('AAPL');
     const second = portfolio.loadStock('AAPL');
-    newer({ data: { instrument, quote: { ...quote, price: '110', observedAt: '2026-10-09T11:00:00Z' } }, error: null });
+    newer({ instrument, quote: { ...quote, price: '110', observedAt: '2026-10-09T11:00:00Z' } });
     await second;
-    older({ data: { instrument, quote }, error: null });
+    older({ instrument, quote });
     await first;
     expect(portfolio.data?.quotes).toHaveLength(1);
     expect(portfolio.data?.quotes[0]).toMatchObject({ price: '110', observedAt: '2026-10-09T11:00:00Z' });
@@ -169,61 +175,61 @@ describe('client session and concurrent reads', () => {
 
 describe('reading the current state', () => {
   beforeEach(() => {
-    vi.resetModules(); vi.clearAllMocks(); invoke.mockReset();
+    vi.resetModules(); vi.clearAllMocks(); api.mockReset();
     vi.stubGlobal('navigator', { onLine: true });
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn() });
   });
-  const profile = { id: 'user-one', active: true, operator: false };
+  const profile = { id: 'user-one' };
 
   it('polls with the tag of the state it has and keeps that state when nothing changed', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
-    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 3, profile, history: { snapshots: true, holdings: true }, refresh: { status: 'success', errors: [] }, tag: 'tag-1' }, error: null });
+    portfolio.signedIn = true;
+    api.mockResolvedValueOnce({ state: empty(), version: 3, profile, history: { snapshots: true, holdings: true }, refresh: { status: 'success', errors: [] }, tag: 'tag-1' });
     await portfolio.load();
-    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read' } });
+    expect(api).toHaveBeenLastCalledWith({ action: 'read' });
     expect(portfolio.history).toEqual({ snapshots: true, holdings: true });
     const shown = portfolio.data;
-    invoke.mockResolvedValueOnce({ data: { unchanged: true, refresh: { status: 'partial', errors: [{ source: 'fx', code: 'fx_unavailable' }] } }, error: null });
+    api.mockResolvedValueOnce({ unchanged: true, refresh: { status: 'partial', errors: [{ source: 'fx', code: 'fx_unavailable' }] } });
     await portfolio.load();
-    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read', known: 'tag-1' } });
+    expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'tag-1' });
     expect(portfolio.data).toBe(shown);
     expect(portfolio.version).toBe(3);
     expect(portfolio.refreshRuns[0]).toMatchObject({ status: 'partial', error: 'fx: fx unavailable' });
     const changed = empty(); changed.settings.timezone = 'Asia/Bangkok';
-    invoke.mockResolvedValueOnce({ data: { state: changed, version: 4, profile, history: { snapshots: true, holdings: true }, tag: 'tag-2' }, error: null });
+    api.mockResolvedValueOnce({ state: changed, version: 4, profile, history: { snapshots: true, holdings: true }, tag: 'tag-2' });
     await portfolio.load();
-    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read', known: 'tag-1' } });
+    expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'tag-1' });
     expect(portfolio.data?.settings.timezone).toBe('Asia/Bangkok');
-    invoke.mockResolvedValueOnce({ data: { unchanged: true }, error: null });
+    api.mockResolvedValueOnce({ unchanged: true });
     await portfolio.load();
-    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read', known: 'tag-2' } });
+    expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'tag-2' });
   });
 
   it('leaves the state in place when a reply carries the tag it already has, so charts keep their history', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
-    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, tag: 'tag-1' }, error: null });
+    portfolio.signedIn = true;
+    api.mockResolvedValueOnce({ state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, tag: 'tag-1' });
     await portfolio.load();
     const shown = portfolio.data;
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, refresh: { status: 'complete', errors: [] }, tag: 'tag-1' }, error: null });
+    api.mockResolvedValueOnce({ state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, refresh: { status: 'complete', errors: [] }, tag: 'tag-1' });
     await portfolio.refresh(undefined, 'open');
     expect(portfolio.data).toBe(shown);
     expect(portfolio.refreshRuns[0].status).toBe('complete');
     // A reply without a tag replaces the state and makes the next poll read it in full.
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 4 }, error: null });
+    api.mockResolvedValueOnce({ state: empty(), version: 4 });
     expect(await portfolio.mutate('save_settings', { settings: empty().settings })).toBe(true);
     expect(portfolio.data).not.toBe(shown);
-    invoke.mockResolvedValueOnce({ data: { state: empty(), version: 4 }, error: null });
+    api.mockResolvedValueOnce({ state: empty(), version: 4 });
     await portfolio.load();
-    expect(invoke).toHaveBeenLastCalledWith('portfolio-api', { body: { action: 'read' } });
+    expect(api).toHaveBeenLastCalledWith({ action: 'read' });
   });
 
   it('works out what it needs about history from the snapshots of a reply that has no history status', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
-    portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
+    portfolio.signedIn = true;
     const state = empty();
     state.snapshots = [{ totalCount: 0 } as Snapshot, { totalCount: 2 } as Snapshot];
-    invoke.mockResolvedValueOnce({ data: { state, version: 1, profile }, error: null });
+    api.mockResolvedValueOnce({ state, version: 1, profile });
     await portfolio.load();
     expect(portfolio.history).toEqual({ snapshots: true, holdings: true });
   });
@@ -233,18 +239,17 @@ describe('reading the current state', () => {
     try {
       vi.stubGlobal('window', { addEventListener: vi.fn(), setInterval: vi.fn() });
       vi.stubGlobal('document', { addEventListener: vi.fn(), hidden: false });
-      vi.stubGlobal('location', { hash: '', pathname: '/', search: '' });
-      getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'user-one', email: 'one@example.test' } } }, error: null });
+      vi.stubGlobal('location', { hash: '', pathname: '/', search: '', hostname: 'portfolio.example', origin: 'https://portfolio.example' });
       const point = { id: 'early', timestamp: new Date().toISOString(), totalCount: 1 } as Snapshot;
-      invoke.mockImplementation(async (_name: string, { body }: { body: Record<string, unknown> }) => ({ error: null,
-        data: body.action === 'position_history' ? { snapshots: [], prices: {} } : body.from ? { state: { ...empty(), snapshots: [point] }, version: 1 } : { state: empty(), version: 1, profile, history: { snapshots: true, holdings: true }, tag: 'tag-1' } }));
+      api.mockImplementation(async (body: Record<string, unknown>) =>
+        body.action === 'position_history' ? { snapshots: [], prices: {} } : body.from ? { state: { ...empty(), snapshots: [point] }, version: 1 } : { state: empty(), version: 1, profile, history: { snapshots: true, holdings: true }, tag: 'tag-1' });
       const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
       await portfolio.init({ chart: true });
-      const [early, read] = invoke.mock.calls.map(([, { body }]) => body).filter(body => body.action === 'read');
+      const [early, read] = api.mock.calls.map(([body]) => body).filter(body => body.action === 'read');
       expect(early).toMatchObject({ action: 'read', historyDetails: false });
       expect(Date.parse(early.to) - Date.parse(early.from)).toBe(30 * 86_400_000);
       expect(read).toEqual({ action: 'read' });
-      const ranges = () => invoke.mock.calls.filter(([, { body }]) => body.action === 'read' && body.from).length;
+      const ranges = () => api.mock.calls.filter(([body]) => body.action === 'read' && body.from).length;
       const later = (value: string) => new Date(Date.parse(value) + 2_000).toISOString();
       // A detailed range for an asset chart is not the one read on start.
       await portfolio.loadHistory(later(early.from), later(early.to), true);
@@ -260,38 +265,31 @@ describe('reading the current state', () => {
   });
 });
 
-describe('function region', () => {
+describe('agent endpoint', () => {
   beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); vi.stubGlobal('navigator', { onLine: true }); });
 
-  it('runs API calls and agent URLs in the database region when one is configured', async () => {
-    vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co/', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: 'eu-west-1' }));
+  it('offers agents the MCP endpoint of the address the app is opened at', async () => {
+    vi.doMock('$app/env', () => ({ browser: true }));
     try {
+      vi.stubGlobal('location', { hostname: 'portfolio.example', origin: 'https://portfolio.example' });
       const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
-      portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
-      invoke.mockResolvedValueOnce({ data: { tokens: [] }, error: null });
-      await portfolio.loadAgentTokens();
-      expect(invoke).toHaveBeenCalledWith('portfolio-api', { body: { action: 'list_agent_tokens' }, region: 'eu-west-1' });
-      expect(portfolio.mcpUrl).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp?forceFunctionRegion=eu-west-1');
-      expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp/ptk_abc?forceFunctionRegion=eu-west-1');
+      expect(portfolio.mcpUrl).toBe('https://portfolio.example/mcp');
+      expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://portfolio.example/mcp/ptk_abc');
     } finally {
-      vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
+      vi.doMock('$app/env', () => ({ browser: false }));
     }
-  });
-
-  it('leaves the region to Supabase when none is configured', async () => {
-    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
-    expect(portfolio.mcpUrl).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp');
-    expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp/ptk_abc');
   });
 });
 
 describe('transport failures', () => {
-  it('turns the function client’s internal errors into what to do next', async () => {
-    const { transportFailure } = await import('../../src/lib/client/portfolio.svelte.ts');
-    expect(transportFailure({ name: 'FunctionsFetchError', message: 'Failed to send a request to the Edge Function' }).message).toBe('Could not reach the server. Check your connection and try again.');
-    expect(transportFailure({ name: 'FunctionsRelayError', message: 'Relay Error invoking the Edge Function' }).message).toMatch(/unavailable right now/);
-    expect(transportFailure({ name: 'FunctionsHttpError', message: 'Edge Function returned a non-2xx status code', context: { status: 502 } }).message).toBe('The server could not handle the request (HTTP 502). Try again in a minute.');
-    const other = { name: 'Error', message: 'Other' };
-    expect(transportFailure(other)).toBe(other);
+  beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); api.mockReset(); vi.stubGlobal('navigator', { onLine: true }); });
+
+  it('says what to do when the server cannot be reached or answers without a message', async () => {
+    const { portfolio, transportFailure } = await import('../../src/lib/client/portfolio.svelte.ts');
+    expect(transportFailure().message).toBe('Could not reach the server. Check your connection and try again.');
+    expect(transportFailure(502).message).toBe('The server could not handle the request (HTTP 502). Try again in a minute.');
+    portfolio.signedIn = true;
+    api.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(portfolio.loadHistory('2020-01-01T00:00:00Z')).rejects.toMatchObject({ code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' });
   });
 });

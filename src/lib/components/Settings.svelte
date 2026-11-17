@@ -19,14 +19,13 @@
   let importFile = $state<File | null>(null);
   let selectedRows = $state<string[]>([]);
   let confirmed = $state(false);
-  let copied = $state(false);
   const timezoneOptions = [...new Set(['UTC', portfolio.data?.settings.timezone ?? 'UTC', browserTimezone, ...Intl.supportedValuesOf('timeZone')])].map((zone) => {
     const offset = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(new Date()).find(part => part.type === 'timeZoneName')!.value.replace('GMT', 'UTC');
     return { value: zone, label: `${zone.replaceAll('_', ' ')} (${offset === 'UTC' ? 'UTC+00:00' : offset})` };
   });
   let preview = $derived(portfolio.importPreview);
   let previewCounts = $derived(preview?.counts ?? (preview?.data ? { accounts: preview.data.accounts.length, positions: preview.data.positions.length, snapshots: preview.data.snapshots.length } : null));
-  let browserUsage = $derived(portfolio.operatorStatus?.browser as Record<string, number | string> | undefined);
+  let browserUsage = $derived(portfolio.systemStatus?.browser as Record<string, number | string> | undefined);
   let quotes = $derived(portfolio.data?.quotes ?? []);
   let quoteProviders = $derived(new Set(quotes.filter(quote => quote.kind !== 'fx').map(quote => portfolio.data?.instruments.find(instrument => instrument.id === quote.instrumentId)?.provider)));
   let stockQuotes = $derived(quoteProviders.has('yahoo'));
@@ -41,7 +40,7 @@
     { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly · DefiLlama' : 'Not used' },
     { name: 'DeBank wallets', ready: syncEnabled > 0, status: walletSyncStatus }
   ]);
-  onMount(() => { void portfolio.loadOperatorStatus(); });
+  onMount(() => { void portfolio.loadSystemStatus(); });
   // Between saves the controls show the stored preferences, so a failed save reverts and changes from other devices appear.
   $effect(() => {
     const settings = portfolio.data?.settings;
@@ -91,8 +90,11 @@
 <div class="settings-layout">
   <section class="settings-panel">
     <div class="section-heading">
-      <div><h2>Preferences</h2><p class="muted">Signed in as {portfolio.profile?.email ?? 'personal account'}</p></div>
-      <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}>Sign out</button>
+      <div><h2>Preferences</h2><p class="muted">{portfolio.demo ? 'Demo mode' : 'This browser is signed in'}</p></div>
+      {#if !portfolio.demo}<div class="inline-actions">
+        <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}>Sign out</button>
+        <button class="button secondary small" title="Ends the session in every browser and device" onclick={() => run(() => portfolio.signOut(true))}>Sign out everywhere</button>
+      </div>{/if}
     </div>
     <div class="settings-inline-form">
       <SearchSelect label="Timezone" bind:value={timezone} options={timezoneOptions} disabled={!portfolio.online} onchange={() => void savePreferences()} required />
@@ -151,24 +153,13 @@
     {/if}
   </section>
 
-  {#if portfolio.profile?.operator}
+  {#if portfolio.systemStatus}
     <section class="settings-panel">
-      <div class="section-heading"><h2>Operator</h2><button class="button secondary small" onclick={async () => { if (await portfolio.loadOperatorStatus()) toasts.success('Usage updated.'); }}>Update usage</button></div>
-      {#if portfolio.operatorStatus}
-        <dl class="detail-grid">
-          <div><dt>Active users</dt><dd>{portfolio.operatorStatus.activeUsers} of {portfolio.operatorStatus.maxUsers}{portfolio.operatorStatus.registrationsPaused ? ' · registrations paused' : ''}</dd></div>
-          <div><dt>Database usage</dt><dd>{Number(portfolio.operatorStatus.databaseUsagePercent).toFixed(1)}% · {(Number(portfolio.operatorStatus.databaseBytes) / 1000000).toFixed(1)} MB</dd></div>
-          {#if browserUsage}<div><dt>Browser budget today (UTC)</dt><dd>{browserUsage.chargedSeconds} / {browserUsage.dailyLimitSeconds} s · {browserUsage.manualSeconds} s manual</dd></div>{/if}
-        </dl>
-        {#if Number(portfolio.operatorStatus.databaseUsagePercent) >= 70}<p class="notice warning">Database usage has reached {Number(portfolio.operatorStatus.databaseUsagePercent) >= 85 ? 'the 85% threshold' : 'the 70% warning threshold'}. Export and preserve data before changing retention or storage.</p>{/if}
-      {:else}<p class="muted">{portfolio.demo ? 'Measured cloud usage is unavailable in the local demo.' : 'Loading measured project usage…'}</p>{/if}
-      <div class="import-block">
-        <h3>Invite someone</h3>
-        <p class="muted">One use, valid for seven days.</p>
-        <button class="button secondary" disabled={portfolio.busy || portfolio.demo} onclick={() => run(() => portfolio.mutate('create_invitation'), 'Invitation created. Copy the private link below.')}>Create invitation</button>
-        {#if portfolio.invitationUrl}<label>Private invitation link<input readonly value={portfolio.invitationUrl} /></label><button class="button secondary" onclick={() => run(async () => { await navigator.clipboard.writeText(portfolio.invitationUrl!); copied = true; })}>{copied ? 'Copied' : 'Copy invitation'}</button>{/if}
-        {#if portfolio.demo}<p class="muted">Invitations are available after the cloud project is connected.</p>{/if}
-      </div>
+      <div class="section-heading"><h2>Server</h2><button class="button secondary small" onclick={async () => { if (await portfolio.loadSystemStatus()) toasts.success('Usage updated.'); }}>Update usage</button></div>
+      <dl class="detail-grid">
+        <div><dt>Database size</dt><dd>{(Number(portfolio.systemStatus.databaseBytes) / 1000000).toFixed(1)} MB</dd></div>
+        {#if browserUsage}<div><dt>Browser time today (UTC)</dt><dd>{browserUsage.chargedSeconds} / {browserUsage.dailyLimitSeconds} s · {browserUsage.manualSeconds} s manual</dd></div>{/if}
+      </dl>
     </section>
   {/if}
 

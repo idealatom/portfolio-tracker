@@ -1,6 +1,5 @@
 import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
-import { createClient, type FunctionRegion, type Session } from '@supabase/supabase-js';
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
@@ -9,19 +8,8 @@ import { clock } from './clock';
 import { toasts } from './toasts.svelte.ts';
 
 const environment = publicEnv as Record<string, string | undefined>;
-const url = environment.PUBLIC_SUPABASE_URL;
-const key = environment.PUBLIC_SUPABASE_ANON_KEY;
-const configured = Boolean(url && key);
-/**
- * The database's region. The API function runs near the caller by default and then crosses continents for each of its
- * database calls; pinning it to the database's region keeps those calls local and makes saves several times faster.
- */
-const region = /^[a-z]{2}-[a-z]+-\d$/.test(environment.PUBLIC_SUPABASE_REGION ?? '') ? environment.PUBLIC_SUPABASE_REGION! : null;
-const functionsUrl = configured ? `${url!.replace(/\/$/, '')}/functions/v1/portfolio-api` : null;
-const regionQuery = region ? `?forceFunctionRegion=${region}` : '';
-const client = configured ? createClient(url!, key!, {
-  auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true }
-}) : null;
+/** The server's API, on the app's own origin: the browser sends the session cookie with every call. */
+const API = '/api';
 const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const demoOwner = '00000000-0000-4000-8000-000000000001';
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
@@ -30,12 +18,10 @@ const POSITION_HISTORY_TTL = 10 * 60_000;
 export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
 /** Whether any snapshot is saved, and whether any of them counted a holding. */
 export type HistoryStatus = { snapshots: boolean; holdings: boolean };
-/** A failure before the API answered: the function client's own messages name its internals, not what to do. */
-export function transportFailure(error: { name?: string; message?: string; context?: { status?: number } }) {
-  if (error.name === 'FunctionsFetchError') return { code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' };
-  if (error.name === 'FunctionsRelayError') return { code: 'SERVICE_UNAVAILABLE', message: 'The server is unavailable right now. Try again in a minute.' };
-  if (error.name === 'FunctionsHttpError') return { code: 'SERVICE_UNAVAILABLE', message: `The server could not handle the request${error.context?.status ? ` (HTTP ${error.context.status})` : ''}. Try again in a minute.` };
-  return error;
+/** A failure before the API answered with its own message: say what to do instead of naming the transport. */
+export function transportFailure(status?: number) {
+  if (!status) return { code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' };
+  return { code: 'SERVICE_UNAVAILABLE', message: `The server could not handle the request (HTTP ${status}). Try again in a minute.` };
 }
 const historyStatus = (snapshots: Snapshot[] = []): HistoryStatus => ({ snapshots: snapshots.length > 0, holdings: snapshots.some(snapshot => snapshot.totalCount > 0) });
 const DAY = 86_400_000;
@@ -44,23 +30,22 @@ export const portfolio = new class {
   /** The current portfolio. The app reads it without snapshots (`snapshots` stays empty) and charts load their own range; the demo keeps all of them. */
   data = $state<PortfolioData | null>(null);
   history = $state<HistoryStatus>({ snapshots: false, holdings: false });
-  profile = $state<{ id: string; active: boolean; operator: boolean; email?: string } | null>(null);
-  session = $state<Session | { user: { id: string; email: string } } | null>(null);
+  profile = $state<{ id: string } | null>(null);
+  /** Whether this browser holds a session. It is assumed on start and corrected by the first reply. */
+  signedIn = $state(false);
   loading = $state(true);
   busy = $state(false);
   error = $state('');
   online = $state(true);
   importPreview = $state<any>(null);
-  invitationUrl = $state<string | null>(null);
   lastExportAt = $state<string | null>(null);
-  operatorStatus = $state<Record<string, unknown> | null>(null);
+  systemStatus = $state<Record<string, unknown> | null>(null);
   agentTokens = $state<AgentToken[] | null>(null);
-  /** The MCP endpoint that agents connect to, served by the project's portfolio-api function. */
-  readonly mcpUrl = functionsUrl && `${functionsUrl}/mcp${regionQuery}`;
+  /** The MCP endpoint that agents connect to, served by this app. */
+  readonly mcpUrl = browser ? `${location.origin}/mcp` : null;
   /** The MCP endpoint with the token in its path, for apps that accept only a server URL. */
-  mcpUrlWithToken(secret: string) { return functionsUrl && `${functionsUrl}/mcp/${secret}${regionQuery}`; }
+  mcpUrlWithToken(secret: string) { return this.mcpUrl && `${this.mcpUrl}/${secret}`; }
   refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
-  configured = configured;
   demo = demo;
   version = 0;
   /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
@@ -80,18 +65,24 @@ export const portfolio = new class {
 
   private async request(action: string, payload: Record<string, unknown> = {}) {
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
-    if (!client) throw new Error('Connect Supabase before saving a portfolio.');
     const epoch = this.epoch;
-    const { data, error } = await client.functions.invoke('portfolio-api', { body: { action, ...payload }, ...(region ? { region: region as FunctionRegion } : {}) });
+    let response: Response;
+    try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }); }
+    catch { throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' }); }
     if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
-    const failure = error ? (await error.context?.json?.().catch(() => null))?.error ?? transportFailure(error) : data?.error;
-    if (failure) throw Object.assign(new Error(typeof failure === 'string' ? failure : failure.message ?? 'The request failed. Please try again.'), { code: failure.code });
+    const data = await response.json().catch(() => null);
+    const failure = data?.error ?? (response.ok && data ? null : transportFailure(response.status));
+    if (failure) {
+      // The session ended, here or on the server: back to the sign-in page.
+      if (failure.code === 'UNAUTHORIZED') this.clear();
+      throw Object.assign(new Error(failure.message ?? 'The request failed. Please try again.'), { code: failure.code });
+    }
     return data;
   }
 
   private accept(response: any) {
-    if (!this.session) return;
-    if (response.profile?.active !== false && typeof response.version === 'number' && response.version < this.version) return;
+    if (!this.signedIn) return;
+    if (typeof response.version === 'number' && response.version < this.version) return;
     // The same state again is left in place, so charts keep the history they loaded for it.
     const same = typeof response.tag === 'string' && response.tag === this.tag;
     if ('state' in response && !same) {
@@ -99,7 +90,7 @@ export const portfolio = new class {
       this.history = response.history ?? historyStatus(response.state?.snapshots);
     }
     if (!response.unchanged) this.tag = typeof response.tag === 'string' ? response.tag : null;
-    if (response.profile) this.profile = { ...response.profile, email: this.session?.user.email };
+    if (response.profile) this.profile = { id: response.profile.id };
     if (typeof response.version === 'number') this.version = response.version;
     if (response.refresh) this.refreshRuns = [{ ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') }];
     if (this.demo && this.data) sessionStorage.setItem('portfolio-demo', JSON.stringify({ state: this.data, version: this.version }));
@@ -123,62 +114,41 @@ export const portfolio = new class {
     window.addEventListener('offline', () => { this.online = false; });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.load(); });
     window.setInterval(() => { if (!document.hidden && this.online && !this.busy) void this.load(); }, 30_000);
-    const invitationParams = new URLSearchParams(location.hash.slice(1));
-    const invitation = invitationParams.get('token') ?? invitationParams.get('invite');
-    if (invitation) {
-      sessionStorage.setItem('portfolio-invitation', invitation);
-      history.replaceState(null, '', location.pathname + location.search);
-    }
     try {
       if (this.demo) {
-        this.session = { user: { id: demoOwner, email: 'demo@example.test' } };
-        this.profile = { id: demoOwner, active: true, operator: true, email: 'demo@example.test' };
+        this.signedIn = true;
+        this.profile = { id: demoOwner };
         const saved = sessionStorage.getItem('portfolio-demo');
         if (saved) this.accept(JSON.parse(saved));
         else this.data = { accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, observationStartedAt: null } };
-      } else if (client) {
-        const { data, error } = await client.auth.getSession();
-        if (error) throw error;
-        this.session = data.session;
+      } else {
+        // The session cookie is not readable here, so a session is assumed and the first reply confirms it.
+        this.signedIn = true;
         // The change column's history loads alongside the portfolio instead of after the table appears.
-        if (this.session) this.loadPositionHistory(trendHistoryDays[savedTrendPeriod()]).catch(() => {});
-        client.auth.onAuthStateChange((event, session) => {
-          if (event === 'SIGNED_OUT' || (this.session && session?.user.id !== this.session.user.id)) this.clear();
-          this.session = session;
-          if (session && event !== 'INITIAL_SESSION') setTimeout(() => { void this.load(); }, 0);
-        });
-        if (chart && this.session && navigator.onLine) {
+        this.loadPositionHistory(trendHistoryDays[savedTrendPeriod()]).catch(() => {});
+        if (chart && navigator.onLine) {
           const to = Date.now(), from = to - 30 * DAY;
           const snapshots = this.loadHistory(new Date(from).toISOString(), new Date(to).toISOString());
           snapshots.catch(() => {});
           this.startHistory = { from, to, snapshots };
         }
         await this.load();
-        if (this.profile?.active) void this.refresh(undefined, 'open');
+        if (this.signedIn && this.data) void this.refresh(undefined, 'open');
       }
     } catch (error) { this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.'; }
     finally { this.loading = false; }
   }
 
   async load() {
-    if (this.demo || !this.session || !this.online || this.busy) return;
+    if (this.demo || !this.signedIn || !this.online || this.busy) return;
     const epoch = this.epoch;
     try {
       const response = await this.request('read', this.tag ? { known: this.tag } : {});
       if (epoch !== this.epoch) return;
       this.accept(response);
-      const token = sessionStorage.getItem('portfolio-invitation');
-      if (token) {
-        if (!(response.unchanged ? this.profile : response.profile)?.active) {
-          await this.request('activate_invitation', { token });
-          this.accept(await this.request('read'));
-        }
-        sessionStorage.removeItem('portfolio-invitation');
-      }
       if (epoch === this.epoch) { this.error = ''; toasts.resolve('load'); }
     } catch (error) {
       if (epoch === this.epoch) {
-        if (['INVITATION_INVALID', 'PROFILE_ALREADY_ACTIVE'].includes((error as { code?: string }).code ?? '')) sessionStorage.removeItem('portfolio-invitation');
         this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.';
         toasts.error(this.error, { key: 'load', title: 'Your portfolio could not be updated', duration: 0, action: { label: 'Try again', run: () => this.load() } });
       }
@@ -187,7 +157,7 @@ export const portfolio = new class {
 
   async loadHistory(from?: string, to?: string, details = false): Promise<Snapshot[]> {
     if (this.demo) return this.data?.snapshots ?? [];
-    if (!this.session) return [];
+    if (!this.signedIn) return [];
     // The first chart takes the range read on start when it asks for about the same one; a range that starts a little
     // earlier only adds points the chart leaves out.
     const early = this.startHistory, start = Date.parse(from ?? ''), end = Date.parse(to ?? '');
@@ -206,7 +176,7 @@ export const portfolio = new class {
    */
   loadPositionHistory(days: number): Promise<PositionHistory> {
     if (this.demo) return Promise.resolve({ snapshots: (this.data?.snapshots ?? []).filter(snapshot => snapshot.detailed), prices: {} });
-    if (!this.session) return Promise.resolve({ snapshots: [], prices: {} });
+    if (!this.signedIn) return Promise.resolve({ snapshots: [], prices: {} });
     const cached = this.positionHistory;
     if (cached && cached.epoch === this.epoch && cached.days >= days && Date.now() - cached.loadedAt < POSITION_HISTORY_TTL) return cached.result;
     const from = new Date(Date.now() - days * 86_400_000).toISOString();
@@ -237,14 +207,15 @@ export const portfolio = new class {
     return result.instrument;
   }
 
-  async loadOperatorStatus() {
-    if (this.demo || !this.profile?.operator) return false;
-    try { this.operatorStatus = (await this.request('operator_status')).quotas; return true; }
-    catch (error) { toasts.error(error instanceof Error ? error.message : 'Unable to load project usage.', { key: 'operator-status', title: 'Project usage is unavailable' }); return false; }
+  /** What the server reports about itself: the database's size and today's browser time. */
+  async loadSystemStatus() {
+    if (this.demo || !this.signedIn) return false;
+    try { this.systemStatus = (await this.request('system_status')).status; return true; }
+    catch (error) { toasts.error(error instanceof Error ? error.message : 'Unable to load server usage.', { key: 'system-status', title: 'Server usage is unavailable' }); return false; }
   }
 
   async loadAgentTokens() {
-    if (this.demo || !this.session) return;
+    if (this.demo || !this.signedIn) return;
     try { this.agentTokens = (await this.request('list_agent_tokens')).tokens; }
     catch (error) { toasts.error(error instanceof Error ? error.message : 'Unable to load access tokens.', { key: 'agent-tokens', title: 'Access tokens are unavailable' }); }
   }
@@ -253,7 +224,7 @@ export const portfolio = new class {
   async createAgentToken(name: string, access: AgentToken['access']): Promise<string | null> {
     let secret: string | null = null;
     const done = await this.run(async () => {
-      if (this.demo) throw new Error('Agent access requires a connected Supabase project.');
+      if (this.demo) throw new Error('Agent access needs the server; the demo runs in this browser only.');
       const response = await this.request('create_agent_token', { name, access });
       this.agentTokens = response.tokens;
       secret = response.secret;
@@ -268,13 +239,15 @@ export const portfolio = new class {
     });
   }
 
-  async signIn(inviteToken?: string) {
-    await this.run(async () => {
-      if (!client) throw new Error('Supabase is not configured. Follow the setup guide to enable Google sign-in.');
-      if (inviteToken) sessionStorage.setItem('portfolio-invitation', inviteToken);
-      const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}/auth/callback` } });
-      if (error) throw error;
+  /** Signs this browser in with the instance's password. The server answers with the portfolio and a session cookie. */
+  async signIn(password: string) {
+    const done = await this.run(async () => {
+      const response = await this.request('sign_in', { password });
+      this.signedIn = true;
+      this.accept(response);
     });
+    if (done) void this.refresh(undefined, 'open');
+    return done;
   }
 
   private clear() {
@@ -282,12 +255,11 @@ export const portfolio = new class {
     this.positionHistory = null;
     this.data = null;
     this.profile = null;
-    this.session = null;
+    this.signedIn = false;
     this.importPreview = null;
     this.importBackup = null;
-    this.invitationUrl = null;
     this.lastExportAt = null;
-    this.operatorStatus = null;
+    this.systemStatus = null;
     this.agentTokens = null;
     this.importCsv = null;
     this.refreshRuns = [];
@@ -299,24 +271,18 @@ export const portfolio = new class {
     toasts.clear();
   }
 
-  async signOut() {
-    this.clear();
-    sessionStorage.removeItem('portfolio-invitation');
-    if (client) {
-      const { error } = await client.auth.signOut({ scope: 'local' });
-      if (error) { this.error = error.message; throw error; }
+  /** Ends this browser's session, or every session when `everywhere` is set. A failed request leaves it signed in. */
+  async signOut(everywhere = false) {
+    if (!this.demo) {
+      try { await this.request(everywhere ? 'sign_out_everywhere' : 'sign_out'); }
+      catch (error) { this.error = error instanceof Error ? error.message : 'Could not sign out.'; throw error; }
     }
+    this.clear();
   }
 
   async mutate(action: string, payload: Record<string, unknown> = {}) {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Changes have not been saved.');
-      if (action === 'create_invitation') {
-        if (this.demo) throw new Error('Invitations require a connected Supabase project.');
-        const response = await this.request(action);
-        this.invitationUrl = response.url ?? `${location.origin}/join#invite=${encodeURIComponent(response.token)}`;
-        return;
-      }
       if (this.demo) {
         if (!this.data) throw new Error('Sign in to continue.');
         const { applyMutation } = await import('#lib/shared/operations.ts');
@@ -333,7 +299,7 @@ export const portfolio = new class {
   async refresh(accountId?: string, trigger: 'manual' | 'open' = 'manual') {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
-      if (this.demo) { toasts.info('Demo mode uses manual values. Connect Supabase to refresh market data.', { key: 'refresh' }); return; }
+      if (this.demo) { toasts.info('Demo mode uses manual values. Market data refreshes on a running server.', { key: 'refresh' }); return; }
       const response = await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
       this.accept(response);
       if (trigger !== 'manual') return;

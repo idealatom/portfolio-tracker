@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Account, PortfolioData } from '../../src/lib/domain/types.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import type { Rpc, ServerConfig } from '../../src/lib/server/api.ts';
+import { PASSWORD } from './support.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const state = (): PortfolioData & { version: number } => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 1 });
-const config: ServerConfig = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'secret', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron' };
+const config: ServerConfig = { password: PASSWORD };
 
 describe('one persisted refresh coordinator', () => {
   it('returns an existing lease without making an external request', async () => {

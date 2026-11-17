@@ -33,7 +33,6 @@ const remove = async (key: string, accountId: string, state: Row, current?: numb
 describe('account deletion and the active wallet limit', () => {
   beforeAll(async () => {
     db = await openTestDatabase([A, B]);
-    await db.query('insert into profiles(id,activated) values($1,true),($2,true)', [A, B]);
     await commit('setup', { accounts: [account(BANK), wallet(WALLET, ADDRESS, { archived: true })], positions: [position(CASH, BANK), position(TOKEN, WALLET)] },
       [observation('00000000-0000-4000-8000-000000000031', WALLET, null), observation('00000000-0000-4000-8000-000000000032', WALLET, TOKEN), observation('00000000-0000-4000-8000-000000000033', BANK, CASH)]);
     // A detailed snapshot that holds the wallet: history must keep it after the wallet is deleted.
@@ -122,13 +121,5 @@ describe('account deletion and the active wallet limit', () => {
     const foreign = '00000000-0000-4000-8000-000000000097';
     await db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [foreign, B, JSON.stringify({ ...account(foreign), ownerId: B })]);
     await expect(db.query('select insert_snapshot($1,$2::jsonb,$3)', [A, JSON.stringify(snapshot([item(foreign, null)])), 'import:foreign'])).rejects.toThrow(/SNAPSHOT_ACCOUNT_MISMATCH/);
-  });
-
-  it('denies direct authenticated and anonymous execution', async () => {
-    for (const role of ['authenticated', 'anon']) {
-      await db.exec(`set role ${role};`);
-      await expect(remove('direct', BANK, { accounts: [], positions: [] }, 0)).rejects.toThrow(/permission denied/);
-      await db.exec('reset role;');
-    }
   });
 });

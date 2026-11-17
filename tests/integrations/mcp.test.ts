@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { createHandler, type StoredPortfolio } from '../../src/lib/server/api.ts';
+import { type StoredPortfolio } from '../../src/lib/server/api.ts';
 import type { Account, Instrument, Position, Quote } from '../../src/lib/domain/types.ts';
+import { PASSWORD, SESSION, stubHandler } from './support.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const bankId = '22222222-2222-4222-8222-222222222222';
 const cashId = '33333333-3333-4333-8333-333333333333';
 const writeToken = `ptk_${'a'.repeat(64)}`;
 const readToken = `ptk_${'b'.repeat(64)}`;
-const base = 'https://project.supabase.co/functions/v1/portfolio-api/mcp';
-const config = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'private', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron' };
+const base = 'https://portfolio.example/mcp';
+const config = { password: PASSWORD };
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const chart = () => ({ chart: { result: [{ meta: { symbol: 'AAPL', longName: 'Apple Inc.', exchangeName: 'NMS', instrumentType: 'EQUITY', currency: 'USD', regularMarketPrice: 150, regularMarketTime: Math.floor(Date.now() / 1000) - 3600 } }], error: null } });
 
@@ -22,7 +23,7 @@ function harness() {
   let stored: StoredPortfolio = { accounts: [bank()], positions: [cash()], instruments: [], quotes: [eurRate()], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 3 };
   const tokens = new Map([[hash(writeToken), 'write'], [hash(readToken), 'read']]);
   const calls: string[] = [];
-  const handler = createHandler(config, async (input, init) => {
+  const handler = stubHandler(config, async (input, init) => {
     const url = new URL(String(input));
     if (url.hostname === 'query1.finance.yahoo.com') return Response.json(url.pathname.includes('search') ? { quotes: [{ symbol: 'AAPL', longname: 'Apple Inc.', quoteType: 'EQUITY', exchDisp: 'NASDAQ' }] } : chart());
     const name = url.pathname.split('/').at(-1)!;
@@ -36,7 +37,7 @@ function harness() {
       const snapshots = body.p_history_from === 'infinity' ? [] : stored.snapshots;
       return Response.json(structuredClone({ ...stored, snapshots }));
     }
-    if (name === 'get_profile') return Response.json({ activated: true, isOperator: false });
+    if (name === 'resolve_session') return Response.json({ ownerId: owner });
     if (name === 'get_refresh_status' || name === 'get_operation_result') return Response.json(null);
     if (name === 'get_instrument_quotes') return Response.json(stored.quotes.filter(quote => body.p_instrument_ids.includes(quote.instrumentId)));
     if (name === 'store_quotes') {
@@ -130,7 +131,7 @@ describe('MCP transport', () => {
     const response = await h.post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { authorization: `Bearer ${writeToken}`, origin: 'https://agent.example' });
     expect(response.status).toBe(200);
     expect(response.headers.get('access-control-allow-origin')).toBe('*');
-    const handler = createHandler(config, async () => Response.json(null));
+    const handler = stubHandler(config, async () => Response.json(null));
     expect((await handler(new Request(base, { method: 'OPTIONS' }))).status).toBe(204);
     expect((await handler(new Request(base, { method: 'GET' }))).status).toBe(405);
     expect((await handler(new Request(base, { method: 'DELETE' }))).status).toBe(405);
@@ -138,7 +139,7 @@ describe('MCP transport', () => {
 
   it('keeps the app endpoint closed to agent tokens', async () => {
     const h = harness();
-    const response = await h.post({ action: 'list_agent_tokens' }, { authorization: `Bearer ${writeToken}` }, 'https://project.supabase.co/functions/v1/portfolio-api');
+    const response = await h.post({ action: 'list_agent_tokens' }, { authorization: `Bearer ${writeToken}` }, 'https://portfolio.example/api');
     expect(response.status).toBe(401);
   });
 });
@@ -269,15 +270,15 @@ describe('portfolio tools', () => {
 describe('access token management in the app', () => {
   it('returns a new secret once and stores only its hash', async () => {
     const writes: { name: string; body: Record<string, unknown> }[] = [];
-    const handler = createHandler(config, async (input, init) => {
+    const handler = stubHandler(config, async (input, init) => {
       const name = new URL(String(input)).pathname.split('/').at(-1)!;
       if (name === 'user') return Response.json({ id: owner });
-      if (name === 'get_profile') return Response.json({ activated: true, isOperator: false });
+      if (name === 'resolve_session') return Response.json({ ownerId: owner });
       const body = JSON.parse(String(init?.body ?? '{}'));
       writes.push({ name, body });
       return Response.json(name === 'create_agent_token' ? { id: 'token', name: body.p_name, access: body.p_access, hint: body.p_token_hint } : []);
     });
-    const call = (body: unknown) => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization: 'Bearer session' }, body: JSON.stringify(body) }));
+    const call = (body: unknown) => handler(new Request('https://edge.example', { method: 'POST', headers: { cookie: SESSION.cookie }, body: JSON.stringify(body) }));
     const response = await call({ action: 'create_agent_token', name: ' Claude ', access: 'read' });
     expect(response.status).toBe(200);
     const { secret, token } = await response.json();
@@ -302,14 +303,14 @@ describe('isolation between owners', () => {
     };
     const victimBefore = structuredClone(portfolios[victim]);
     const owners: unknown[] = [];
-    const handler = createHandler(config, async (input, init) => {
+    const handler = stubHandler(config, async (input, init) => {
       const name = new URL(String(input)).pathname.split('/').at(-1)!;
       const body = JSON.parse(String(init?.body ?? '{}'));
       if ('p_owner_id' in body) owners.push(body.p_owner_id);
       if (name === 'resolve_agent_token') return Response.json(body.p_token_hash === hash(writeToken) ? { id: 'token', ownerId: owner, access: 'write' } : null);
       const stored = portfolios[body.p_owner_id];
       if (name === 'get_portfolio') return Response.json(structuredClone(stored));
-      if (name === 'get_profile') return Response.json({ activated: true, isOperator: false });
+      if (name === 'resolve_session') return Response.json({ ownerId: owner });
       if (name === 'get_refresh_status' || name === 'get_operation_result') return Response.json(null);
       if (name === 'acquire_refresh') return Response.json({ status: 'running', runId: 'run' });
       if (name === 'commit_portfolio') {

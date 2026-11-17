@@ -5,12 +5,13 @@ import { runRefresh } from '../../src/lib/server/refresh.ts';
 import type { Rpc, ServerConfig } from '../../src/lib/server/api.ts';
 import { cryptoInstrument, fetchCryptoHistory, fetchCryptoPrices, pricesAgree } from '../../src/lib/server/prices.ts';
 import { lockedByLabel, priceWalletHoldings } from '../../src/lib/server/wallets.ts';
+import { PASSWORD } from './support.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const address = `0x${'1'.repeat(40)}`;
 const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const UNKNOWN = `0x${'3'.repeat(40)}`;
-const config: ServerConfig = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'secret', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron', debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' };
+const config: ServerConfig = { password: PASSWORD, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' };
 const seconds = () => Math.floor(Date.now() / 1000) - 60;
 const llama = (coins: Record<string, unknown>) => Response.json({ coins });
 const wallet = (): Account => ({ id: '21111111-1111-4111-8111-111111111111', ownerId: owner, name: 'Wallet', kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: true, archived: false, version: 1 });

@@ -67,7 +67,7 @@
 <section class="settings-panel" aria-labelledby="agent-access-heading">
   <div class="section-heading"><div><h2 id="agent-access-heading">AI agents</h2><p class="muted">Connect your AI assistant to this portfolio over MCP</p></div></div>
   {#if portfolio.demo || !portfolio.mcpUrl}
-    <p class="muted">Available after the cloud project is connected.</p>
+    <p class="muted">Not available in the demo: agents connect to a running server.</p>
   {:else}
     <form class="settings-inline-form" onsubmit={create}>
       <label class="token-name">Token name<input bind:value={name} maxlength="80" required placeholder="e.g. Claude on my laptop" /></label>

@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { createHandler, type StoredPortfolio } from '../../src/lib/server/api.ts';
+import { type StoredPortfolio } from '../../src/lib/server/api.ts';
 import { fetchStock } from '../../src/lib/server/stocks.ts';
+import { PASSWORD, SESSION, stubHandler } from './support.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
-const config = { supabaseUrl: 'https://project.supabase.co', anonKey: 'public', serviceRoleKey: 'private', allowedOrigin: 'https://portfolio.example', cronSecret: 'cron' };
+const config = { password: PASSWORD };
 const chart = () => ({ chart: { result: [{ meta: { symbol: 'AAPL', longName: 'Apple Inc.', exchangeName: 'NMS', instrumentType: 'EQUITY', currency: 'USD', regularMarketPrice: 150, regularMarketTime: Math.floor(Date.now() / 1000) - 3600 } }], error: null } });
 
-function harness(options: { active?: boolean; authStatus?: number; providerStatus?: number; current?: StoredPortfolio } = {}) {
+function harness(options: { signedIn?: boolean; providerStatus?: number; current?: StoredPortfolio } = {}) {
   const current = options.current ?? { accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 0 };
-  const writes: { name: string; body: Record<string, unknown>; headers: Headers }[] = [];
+  const writes: { name: string; body: Record<string, unknown> }[] = [];
   let providerCalls = 0;
-  const handler = createHandler(config, async (input, init) => {
+  const handler = stubHandler(config, async (input, init) => {
     const url = new URL(String(input));
     if (url.hostname === 'query1.finance.yahoo.com') {
       providerCalls++;
@@ -18,22 +19,21 @@ function harness(options: { active?: boolean; authStatus?: number; providerStatu
         : Response.json(url.pathname.includes('search') ? { quotes: [{ symbol: 'AAPL', longname: 'Apple Inc.', quoteType: 'EQUITY', exchDisp: 'NASDAQ' }] } : chart());
     }
     const name = url.pathname.split('/').at(-1)!;
-    if (name === 'user') return Response.json({ id: owner }, { status: options.authStatus ?? 200 });
-    if (name === 'get_profile') return Response.json({ activated: options.active ?? true, isOperator: false });
+    if (name === 'resolve_session') return Response.json(options.signedIn === false ? null : { ownerId: owner });
     if (name === 'get_portfolio') return Response.json(current);
-    writes.push({ name, body: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) });
+    writes.push({ name, body: JSON.parse(String(init?.body)) });
     return Response.json(null);
   });
   return { current, writes, providerCalls: () => providerCalls,
-    call: (body: Record<string, unknown>, authorization = 'Bearer token') => handler(new Request('https://edge.example', { method: 'POST', headers: { authorization }, body: JSON.stringify(body) })) };
+    call: (body: Record<string, unknown>, cookie = SESSION.cookie) => handler(new Request('https://edge.example', { method: 'POST', headers: { cookie }, body: JSON.stringify(body) })) };
 }
 
 describe('authenticated stock operations', () => {
-  it.each(['search_stocks', 'stock_quote'])('blocks anonymous, expired and inactive callers before %s requests', async (action) => {
-    for (const options of [{ authorization: '' }, { authStatus: 401 }, { active: false }]) {
-      const h = harness(options);
-      const response = await h.call({ action, query: 'Apple', symbol: 'AAPL' }, 'authorization' in options ? options.authorization : undefined);
-      expect([401, 403]).toContain(response.status);
+  it.each(['search_stocks', 'stock_quote'])('blocks callers without a valid session before %s requests', async (action) => {
+    for (const cookie of ['', SESSION.cookie]) {
+      const h = harness({ signedIn: false });
+      const response = await h.call({ action, query: 'Apple', symbol: 'AAPL' }, cookie);
+      expect(response.status).toBe(401);
       expect(h.providerCalls()).toBe(0);
       expect(h.writes).toHaveLength(0);
     }
@@ -47,13 +47,12 @@ describe('authenticated stock operations', () => {
     expect(h.writes).toHaveLength(0);
   });
 
-  it('stores only canonical provider prices with service credentials and creates no snapshot', async () => {
+  it('stores only canonical provider prices and creates no snapshot', async () => {
     const h = harness();
     const response = await h.call({ action: 'stock_quote', symbol: 'AAPL', quote: { price: '999999' }, instrument: { currency: 'EUR' } });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ instrument: { id: 'yahoo:AAPL', currency: 'USD' }, quote: { price: '150', currency: 'USD' } });
     expect(h.writes.map(write => write.name)).toEqual(['store_quotes']);
-    expect(h.writes[0].headers.get('apikey')).toBe('private');
     expect(h.writes[0].body).toMatchObject({ p_instruments: [{ id: 'yahoo:AAPL' }], p_quotes: [{ price: '150' }] });
   });
 

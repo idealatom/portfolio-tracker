@@ -4,7 +4,7 @@ import type { PortfolioData } from '../../src/lib/domain/types.ts';
 
 const { evaluate } = vi.hoisted(() => ({ evaluate: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
-vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: '', PUBLIC_SUPABASE_ANON_KEY: '', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
+vi.mock('$app/env/public', () => ({ PUBLIC_DEMO_MODE: 'false' }));
 vi.mock('../../src/lib/domain/index.ts', async (original) => {
   const domain = await original<typeof import('../../src/lib/domain/index.ts')>();
   evaluate.mockImplementation(domain.evaluatePortfolio);

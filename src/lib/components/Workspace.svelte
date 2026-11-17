@@ -32,17 +32,15 @@
   let selectedAccount = $state<Account | undefined>();
   let selectedPosition = $state<Position | undefined>();
   let offline = $state(false);
-  let shownOwner: string | undefined;
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
   /** Nothing held now or ever: the overview offers a first account or asset instead of a chart. */
   let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.history.holdings);
 
+  // Signing out closes whatever was open.
   $effect(() => {
-    const owner = portfolio.session?.user.id;
-    if (owner === shownOwner) return;
-    shownOwner = owner;
+    if (portfolio.signedIn) return;
     modal = null; editingAccount = undefined; editingPosition = undefined; selectedAccount = undefined; selectedPosition = undefined;
   });
 
@@ -99,8 +97,8 @@
 <a class="skip-link" href="#main-content">Skip to content</a>
 {#if portfolio.loading && !portfolio.data}
   <main id="main-content" class="loading-screen" aria-busy="true"><div class="brand dark"><span class="brand-mark">P</span>portfolio<span class="brand-dot">.</span></div><div class="skeleton wide-skeleton"></div><div class="skeleton"></div><p>Loading your saved portfolio…</p></main>
-{:else if !portfolio.session && !portfolio.demo}
-  <SignIn joining={section === 'join'} onsignin={() => run(() => portfolio.signIn())} />
+{:else if !portfolio.signedIn}
+  <SignIn />
 {:else}
   <div class="app-shell">
     <aside class="sidebar">
@@ -110,7 +108,7 @@
       </nav>
       <div class="sidebar-bottom">
         <ThemeSwitch />
-        <a class="profile-link" href="/settings"><span class="avatar">{(portfolio.profile?.email ?? 'You').slice(0, 1).toUpperCase()}</span><span>My portfolio<small>{portfolio.demo ? 'Demo mode' : portfolio.profile?.email ?? 'Personal account'}</small></span><span aria-hidden="true">↗</span></a>
+        <a class="profile-link" href="/settings"><span class="avatar">P</span><span>My portfolio<small>{portfolio.demo ? 'Demo mode' : 'Settings'}</small></span><span aria-hidden="true">↗</span></a>
       </div>
     </aside>
     <div class="workspace">
@@ -126,7 +124,7 @@
             <div class="inline-actions"><button class="button primary" onclick={addAsset}>+ Add asset</button></div>
           {/if}
         </div>
-        {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Configure Supabase for private cloud persistence.</div>{/if}
+        {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Run the server with a database to keep a portfolio.</div>{/if}
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
@@ -151,8 +149,8 @@
           {:else}
             <Settings />
           {/if}
-        {:else if portfolio.session}
-          <div class="empty-state"><h2>Your invitation is needed</h2><p>This Google account has no active portfolio. Open your invitation link or ask the operator for a new one.</p><button class="button secondary" onclick={() => run(() => portfolio.signOut())}>Sign out</button></div>
+        {:else}
+          <div class="empty-state"><h2>Your portfolio could not be loaded</h2><p>{portfolio.error || 'The server did not answer.'}</p><button class="button secondary" onclick={() => portfolio.load()}>Try again</button></div>
         {/if}
       </main>
     </div>

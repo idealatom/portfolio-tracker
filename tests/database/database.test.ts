@@ -4,18 +4,12 @@ import { openTestDatabase } from './harness';
 
 const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
-const INACTIVE = '00000000-0000-4000-8000-000000000003';
+/** An ID that names no portfolio and no lease. */
+const UNKNOWN = '00000000-0000-4000-8000-000000000003';
+const EMPTY = '00000000-0000-4000-8000-000000000004';
 const ACCOUNT = '00000000-0000-4000-8000-000000000011';
 const POSITION = '00000000-0000-4000-8000-000000000021';
 let db: PGlite;
-
-async function service() {
-  await db.exec("reset role; set request.jwt.claim.role = 'service_role';");
-}
-
-async function user(id: string) {
-  await db.exec(`reset role; set request.jwt.claim.sub = '${id}'; set request.jwt.claim.role = 'authenticated'; set role authenticated;`);
-}
 
 function account(ownerId = A) {
   return { id: ACCOUNT, ownerId, name: 'Bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
@@ -35,20 +29,10 @@ async function commit(ownerId: string, version: number, key: string, state: unkn
 
 describe('PostgreSQL ownership and atomic portfolio operations', () => {
   beforeAll(async () => {
-    db = await openTestDatabase([A, B, INACTIVE]);
-    await service();
-    await db.query('select bootstrap_operator($1)', [A]);
-    await db.query('select issue_invitation($1,$2)', [A, 'a'.repeat(64)]);
-    await db.query('select redeem_invitation($1,$2)', [B, 'a'.repeat(64)]);
+    db = await openTestDatabase([A, B, EMPTY]);
   }, 30_000);
 
   afterAll(async () => { await db?.close(); });
-
-  it('activates a one-use invitation and prevents replay', async () => {
-    await expect(db.query('select redeem_invitation($1,$2)', [INACTIVE, 'a'.repeat(64)])).rejects.toThrow(/INVITATION_INVALID/);
-    const result = await db.query<{ get_profile: { activated: boolean } }>('select get_profile($1)', [INACTIVE]);
-    expect(result.rows[0].get_profile.activated).toBe(false);
-  });
 
   it('commits exact decimal data and snapshot atomically, with idempotent retry', async () => {
     const state = { accounts: [account()], positions: [position()] };
@@ -74,19 +58,8 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(rows.rows[0].count).toBe(0);
   });
 
-  it('isolates raw table reads and rejects all direct client writes', async () => {
-    await user(B);
-    expect((await db.query('select * from accounts')).rows).toHaveLength(0);
-    expect((await db.query('select * from snapshots')).rows).toHaveLength(0);
-    await expect(db.query('select get_portfolio($1)', [A])).rejects.toThrow(/FORBIDDEN/);
-    await expect(db.query('update profiles set is_operator=true')).rejects.toThrow(/permission denied/);
-    await expect(db.query('update accounts set data=data')).rejects.toThrow(/permission denied/);
-    await expect(commit(B, 0, 'client', { accounts: [], positions: [] }, null)).rejects.toThrow(/permission denied/);
-    await user(INACTIVE);
-    expect((await db.query('select * from accounts')).rows).toHaveLength(0);
-    expect((await db.query('select * from instruments')).rows).toHaveLength(0);
-    await expect(db.query('select get_portfolio($1)', [INACTIVE])).rejects.toThrow(/PROFILE_INACTIVE/);
-    await service();
+  it('refuses a portfolio that does not exist', async () => {
+    await expect(db.query('select get_portfolio($1)', [UNKNOWN])).rejects.toThrow(/FORBIDDEN/);
   });
 
   it('does not allow JSON restore to overwrite an existing portfolio', async () => {
@@ -99,7 +72,7 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(first.status).toBe('acquired');
     const repeat = await db.query<{ acquire_refresh: { runId: string; status: string } }>('select acquire_refresh($1,$2)', [A, 'manual']);
     expect(repeat.rows[0].acquire_refresh).toMatchObject({ status: 'running', runId: first.runId });
-    await expect(db.query('select finish_refresh($1,$2,$3)', [first.runId, INACTIVE, 'success'])).rejects.toThrow(/LEASE_LOST/);
+    await expect(db.query('select finish_refresh($1,$2,$3)', [first.runId, UNKNOWN, 'success'])).rejects.toThrow(/LEASE_LOST/);
     await db.query('select finish_refresh($1,$2,$3)', [first.runId, first.leaseToken, 'success']);
   });
 
@@ -118,7 +91,6 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
   });
 
   it('keeps each owner’s wallet cooldown after an open refresh and clears it after a new observation', async () => {
-    await service();
     await db.exec('begin');
     try {
       const walletId = '00000000-0000-4000-8000-000000000071';
@@ -160,7 +132,6 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
   });
 
   it('allows repeated manual wallet syncs while keeping automatic cooldowns and source backoff', async () => {
-    await service();
     await db.exec('begin');
     try {
       const id = '00000000-0000-4000-8000-000000000074';
@@ -236,27 +207,6 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     await db.query('select store_quotes($1)', [JSON.stringify([quote])]);
     await db.query('select store_quotes($1)', [JSON.stringify([{ ...quote, price: '99', observedAt: '2026-10-08T00:00:00Z' }])]);
     expect((await db.query<{ price: string }>("select price::text from quotes where id='fx:EUR'")).rows[0].price).toBe(quote.price);
-    await user(B);
-    await expect(db.query("update quotes set data=data")).rejects.toThrow(/permission denied/);
-    await service();
-  });
-
-  it('removes inactive access immediately and applies activation cap atomically', async () => {
-    await db.query('update profiles set activated=false where id=$1', [B]);
-    await user(B);
-    expect((await db.query('select * from accounts')).rows).toHaveLength(0);
-    await expect(db.query('select get_portfolio($1)', [B])).rejects.toThrow(/PROFILE_INACTIVE/);
-    await service();
-    await db.query('update profiles set activated=true where id=$1', [B]);
-    for (let i = 4; i <= 12; i++) {
-      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
-      await db.query('insert into auth.users values($1)', [id]);
-      const hash = String(i).padStart(64, 'b');
-      await db.query('select issue_invitation($1,$2)', [A, hash]);
-      if (i < 12) await db.query('select redeem_invitation($1,$2)', [id, hash]);
-      else await expect(db.query('select redeem_invitation($1,$2)', [id, hash])).rejects.toThrow(/USER_LIMIT_REACHED/);
-    }
-    expect((await db.query<{ count: number }>('select count(*)::int from profiles where activated')).rows[0].count).toBe(10);
   });
 
   it('reads chart summaries by range and fetches historical details only on request', async () => {
@@ -273,28 +223,23 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect((await db.query('select * from snapshot_items where snapshot_id=$1', [compact.id])).rows).toHaveLength(0);
   });
 
-  it('caps manual positions and keeps operator metrics inaccessible to friends', async () => {
+  it('caps manual positions and reports the server\'s usage', async () => {
     const state = (await db.query<{ state: { accounts: unknown[] } }>('select get_portfolio($1,null,null) state', [A])).rows[0].state;
     const positions = Array.from({ length: 201 }, (_, index) => ({ ...position(), id: index === 0 ? POSITION : crypto.randomUUID() }));
     await expect(commit(A, 2, 'position-cap', { ...state, positions }, snapshot(A, '00000000-0000-4000-8000-000000000041'))).rejects.toThrow(/POSITION_LIMIT_REACHED/);
-    await expect(db.query('select get_operator_status($1)', [B])).rejects.toThrow(/FORBIDDEN/);
-    const operator = (await db.query<{ status: { activeUsers: number; databaseBytes: number; browser: { chargedSeconds: number } } }>('select get_operator_status($1) status', [A])).rows[0].status;
-    expect(operator.activeUsers).toBe(10);
-    expect(operator.databaseBytes).toBeGreaterThan(0);
-    expect(operator.browser.chargedSeconds).toBe(405);
+    const status = (await db.query<{ status: { databaseBytes: number; browser: { chargedSeconds: number } } }>('select get_system_status() status')).rows[0].status;
+    expect(status.databaseBytes).toBeGreaterThan(0);
+    expect(status.browser.chargedSeconds).toBe(405);
   });
 
-  it('pauses new activation and optional snapshots before exhausting storage', async () => {
-    await db.exec('update app_limits set database_limit_bytes=1');
-    const status = (await db.query<{ status: { registrationsPaused: boolean } }>('select get_operator_status($1) status', [A])).rows[0].status;
-    expect(status.registrationsPaused).toBe(true);
-    await expect(db.query('select redeem_invitation($1,$2)', ['00000000-0000-4000-8000-000000000012', '12'.padStart(64, 'b')])).rejects.toThrow(/REGISTRATIONS_PAUSED/);
+  it('records refresh snapshots however large the database is', async () => {
     const state = (await db.query<{ state: unknown }>('select get_portfolio($1,null,null) state', [A])).rows[0].state;
     const point = { ...snapshot(A, '00000000-0000-4000-8000-000000000042'), reason: 'refresh' };
-    await commit(A, 2, 'storage-pressure', state, point);
-    expect((await db.query('select * from snapshots where id=$1', [point.id])).rows).toHaveLength(0);
-    expect((await db.query('select * from accounts where owner_id=$1', [A])).rows.length).toBeGreaterThan(0);
-    await db.exec('update app_limits set database_limit_bytes=500000000');
+    await commit(A, 2, 'refresh-point', state, point);
+    expect((await db.query('select * from snapshots where id=$1', [point.id])).rows).toHaveLength(1);
+    // Later tests count the snapshots that earlier ones saved.
+    await db.query('delete from snapshot_items where snapshot_id=$1', [point.id]);
+    await db.query('delete from snapshots where id=$1', [point.id]);
   });
 
   it('stores a negative DeFi net value while debt magnitudes remain nonnegative', async () => {
@@ -318,16 +263,12 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     const instrument = { id: 'native:1', assetType: 'crypto', name: 'Ether', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1', provider: null, providerId: null, exchange: null, isin: null, chainId: '1', contractAddress: null, native: true, iconUrl: null };
     await db.query('select store_quotes($1,$2)', ['[]', JSON.stringify([instrument])]);
     await db.query('update profiles set restored_instruments=$1 where id=$2', [JSON.stringify([{ ...instrument, id: 'private-asset', name: 'Private asset' }]), A]);
-    const emptyOwner = '00000000-0000-4000-8000-000000000004';
-    await user(emptyOwner);
-    const result = (await db.query<{ state: { positions: unknown[]; instruments: { id: string }[] } }>('select get_portfolio($1) state', [emptyOwner])).rows[0].state;
+    const result = (await db.query<{ state: { positions: unknown[]; instruments: { id: string }[] } }>('select get_portfolio($1) state', [EMPTY])).rows[0].state;
     expect(result.positions).toHaveLength(0);
     expect(result.instruments).toContainEqual(instrument);
     expect(result.instruments.some(row => row.id === 'private-asset')).toBe(false);
-    await user(A);
     const own = (await db.query<{ state: { instruments: { id: string }[] } }>('select get_portfolio($1) state', [A])).rows[0].state;
     expect(own.instruments.some(row => row.id === 'private-asset')).toBe(true);
-    await service();
   });
 
   it('persists an unlisted private investment without changing the existing portfolio', async () => {

@@ -9,6 +9,7 @@ import type { Rpc, StoredPortfolio } from '../../src/lib/server/api.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import { applyMutation } from '../../src/lib/shared/operations.ts';
 import { openTestDatabase } from './harness';
+import { PASSWORD } from '../integrations/support.ts';
 
 const owner = '00000000-0000-4000-8000-000000000001';
 const seed = pbkdf2Sync('abandon '.repeat(11) + 'about', 'mnemonic', 2048, 64, 'sha512');
@@ -52,7 +53,6 @@ it('stores one priced BTC balance after scanning both branches and retains it wh
     // JSONB array arguments and the quote RPC's text[] argument have different wire formats.
     const query: Rpc = (name, raw = {}) => rpc(name, Object.fromEntries(Object.entries(raw).map(([key, value]) =>
       [key, Array.isArray(value) && key !== 'p_instrument_ids' ? JSON.stringify(value) : value])));
-    await query('bootstrap_operator', { p_owner_id: owner });
     const load = () => query<StoredPortfolio>('get_portfolio', { p_owner_id: owner, p_history_details: true });
     const original = await load();
     const time = new Date().toISOString();
@@ -73,7 +73,7 @@ it('stores one priced BTC balance after scanning both branches and retains it wh
       [bitcoinAddress(key.deriveChild(1).deriveChild(0).publicKey!, 'legacy'), { funded: 30_000_001, spent: 10_000_000 }],
       [bitcoinAddress(key.deriveChild(0).deriveChild(0).publicKey!, 'nested-segwit'), { funded: 15_000_000, spent: 15_000_000 }]
     ]);
-    const config = { supabaseUrl: '', anonKey: '', serviceRoleKey: '', allowedOrigin: '', cronSecret: '' };
+    const config = { password: PASSWORD };
     const transport: typeof fetch = async input => {
       const url = new URL(String(input));
       if (url.hostname === 'coins.llama.fi') return Response.json({ coins: {

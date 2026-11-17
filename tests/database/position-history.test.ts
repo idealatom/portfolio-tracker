@@ -4,7 +4,8 @@ import { openTestDatabase } from './harness.ts';
 
 const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
-const INACTIVE = '00000000-0000-4000-8000-000000000003';
+/** An ID that names no portfolio. */
+const UNKNOWN = '00000000-0000-4000-8000-000000000003';
 const DAY = 86_400_000;
 let db: PGlite;
 let sequence = 0;
@@ -32,8 +33,7 @@ describe('change-column position history', () => {
   let recent: string;
   let older: string;
   beforeAll(async () => {
-    db = await openTestDatabase([A, B, INACTIVE]);
-    await db.query('insert into profiles(id,activated) values($1,true),($2,true)', [A, B]);
+    db = await openTestDatabase([A, B]);
     await snapshot(A, 40, true, [item('old')]);
     older = await snapshot(A, 20, true, [item('eth'), item('cash', { positionId: null, kind: 'account_total', assetType: 'cash', name: 'US dollar', instrumentKey: null, chainId: null, unitPrice: null, fxRate: null })]);
     await snapshot(A, 10, false);
@@ -56,11 +56,8 @@ describe('change-column position history', () => {
     expect(await history(A, 0)).toEqual([]);
   });
 
-  it('denies an inactive portfolio, a missing start and direct calls from signed-in users', async () => {
-    await expect(history(INACTIVE, 32)).rejects.toThrow(/PROFILE_INACTIVE/);
+  it('denies an unknown portfolio and a missing start', async () => {
+    await expect(history(UNKNOWN, 32)).rejects.toThrow(/FORBIDDEN/);
     await expect(db.query('select get_position_history($1,null)', [A])).rejects.toThrow(/INVALID_RANGE/);
-    await db.exec(`reset role; set request.jwt.claim.sub = '${A}'; set request.jwt.claim.role = 'authenticated'; set role authenticated;`);
-    try { await expect(history(A, 32)).rejects.toThrow(/permission denied/); }
-    finally { await db.exec("reset role; set request.jwt.claim.sub = ''; set request.jwt.claim.role = 'service_role';"); }
   });
 });
