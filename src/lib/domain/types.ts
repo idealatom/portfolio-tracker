@@ -23,6 +23,8 @@ export interface Account {
   bitcoinScanMode?: BitcoinScanMode;
   valuationMode: 'detailed' | 'account_total';
   source: 'manual' | 'debank' | 'bitcoin';
+  /** Pause DeBank balance checks while keeping existing holdings and market pricing. Absent means enabled. */
+  syncPaused?: boolean;
   totalValueUsd: DecimalString | null;
   totalObservedAt: string | null;
   observationId: string | null;

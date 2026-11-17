@@ -49,13 +49,18 @@ describe('account deletion and the active wallet limit', () => {
     expect((await stored()).accounts).toHaveLength(2);
   });
 
-  it('refuses while a DeBank sync of the wallet is running', async () => {
+  it('refuses while a DeBank sync of the wallet is running, then allows deletion after the lease expires', async () => {
     await db.exec('begin');
     try {
       const run = (await db.query<{ id: string }>("insert into refresh_runs(owner_id,trigger) values($1,'manual') returning id", [A])).rows[0].id;
       await db.exec("insert into browser_budget(day) values(current_date) on conflict do nothing");
       await db.query("insert into browser_attempts(owner_id,run_id,account_id,account_version,day,manual) values($1,$2,$3,1,current_date,true)", [A, run, WALLET]);
-      await expect(remove('syncing', WALLET, { accounts: [account(BANK)], positions: [position(CASH, BANK)] })).rejects.toThrow(/ACCOUNT_SYNCING/);
+      const rest = { accounts: [account(BANK)], positions: [position(CASH, BANK)] };
+      await db.exec('savepoint before_delete');
+      await expect(remove('syncing', WALLET, rest)).rejects.toThrow(/ACCOUNT_SYNCING/);
+      await db.exec('rollback to savepoint before_delete');
+      await db.query("update refresh_runs set lease_until=now()-interval '1 second' where id=$1", [run]);
+      await expect(remove('expired', WALLET, rest)).resolves.toMatchObject({ replayed: false });
     } finally { await db.exec('rollback'); }
   });
 
@@ -90,14 +95,26 @@ describe('account deletion and the active wallet limit', () => {
     expect((await stored()).accounts.map(row => row.address)).toContain(ADDRESS);
   });
 
-  it('counts only active EVM wallets toward the limit of ten', async () => {
+  it('only counts wallets with DeBank sync enabled toward the ten slots', async () => {
     const current = (await stored()).accounts.filter(row => row.id !== '00000000-0000-4000-8000-000000000013');
     const wallets = (count: number, start: number, extra: Row = {}) => Array.from({ length: count }, (_, index) => wallet(`00000000-0000-4000-8000-0000000002${String(start + index).padStart(2, '0')}`, `0x${String(start + index).padStart(40, '0')}`, extra));
     const existing = (await stored()).accounts.filter(row => row.id === '00000000-0000-4000-8000-000000000013');
-    const archived = wallets(3, 1, { archived: true });
-    const active = wallets(9, 4);
-    await commit('ten-active', { accounts: [...current, ...existing, ...archived, ...active], positions: [position(CASH, BANK)] });
-    await expect(commit('eleven-active', { accounts: [...current, ...existing, ...archived, ...active, ...wallets(1, 13)], positions: [position(CASH, BANK)] })).rejects.toThrow(/ADDRESS_LIMIT_REACHED/);
+    const archived = wallets(3, 1, { source: 'debank', archived: true });
+    const active = wallets(10, 4, { source: 'debank' });
+    const [paused] = wallets(1, 14, { source: 'debank', syncPaused: true });
+    const positions = [position(CASH, BANK)];
+    const otherAccounts = [...current, ...existing, ...archived];
+    await commit('ten-enabled', { accounts: [...otherAccounts, ...active, paused], positions });
+    const resumed = { ...paused, version: 2, syncPaused: false };
+    await expect(commit('eleven-enabled', { accounts: [...otherAccounts, ...active, resumed], positions })).rejects.toThrow(/ADDRESS_LIMIT_REACHED/);
+
+    const run = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
+    const reserve = async () => (await db.query<{ result: unknown }>('select reserve_browser_attempt($1,$2,$3) result', [run.runId, run.leaseToken, paused.id])).rows[0].result;
+    expect(await reserve()).toEqual({ status: 'deferred', reason: 'sync_paused' });
+    expect((await db.query('select id from browser_attempts where account_id=$1', [paused.id])).rows).toEqual([]);
+    const [first, ...remaining] = active;
+    await commit('swap-slot', { accounts: [...otherAccounts, { ...first, version: 2, syncPaused: true }, ...remaining, resumed], positions });
+    expect(await reserve()).toMatchObject({ status: 'acquired' });
   });
 
   it('restores history naming a deleted account but not one that belongs to another owner', async () => {

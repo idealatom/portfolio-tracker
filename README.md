@@ -45,7 +45,7 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 
 ## Application
 
-- Accounts for banks, brokers, exchanges, public EVM wallets and watch-only Bitcoin wallets; archive and restore without deleting history.
+- Accounts for banks, brokers, exchanges, public EVM wallets and watch-only Bitcoin wallets. Open **Details** to archive, restore or permanently delete an account. Deleting removes its positions and balance observations; past portfolio totals keep their recorded values. Wallet addresses and Bitcoin account keys are unique per portfolio, including archived accounts. The app flags matching account names for review.
 - Cash in ISO currencies, deposits, listed stocks/ETFs, private pre-IPO and venture investments, crypto and DeFi; separate balance and price timestamps.
 - Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
@@ -60,7 +60,7 @@ The verified-instrument selector exposes the small, service-managed public catal
 
 ## DeBank amounts, market prices
 
-A DeBank sync (daily, or **Sync DeBank**) records amounts only. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly per owner, and a sync fetches fresh prices for the wallet it reads.
+A DeBank sync (daily, or **Sync DeBank**) records amounts only. Use **Pause sync** in Accounts to skip balance checks for a wallet while keeping its last recorded holdings and market pricing. Resume when you want it checked again. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly per owner, and a sync fetches fresh prices for the wallet it reads.
 
 - **Shared instruments.** A priced token becomes the shared instrument `defillama:<chain id>:<contract | native>`. Native coins use DefiLlama's CoinGecko key (ETH on L2s as `coingecko:ethereum`, HYPE as `coingecko:hyperliquid`).
 - **Fallbacks.** A token DefiLlama does not price, prices with a confidence below 0.9, or values more than 20% away from DeBank's own value (for holdings of at least $25) keeps DeBank's value from the last sync and is labelled as such. A mismatch is reported on the wallet as `price mismatch`. Net DeFi positions without a token breakdown keep DeBank's value.
@@ -141,7 +141,7 @@ The endpoint speaks MCP over Streamable HTTP, statelessly, in both protocol eras
 
 ## Operating limits and recovery
 
-Initial caps are 10 activated users, 10 EVM addresses and 200 manual positions per user. Browser execution is serialized with a daily application budget; this budget does not measure unrelated consumers of the same Cloudflare account. The operator view reports measured database usage and warnings. Unlimited multi-year detailed history is not promised by the free tier.
+Initial caps are 10 activated users, plus up to 10 wallets with DeBank sync enabled and 200 open manual positions per user. Manual, paused and archived wallets do not use a DeBank sync slot. Browser execution is serialized with a daily application budget; this budget does not measure unrelated consumers of the same Cloudflare account. The operator view reports measured database usage and warnings. Unlimited multi-year detailed history is not promised by the free tier.
 
 No import changes global quotes. JSON restore remaps ownership/IDs and requires an empty target. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
 

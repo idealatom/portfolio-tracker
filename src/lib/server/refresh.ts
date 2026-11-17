@@ -1,7 +1,7 @@
 import { BITCOIN_SYNC_INTERVAL_MS } from '../domain/bitcoin.ts';
 import { refreshBitcoinWallet } from './bitcoin.ts';
 import { currencies } from '../catalog.ts';
-import { createSnapshot, debankObservationStale, Decimal } from '../domain/index.ts';
+import { canSyncWallet, createSnapshot, debankObservationStale, Decimal } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
 import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
@@ -71,8 +71,11 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
   };
   try {
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
-    if (options.accountId && !initial.accounts.some((account) => account.id === options.accountId && !account.archived)) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
-    const accounts = initial.accounts.filter(account => !account.archived && (account.source === 'debank' || account.source === 'bitcoin')).sort((left, right) => left.id.localeCompare(right.id));
+    const requested = options.accountId ? initial.accounts.find(account => account.id === options.accountId && !account.archived) : undefined;
+    if (options.accountId && !requested) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
+    if (requested?.syncPaused) throw new RequestError('SYNC_PAUSED', refreshProblemMessage({ source: 'debank', code: 'sync_paused' }), 409);
+    // DeBank wallets that are not paused and active Bitcoin wallets take turns.
+    const accounts = initial.accounts.filter(account => canSyncWallet(account) || (account.source === 'bitcoin' && !account.archived)).sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
     const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
@@ -131,7 +134,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     if (fetched.crypto && (await storeWalletPrices(state, fetched.crypto, { bump: true })).changed) changed = true;
     if (fetched.crypto || stocks.length) await backfillPrices(state);
     const observations: Observation[] = [];
-    const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts[walletIndex];
+    const account = requested ?? accounts[walletIndex];
     if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
       const nextWalletCursor = (accounts.findIndex(row => row.id === account.id) + 1) * 2;
       if (account.source === 'bitcoin') {
@@ -155,14 +158,14 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
           deferred = true;
           nextAvailableAt = attempt.nextAvailableAt;
           errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
-          if (attempt.reason === 'frequency') cursor = nextWalletCursor;
+          if (attempt.reason === 'frequency' || attempt.reason === 'sync_paused') cursor = nextWalletCursor;
         } else {
           const result = await fetchDeBank(account.address!, { cloudflareAccountId: config.cloudflareAccountId, apiToken: config.cloudflareApiToken, fetchImpl: transport });
           const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;
           await rpc('finish_browser_attempt', { p_attempt_id: attempt.attemptId, p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_measured_seconds: result.browser_ms_used === null ? null : result.browser_ms_used / 1000, p_outcome: result.quota_uncertain ? 'unknown' : valid ? 'success' : 'error', p_error: result.error_code, p_retry_after: result.retry_after });
           const current = state.accounts.find((row) => row.id === account.id);
           const olderSource = result.source_updated_at !== null && current?.totalObservedAt !== null && current?.totalObservedAt !== undefined && Date.parse(result.source_updated_at) < Date.parse(current.totalObservedAt);
-          if (valid && !olderSource && current && !current.archived && current.source === 'debank' && current.version === account.version) {
+          if (valid && !olderSource && current && canSyncWallet(current) && current.version === account.version) {
             const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId: account.id, positionId: null, source: 'debank', observedAt: result.fetched_at, fetchedAt: result.fetched_at, sourceAge: result.source_age, parserVersion: result.parser_version, totalValueUsd: result.total_usd, detailComplete: result.detail_complete, precision: result.precision ?? undefined, roundingErrorUsd: result.total_rounding_error_usd };
             const stale = debankObservationStale(observation, result.fetched_at);
             observations.push(observation);

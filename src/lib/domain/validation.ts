@@ -2,6 +2,7 @@ import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
 import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
 import { getAddress } from 'viem';
+import { accountWithAddress, duplicateAddressMessage } from './accounts.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { isWebsiteUrl } from '../shared/icon-origins.ts';
@@ -60,6 +61,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   for (const field of ['id', 'ownerId'] as const) if (typeof account[field] !== 'string' || !account[field]) add(field, 'A record identifier is required');
   for (const field of ['detailComplete', 'stale', 'archived'] as const) if (typeof account[field] !== 'boolean') add(field, 'Expected a boolean');
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
+  if (account.syncPaused !== undefined && (typeof account.syncPaused !== 'boolean' || account.source !== 'debank')) add('syncPaused', 'Only DeBank wallets can pause sync');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
@@ -68,8 +70,9 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (account.valuationMode === 'account_total' && account.kind !== 'evm') add('valuationMode', 'Account totals are available for EVM accounts only');
   if (account.kind === 'evm') {
     try {
-      const address = normalizeAddress(account.address!);
-      if (accounts.some(other => other.ownerId === account.ownerId && other.id !== account.id && other.address?.toLowerCase() === address)) add('address', 'This address already exists; restore or delete the archived account first');
+      normalizeAddress(account.address!);
+      const matching = accountWithAddress(account, accounts);
+      if (matching) add('address', duplicateAddressMessage(matching));
     } catch (error) { add('address', (error as Error).message); }
   } else if (account.address !== null) add('address', 'Only EVM accounts have an address');
   if (account.kind === 'bitcoin') {

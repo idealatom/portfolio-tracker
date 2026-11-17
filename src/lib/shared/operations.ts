@@ -1,12 +1,12 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { parsePositionCsv, validatePortfolio } from '../domain/index.ts';
+import { DEBANK_SYNC_LIMIT, canSyncWallet, parsePositionCsv, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
 }
 
-export const EVM_LIMIT_MESSAGE = 'A portfolio supports up to 10 active EVM wallets. Archive or delete one first; archived wallets do not count.';
+export const EVM_LIMIT_MESSAGE = `Up to ${DEBANK_SYNC_LIMIT} wallets can sync with DeBank. Pause sync on another wallet to free a slot. Manual, paused and archived wallets do not count.`;
 
 export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), automaticDeBank = false): { state: PortfolioData; reason: Snapshot['reason'] } {
   const state = structuredClone(data);
@@ -42,7 +42,6 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     }
     case 'save_account': {
       const account = versioned(payload.account as Account, state.accounts);
-      if (account.source === 'debank' && !automaticDeBank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank imports require deployment verification. Use manual confirmation for now.', 409);
       if (account.address) {
         if (typeof account.address !== 'string') throw new RequestError('INVALID_DATA', 'Invalid EVM address.', 422);
         account.address = account.address.toLowerCase();
@@ -50,6 +49,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const index = state.accounts.findIndex((row) => row.id === account.id);
       const previous = index < 0 ? undefined : state.accounts[index];
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
+      // Older clients may omit the pause setting on an edit; keep the saved choice.
+      if (account.source === 'debank' && account.syncPaused === undefined && previous?.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
+      if (canSyncWallet(account) && !(previous && canSyncWallet(previous)) && !automaticDeBank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
       if (account.kind === 'bitcoin') {
         let key;
         try { key = bitcoinAccountKey(account.bitcoinXpub); }
@@ -81,7 +83,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (state.accounts.filter(row => row.kind === 'bitcoin' && !row.archived).length > 10) {
         throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active Bitcoin wallets.', 422);
       }
-      if (state.accounts.filter((row) => row.kind === 'evm' && !row.archived).length > 10) throw new RequestError('PORTFOLIO_LIMIT', EVM_LIMIT_MESSAGE, 422);
+      if (state.accounts.filter(canSyncWallet).length > DEBANK_SYNC_LIMIT) throw new RequestError('PORTFOLIO_LIMIT', EVM_LIMIT_MESSAGE, 422);
       break;
     }
     case 'save_position': {

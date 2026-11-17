@@ -14,7 +14,7 @@ const schemas: Record<string, Record<string, string>> = {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: 'manual|debank|bitcoin', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
     bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`,
-    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
+    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url', syncPaused: '~boolean'
   },
   instruments: {
     id: 'id', assetType: assetTypes, name: 'id', symbol: 'text', currency: 'currency', quoteUnitFactor: 'decimal',

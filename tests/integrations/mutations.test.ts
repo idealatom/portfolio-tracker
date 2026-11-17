@@ -50,12 +50,24 @@ describe('shared mutations', () => {
     expect(() => applyMutation(original, 'delete_account', { id: '99999999-9999-4999-8999-999999999999', version: 1 }, owner, now)).toThrow('not found');
   });
 
-  it('counts only active wallets toward the EVM limit', () => {
-    const wallet = (index: number, archived = false): Account => ({ ...account, id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, kind: 'evm', address: `0x${String(index).padStart(40, '0')}`, archived });
-    const original = { ...state(), accounts: [...Array.from({ length: 9 }, (_, index) => wallet(index + 1)), wallet(10, true), wallet(11, true)] };
-    const added = applyMutation(original, 'save_account', { account: { ...wallet(12), version: 0 } }, owner, now).state;
-    expect(added.accounts.filter((row) => !row.archived)).toHaveLength(10);
-    expect(() => applyMutation(added, 'save_account', { account: { ...wallet(13), version: 0 } }, owner, now)).toThrow('up to 10 active EVM wallets');
+  it('keeps manual, paused and archived wallets outside the sync limit and lets users swap slots', () => {
+    const wallet = (index: number, options: Partial<Account> = {}): Account => ({
+      ...account, id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, kind: 'evm', source: 'debank', address: `0x${String(index).padStart(40, '0')}`, ...options
+    });
+    const active = Array.from({ length: 10 }, (_, index) => wallet(index + 1));
+    active[0] = { ...active[0], totalValueUsd: '125', totalObservedAt: now };
+    const original = { ...state(), accounts: [...active, wallet(11, { archived: true })] };
+    const save = (data: PortfolioData, next: Account, configured = true) => applyMutation(data, 'save_account', { account: next }, owner, now, configured).state;
+    const manual = save(original, wallet(12, { source: 'manual', version: 0 }));
+    const added = save(manual, wallet(13, { syncPaused: true, version: 0 }), false);
+    expect(added.accounts).toHaveLength(13);
+    expect(() => save(added, { ...added.accounts[12], syncPaused: false })).toThrow('Pause sync on another wallet');
+    expect(() => save(added, { ...added.accounts[10], archived: false })).toThrow('Pause sync on another wallet');
+    const paused = save(added, { ...active[0], syncPaused: true }, false);
+    expect(paused.accounts[0]).toMatchObject({ archived: false, syncPaused: true, totalValueUsd: '125', totalObservedAt: now });
+    const { syncPaused: _, ...olderClientEdit } = paused.accounts[0];
+    expect(save(paused, { ...olderClientEdit, name: 'Renamed' }).accounts[0].syncPaused).toBe(true);
+    expect(save(paused, { ...paused.accounts[12], syncPaused: false }).accounts[12].syncPaused).toBe(false);
   });
 
   it('rejects editing a record version no longer current', () => {
