@@ -145,7 +145,7 @@
             <Settings />
           {/if}
         {:else if portfolio.session}
-          <div class="empty-state"><h2>Your invitation is needed</h2><p>This Google account has no active portfolio. Open your invitation link or ask the operator for a new one.</p><button class="button secondary" onclick={() => run(() => portfolio.signOut())}>Sign out</button></div>
+          <div class="empty-state"><h2>Your invitation is needed</h2><p>This account has no active portfolio. Open your invitation link or ask the operator for a new one.</p><button class="button secondary" onclick={() => run(() => portfolio.signOut())}>Sign out</button></div>
         {/if}
       </main>
     </div>

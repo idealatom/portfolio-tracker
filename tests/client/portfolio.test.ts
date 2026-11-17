@@ -3,7 +3,7 @@ import type { Instrument, PortfolioData, Quote, Snapshot } from '../../src/lib/d
 
 const { invoke, signOut, getSession } = vi.hoisted(() => ({ invoke: vi.fn(), signOut: vi.fn(), getSession: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
-vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
+vi.mock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_PASSWORD_SIGN_IN: 'false', PUBLIC_GOOGLE_SIGN_IN: 'true', PUBLIC_SUPABASE_REGION: '' }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ functions: { invoke }, auth: { signOut, getSession, onAuthStateChange: vi.fn() } }) }));
 
 const empty = (): PortfolioData => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
@@ -264,7 +264,7 @@ describe('function region', () => {
   beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); vi.stubGlobal('navigator', { onLine: true }); });
 
   it('runs API calls and agent URLs in the database region when one is configured', async () => {
-    vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co/', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: 'eu-west-1' }));
+    vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co/', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_PASSWORD_SIGN_IN: 'false', PUBLIC_GOOGLE_SIGN_IN: 'true', PUBLIC_SUPABASE_REGION: 'eu-west-1' }));
     try {
       const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
       portfolio.session = { user: { id: 'user-one', email: 'one@example.test' } };
@@ -274,7 +274,7 @@ describe('function region', () => {
       expect(portfolio.mcpUrl).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp?forceFunctionRegion=eu-west-1');
       expect(portfolio.mcpUrlWithToken('ptk_abc')).toBe('https://example.supabase.co/functions/v1/portfolio-api/mcp/ptk_abc?forceFunctionRegion=eu-west-1');
     } finally {
-      vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_SUPABASE_REGION: '' }));
+      vi.doMock('$app/env/public', () => ({ PUBLIC_SUPABASE_URL: 'https://example.supabase.co', PUBLIC_SUPABASE_ANON_KEY: 'test', PUBLIC_DEMO_MODE: 'false', PUBLIC_PASSWORD_SIGN_IN: 'false', PUBLIC_GOOGLE_SIGN_IN: 'true', PUBLIC_SUPABASE_REGION: '' }));
     }
   });
 

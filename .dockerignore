@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!src/
+!src/**
+!static/
+!static/**
+!supabase/
+!supabase/functions/
+!supabase/functions/**
+!deploy/
+!deploy/*.conf
+!deploy/*.ts

@@ -25,6 +25,10 @@ Demo mode is restricted to `localhost` and `127.0.0.1`. Its data is isolated in 
 
 The demo starts empty. For a realistic sample portfolio, run `node scripts/demo-seed.ts > demo.json` and store the file's contents as `sessionStorage['portfolio-demo']` in the demo tab, then reload.
 
+## Self-host with Docker Compose
+
+Run an independent instance with local PostgreSQL, Supabase Auth, the portfolio API and a scheduler. Email/password sign-in works without a Google account. See the [deployment guide](docs/self-hosted.md) and [backup and recovery guide](docs/self-hosted-backup.md).
+
 ## Contributing
 
 Work on a branch and open a pull request against `main`. GitHub Actions runs the type check, the tests and the desktop browser tests on every pull request. Only the owner lands work on `main` and deploys. [`AGENTS.md`](AGENTS.md) describes the workflow for people and their AI agents: branches and worktrees, the checks to run, pull requests and releases.

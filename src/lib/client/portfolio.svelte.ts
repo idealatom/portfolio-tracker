@@ -62,6 +62,8 @@ export const portfolio = new class {
   refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
   configured = configured;
   demo = demo;
+  readonly passwordSignInEnabled = environment.PUBLIC_PASSWORD_SIGN_IN === 'true';
+  readonly googleSignInEnabled = environment.PUBLIC_GOOGLE_SIGN_IN !== 'false';
   version = 0;
   /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
   private tag: string | null = null;
@@ -271,6 +273,14 @@ export const portfolio = new class {
       if (!client) throw new Error('Supabase is not configured. Follow the setup guide to enable Google sign-in.');
       if (inviteToken) sessionStorage.setItem('portfolio-invitation', inviteToken);
       const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}/auth/callback` } });
+      if (error) throw error;
+    });
+  }
+
+  async signInWithPassword(email: string, password: string) {
+    await this.run(async () => {
+      if (!client) throw new Error('Connect Supabase before signing in.');
+      const { error } = await client.auth.signInWithPassword({ email, password });
       if (error) throw error;
     });
   }

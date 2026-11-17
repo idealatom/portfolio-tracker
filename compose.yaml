@@ -1,0 +1,122 @@
+name: portfolio-tracker
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run deploy/init-env.sh first}
+      POSTGRES_DB: postgres
+    volumes:
+      - portfolio-db:/var/lib/postgresql/data
+      - portfolio-db-config:/etc/postgresql-custom
+      - ./deploy/db-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-portfolio-roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  auth:
+    image: supabase/gotrue:v2.197.0
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: ${APP_ORIGIN:?Set APP_ORIGIN}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_SITE_URL: ${APP_ORIGIN}
+      GOTRUE_URI_ALLOW_LIST: ${APP_ORIGIN}/auth/callback
+      GOTRUE_DISABLE_SIGNUP: ${DISABLE_SIGNUP:-true}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_PASSWORD_MIN_LENGTH: "12"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?Run deploy/init-env.sh first}
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_EXTERNAL_GOOGLE_ENABLED: ${GOOGLE_ENABLED:-false}
+      GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_GOOGLE_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI: ${APP_ORIGIN}/auth/v1/callback
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9999/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  migrate:
+    image: supabase/postgres:17.6.1.136
+    depends_on:
+      auth: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/deploy/migrate.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./supabase/migrations:/migrations:ro
+      - ./deploy/migrate.sh:/deploy/migrate.sh:ro
+  rest:
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_ADMIN_SERVER_HOST: localhost
+      PGRST_ADMIN_SERVER_PORT: 3001
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+      args:
+        PUBLIC_SUPABASE_URL: ${APP_ORIGIN}
+        PUBLIC_SUPABASE_ANON_KEY: ${ANON_KEY:?Run deploy/init-env.sh first}
+        PUBLIC_GOOGLE_SIGN_IN: ${GOOGLE_ENABLED:-false}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORTFOLIO_PORT:-8080}:8080"
+  api:
+    build:
+      context: .
+      dockerfile: deploy/api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      rest: { condition: service_healthy }
+      web: { condition: service_started }
+    environment:
+      SUPABASE_URL: http://web:8081
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?Run deploy/init-env.sh first}
+      APP_ORIGIN: ${APP_ORIGIN}
+      CRON_SECRET: ${CRON_SECRET:?Run deploy/init-env.sh first}
+      DEBANK_IMPORT_VERIFIED: ${DEBANK_IMPORT_VERIFIED:-false}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_BROWSER_TOKEN: ${CLOUDFLARE_BROWSER_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "deno", "eval", "if ((await fetch('http://127.0.0.1:8000/', { method: 'POST' })).status !== 401) Deno.exit(1)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  scheduler:
+    image: denoland/deno:2.9.5
+    user: deno
+    volumes:
+      - ./deploy/scheduler.ts:/scheduler.ts:ro
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      CRON_SECRET: ${CRON_SECRET}
+    command: ["run", "--allow-env=CRON_SECRET", "--allow-net=api:8000", "/scheduler.ts"]
+
+volumes:
+  portfolio-db:
+  portfolio-db-config:
