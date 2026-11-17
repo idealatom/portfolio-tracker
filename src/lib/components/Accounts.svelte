@@ -46,8 +46,10 @@
           {@const value = accountValues.find((item) => item.key === account.id)}
           {@const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed)}
           {@const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt))}
-          {@const lastSync = observations.find((item) => item.source === 'debank')}
-          {@const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0]}
+          {@const lastSync = observations.find((item) => item.source === 'debank' && !item.positionId)}
+          {@const updated = account.valuationMode === 'account_total'
+            ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt
+            : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? lastSync?.observedAt}
           {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
           {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
           {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}

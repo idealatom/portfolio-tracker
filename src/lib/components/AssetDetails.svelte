@@ -7,7 +7,7 @@
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity } from './display';
+  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
     position: Position;
     data: PortfolioData;
@@ -26,11 +26,13 @@
   let account = $derived(data.accounts.find((account) => account.id === position.accountId));
   let chain = $derived(chainById(instrument?.chainId ?? position.chainId ?? ''));
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? data.quotes.filter(row => row.instrumentId === position.instrumentId && row.kind !== 'fx').sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0] : undefined);
-  /** A wallet holding priced by the market whose price is current: when it is stale, the last DeBank sync is what aged. */
-  let walletAmountStale = $derived(position.source === 'debank' && item?.source === 'market' && !!quote && !quote.stale && Date.now() - Date.parse(quote.observedAt) < 86_400_000);
+  let staleAbout = $derived(item?.stale ? staleSubject(item, position) : null);
+  let missingFx = $derived(item?.valueUsd === null && item.priceKind === 'fx' && item.fxRate === null);
   let sourceLabel = $derived(position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
-    : item?.source === 'market' ? `Market quote · ${item.priceKind}` : item?.priceKind === 'missing' ? 'Manual · price missing' : 'Manual entry');
+    : item?.priceKind === 'fx' ? `Balance in ${position.currency}`
+    : item?.priceKind === 'missing' ? 'Market quote unavailable'
+    : item?.source === 'market' ? `Market quote · ${item.priceKind}` : 'Manual entry');
   let profitFeePercent = $derived(Number(position.profitFeePercent ?? 0));
   let feePercent = $derived(Number(position.feePercent ?? 0));
   let valueLabel = $derived(position.direction === 'liability' ? 'Liability' : feePercent || profitFeePercent ? 'Value after exit commissions' : 'Current value');
@@ -60,7 +62,9 @@
           <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} title="Open account" onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
         {/if}
         {#if quantity !== null}<div><dt>Confirmed amount</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
-        {#if unitPrice || position.valuationMode !== 'manual_total'}
+        {#if position.valuationMode === 'fx'}
+          {#if position.currency !== 'USD'}<div><dt>USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
+        {:else if unitPrice || position.valuationMode !== 'manual_total'}
           <div><dt>Unit price</dt><dd>{#if unitPrice}<ExactNumber text={shortPrice(unitPrice, position.currency)} exact={exact(unitPrice)} />{:else}Not available{/if} <small class="fact-note">{modeLabel}</small></dd></div>
         {:else}
           <div><dt>Valuation</dt><dd>{modeLabel}</dd></div>
@@ -75,16 +79,24 @@
 
 {#if position.closed}<p class="notice">Closed position.</p>{/if}
 {#if account?.archived}<p class="notice">Account archived · not counted in the total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Part of the account total · not counted again.</p>{/if}
-{#if !position.closed && item?.stale}
+{#if !position.closed && item && (item.valueUsd === null || staleAbout)}
   <div class="notice warning">
-    {#if item.source === 'manual'}
+    {#if item.valueUsd === null}
+      <strong>Valuation unavailable</strong>
+      {#if missingFx}<p>No exchange rate from {position.currency} to USD is available.</p>
+      {:else if item.priceKind === 'missing'}<p>No market price is available for this position.</p>{/if}
+    {:else if staleAbout === 'value'}
       <strong>Is this value still right?</strong>
       <p>Last confirmed {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}).</p>
-    {:else if item.source === 'debank' || walletAmountStale}
-      <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
+    {:else if staleAbout === 'amount'}
+      <strong>DeBank data is out of date</strong>
+      <p>Last balance observation: {dateTime(item.observedAt, data.settings)}.</p>
+    {:else if item.priceKind === 'fx'}
+      <strong>Exchange rate is out of date</strong>
+      <p>Last exchange rate: {dateTime(item.fxObservedAt, data.settings)}.</p>
     {:else}
       <strong>Price is out of date</strong>
-      <p>Latest price from {dateTime(item.priceObservedAt, data.settings)}.</p>
+      {#if item.priceObservedAt}<p>Latest price from {dateTime(item.priceObservedAt, data.settings)}.</p>{/if}
     {/if}
   </div>
 {/if}
@@ -136,8 +148,12 @@
   <summary>Valuation details</summary>
   <dl class="ledger">
     <div><dt>Source</dt><dd>{sourceLabel}</dd></div>
-    <div><dt>Price observed</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div>
-    {#if position.currency !== 'USD' || item?.fxRate !== '1'}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
+    {#if item?.priceKind === 'fx'}
+      {#if position.currency !== 'USD'}<div><dt>Exchange rate observed</dt><dd>{dateTime(item.fxObservedAt, data.settings)}</dd></div>{/if}
+    {:else}
+      <div><dt>{position.valuationMode === 'manual_total' ? 'Value observed' : 'Price observed'}</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div>
+    {/if}
+    {#if position.valuationMode !== 'fx' && (position.currency !== 'USD' || item?.fxRate !== '1')}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
     {#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}
     {#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}
     {#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}
@@ -173,8 +189,8 @@
   .ledger dd { flex-shrink: 0; max-width: 60%; font-size: 13px; text-align: right; overflow-wrap: anywhere; }
   .ledger > .subtotal, .ledger > .total { border-top: 1px solid var(--ink); }
   .ledger > .subtotal dt, .ledger > .subtotal dd, .ledger > .total dt { font-weight: 600; }
-  .ledger > .total dt { white-space: nowrap; }
-  .ledger > .total dd { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 4px 8px; font-size: 15px; font-weight: 650; }
+  .ledger > .total { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+  .ledger > .total dd { display: inline-flex; min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 4px 8px; font-size: 15px; font-weight: 650; }
   .ledger .positive { color: var(--accent); }
   .roi { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 11px; font-weight: 600; }
   .stacked > div + div { margin-top: 10px; }

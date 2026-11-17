@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { canSyncWallet } from '#lib/domain/accounts.ts';
   import type { PortfolioSettings } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
@@ -30,11 +31,15 @@
   let quoteProviders = $derived(new Set(quotes.filter(quote => quote.kind !== 'fx').map(quote => portfolio.data?.instruments.find(instrument => instrument.id === quote.instrumentId)?.provider)));
   let stockQuotes = $derived(quoteProviders.has('yahoo'));
   let cryptoQuotes = $derived(quoteProviders.has('defillama'));
+  let debankWallets = $derived(portfolio.data?.accounts.filter(account => account.source === 'debank' && !account.archived) ?? []);
+  let syncEnabled = $derived(debankWallets.filter(canSyncWallet).length);
+  let syncPaused = $derived(debankWallets.filter(account => account.syncPaused).length);
+  let walletSyncStatus = $derived([syncEnabled ? `${syncEnabled} enabled` : '', syncPaused ? `${syncPaused} paused` : ''].filter(Boolean).join(' · ') || 'Not used');
   let sources = $derived([
     { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh' },
     { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly · Yahoo Finance' : 'Manual prices' },
     { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly · DefiLlama' : 'Not used' },
-    { name: 'DeBank wallets', ready: !!portfolio.data?.accounts.some((account) => account.source === 'debank'), status: portfolio.data?.accounts.some((account) => account.source === 'debank') ? 'Daily sync' : 'Not used' }
+    { name: 'DeBank wallets', ready: syncEnabled > 0, status: walletSyncStatus }
   ]);
   onMount(() => { void portfolio.loadOperatorStatus(); });
   // Between saves the controls show the stored preferences, so a failed save reverts and changes from other devices appear.
