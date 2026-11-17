@@ -1,5 +1,6 @@
 import type { Account } from './types.ts';
 
+/** How many wallets may sync with DeBank when the browser that reads it is metered. The local demo applies it too. */
 export const DEBANK_SYNC_LIMIT = 10;
 
 export function canSyncWallet(account: Account): boolean {

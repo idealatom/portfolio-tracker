@@ -1,0 +1,12 @@
+**
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!src/
+!src/**
+!static/
+!static/**
+!db/
+!db/migrations/
+!db/migrations/**

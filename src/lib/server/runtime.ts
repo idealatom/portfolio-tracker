@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import pg from 'pg';
 import { createHandler, MIN_PASSWORD_LENGTH, type PortfolioHandler } from './api.ts';
 import { createDatabase, migrate, type SqlClient } from './database.ts';
+import { rendererFromEnv } from './renderer.ts';
 
 /** How often the scheduled refresh runs. Each run does only what is due: hourly prices, daily wallets and snapshots. */
 const SCHEDULE_MS = 5 * 60_000;
@@ -27,6 +28,8 @@ async function start(): Promise<PortfolioHandler | null> {
   }
   const password = env.PORTFOLIO_PASSWORD ?? '';
   if (password.length < MIN_PASSWORD_LENGTH) throw new Error(`Set PORTFOLIO_PASSWORD to a password of at least ${MIN_PASSWORD_LENGTH} characters.`);
+  const renderer = rendererFromEnv(env);
+  console.log(renderer ? `DeBank wallets sync through ${renderer.name === 'chrome' ? 'this server\'s own Chrome' : 'Cloudflare Browser Rendering'}.` : 'No browser is configured, so DeBank wallets do not sync.');
   const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 10 });
   // An idle connection that drops is replaced by the pool; without a listener the error would stop the process.
   pool.on('error', error => console.error('Database connection lost', error.message));
@@ -37,9 +40,7 @@ async function start(): Promise<PortfolioHandler | null> {
   } finally { session.release(); }
   const handler = createHandler({
     password,
-    cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID,
-    cloudflareApiToken: env.CLOUDFLARE_BROWSER_TOKEN,
-    debankImportVerified: env.DEBANK_IMPORT_VERIFIED === 'true',
+    renderer,
     bitcoinEsploraUrl: env.BITCOIN_ESPLORA_URL
   }, createDatabase({ query: pool.query.bind(pool) as SqlClient['query'] }));
   let running = false;

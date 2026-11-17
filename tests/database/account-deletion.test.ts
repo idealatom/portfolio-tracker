@@ -105,10 +105,9 @@ describe('account deletion and the active wallet limit', () => {
     const otherAccounts = [...current, ...existing, ...archived];
     await commit('ten-enabled', { accounts: [...otherAccounts, ...active, paused], positions });
     const resumed = { ...paused, version: 2, syncPaused: false };
-    await expect(commit('eleven-enabled', { accounts: [...otherAccounts, ...active, resumed], positions })).rejects.toThrow(/ADDRESS_LIMIT_REACHED/);
 
     const run = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
-    const reserve = async () => (await db.query<{ result: unknown }>('select reserve_browser_attempt($1,$2,$3) result', [run.runId, run.leaseToken, paused.id])).rows[0].result;
+    const reserve = async () => (await db.query<{ result: unknown }>('select reserve_browser_attempt($1,$2,$3,420) result', [run.runId, run.leaseToken, paused.id])).rows[0].result;
     expect(await reserve()).toEqual({ status: 'deferred', reason: 'sync_paused' });
     expect((await db.query('select id from browser_attempts where account_id=$1', [paused.id])).rows).toEqual([]);
     const [first, ...remaining] = active;

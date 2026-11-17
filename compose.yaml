@@ -1,0 +1,48 @@
+name: portfolio-tracker
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: portfolio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: portfolio
+    volumes:
+      - portfolio-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "portfolio", "-d", "portfolio"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://portfolio:${POSTGRES_PASSWORD}@db:5432/portfolio
+      PORTFOLIO_PASSWORD: ${PORTFOLIO_PASSWORD:?Set PORTFOLIO_PASSWORD in .env}
+      # The address the app is opened at. Requests from any other origin are refused.
+      ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      BITCOIN_ESPLORA_URL: ${BITCOIN_ESPLORA_URL:-}
+      # The browser that reads wallet pages from DeBank: the Chrome below unless told otherwise.
+      BROWSER_URL: ${BROWSER_URL-http://browser:9222}
+      DEBANK_RENDERER: ${DEBANK_RENDERER:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_BROWSER_TOKEN: ${CLOUDFLARE_BROWSER_TOKEN:-}
+    # Published on this machine only: put an HTTPS proxy in front of it to reach it from elsewhere.
+    ports:
+      - "127.0.0.1:${PORTFOLIO_PORT:-3000}:3000"
+
+  # A headless Chrome for DeBank wallets. Only the app reaches it; nothing of it is published. Without EVM wallets
+  # it sits idle: remove this service, or set DEBANK_RENDERER=off, to do without it.
+  browser:
+    image: chromedp/headless-shell:stable
+    restart: unless-stopped
+    shm_size: 512mb
+    mem_limit: 1536m
+
+volumes:
+  portfolio-db:

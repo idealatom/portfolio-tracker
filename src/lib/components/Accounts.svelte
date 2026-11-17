@@ -5,7 +5,7 @@
   import { BITCOIN_SYNC_INTERVAL_MS, bitcoinFormatLabels } from '#lib/domain/bitcoin.ts';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { accountsWithSameName, canSyncWallet, checksumAddress, DEBANK_SYNC_LIMIT, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
+  import { accountsWithSameName, canSyncWallet, checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
@@ -110,7 +110,7 @@
   <div class="accounts-toolbar">
     <div class="account-filters">
       <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts{archivedCount ? ` (${archivedCount})` : ''}</label>
-      {#if hasDeBank}<small aria-live="polite">{syncingCount} of {DEBANK_SYNC_LIMIT} DeBank sync slots in use</small>{/if}
+      {#if hasDeBank}<small aria-live="polite">{!portfolio.debank ? 'DeBank sync is not set up on this server' : portfolio.debank.walletLimit === null ? `${syncingCount} ${syncingCount === 1 ? 'wallet syncs' : 'wallets sync'} with DeBank` : `${syncingCount} of ${portfolio.debank.walletLimit} DeBank sync slots in use`}</small>{/if}
     </div>
     <div class="inline-actions account-add-actions">
       <button class="button secondary" onclick={() => onadd('bitcoin')}>Add Bitcoin wallet</button>

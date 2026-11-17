@@ -4,6 +4,7 @@ import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
 import type { Quote } from '../domain/types.ts';
 import { readBoundedText } from './http.ts';
+import type { PageRenderer } from './renderer.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
 
 export const DEBANK_PARSER_VERSION = 'debank-dom-v5';
@@ -299,35 +300,19 @@ export function parseDeBank(html: string, address: string, fetchedAt: string): D
   return result;
 }
 
-export async function fetchDeBank(address: string, config: { cloudflareAccountId: string; apiToken: string; fetchImpl?: typeof fetch; now?: () => Date }): Promise<DeBankResult> {
+export async function fetchDeBank(address: string, config: { renderer: PageRenderer; fetchImpl?: typeof fetch; now?: () => Date }): Promise<DeBankResult> {
   const now = config.now ?? (() => new Date());
   const startedAt = now();
   const result = emptyDeBank(address, startedAt.toISOString());
   if (!result.address) return { ...result, status: 'blocked', error_code: 'invalid_address', browser_ms_used: 0, quota_uncertain: false };
-  if (!/^[\da-f]{32}$/i.test(config.cloudflareAccountId) || !config.apiToken.trim()) return { ...result, status: 'blocked', error_code: 'provider_not_configured', browser_ms_used: 0, quota_uncertain: false };
   const url = `https://debank.com/profile/${result.address}`;
-  let measured: number | null = null;
-  try {
-    const response = await (config.fetchImpl ?? fetch)(`https://api.cloudflare.com/client/v4/accounts/${config.cloudflareAccountId}/browser-rendering/content?cacheTTL=0`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55_000),
-      headers: { authorization: `Bearer ${config.apiToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ url, gotoOptions: { waitUntil: 'networkidle2', timeout: 15_000 }, waitForTimeout: 15_000, actionTimeout: 25_000 })
-    });
-    const metric = response.headers.get('x-browser-ms-used');
-    measured = metric !== null && /^\d+(?:\.\d+)?$/.test(metric) && Number.isFinite(Number(metric)) ? Math.ceil(Number(metric)) : null;
-    result.browser_ms_used = measured;
-    result.quota_uncertain = measured === null;
-    result.duration_ms = Math.max(0, now().getTime() - startedAt.getTime());
-    if (response.status === 429) {
-      return { ...result, status: 'quota_exceeded', error_code: 'provider_rate_limited', retry_after: retryAfter(response, now()) };
-    }
-    if (!response.ok) return { ...result, status: response.status === 408 || response.status === 504 ? 'timeout' : 'blocked', error_code: 'provider_unavailable' };
-    const raw = JSON.parse(await readBoundedText(response, 8_000_000)) as { success?: boolean; result?: unknown; meta?: { finalUrl?: unknown } };
-    if (!raw || raw.success !== true || typeof raw.result !== 'string') return { ...result, error_code: 'provider_invalid_response' };
-    if (raw.meta?.finalUrl && raw.meta.finalUrl !== url && raw.meta.finalUrl !== `${url}/`) return { ...result, status: 'blocked', error_code: 'source_redirect' };
-    return { ...parseDeBank(raw.result, result.address, now().toISOString()), browser_ms_used: measured, quota_uncertain: measured === null, duration_ms: Math.max(0, now().getTime() - startedAt.getTime()) };
-  } catch (error) {
-    const timeout = error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name);
-    return { ...result, status: timeout ? 'timeout' : 'blocked', error_code: timeout ? 'provider_timeout' : 'provider_unavailable', browser_ms_used: measured, quota_uncertain: measured === null, duration_ms: Math.max(0, now().getTime() - startedAt.getTime()) };
+  const rendered = await config.renderer.render(url, { transport: config.fetchImpl, now });
+  // Only a metered browser leaves doubt about what an attempt cost when it did not report it.
+  const usage = { browser_ms_used: rendered.browserMs, quota_uncertain: config.renderer.dailyLimitSeconds !== null && rendered.browserMs === null, duration_ms: Math.max(0, now().getTime() - startedAt.getTime()) };
+  if ('error' in rendered) {
+    const status = ({ rate_limited: 'quota_exceeded', timeout: 'timeout', blocked: 'blocked', invalid: result.status } as const)[rendered.error.kind];
+    return { ...result, ...usage, status, error_code: rendered.error.code, retry_after: rendered.retryAfter ?? null };
   }
+  if (rendered.finalUrl && rendered.finalUrl !== url && rendered.finalUrl !== `${url}/`) return { ...result, ...usage, status: 'blocked', error_code: 'source_redirect' };
+  return { ...parseDeBank(rendered.html, result.address, now().toISOString()), ...usage };
 }

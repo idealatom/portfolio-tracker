@@ -26,6 +26,7 @@
   let preview = $derived(portfolio.importPreview);
   let previewCounts = $derived(preview?.counts ?? (preview?.data ? { accounts: preview.data.accounts.length, positions: preview.data.positions.length, snapshots: preview.data.snapshots.length } : null));
   let browserUsage = $derived(portfolio.systemStatus?.browser as Record<string, number | string> | undefined);
+  let renderer = $derived(portfolio.systemStatus?.renderer as { name: 'chrome' | 'cloudflare'; dailyLimitSeconds: number | null } | null | undefined);
   let quotes = $derived(portfolio.data?.quotes ?? []);
   let quoteProviders = $derived(new Set(quotes.filter(quote => quote.kind !== 'fx').map(quote => portfolio.data?.instruments.find(instrument => instrument.id === quote.instrumentId)?.provider)));
   let stockQuotes = $derived(quoteProviders.has('yahoo'));
@@ -158,7 +159,8 @@
       <div class="section-heading"><h2>Server</h2><button class="button secondary small" onclick={async () => { if (await portfolio.loadSystemStatus()) toasts.success('Usage updated.'); }}>Update usage</button></div>
       <dl class="detail-grid">
         <div><dt>Database size</dt><dd>{(Number(portfolio.systemStatus.databaseBytes) / 1000000).toFixed(1)} MB</dd></div>
-        {#if browserUsage}<div><dt>Browser time today (UTC)</dt><dd>{browserUsage.chargedSeconds} / {browserUsage.dailyLimitSeconds} s · {browserUsage.manualSeconds} s manual</dd></div>{/if}
+        <div><dt>Browser for DeBank</dt><dd>{renderer ? renderer.name === 'chrome' ? 'This server\'s own Chrome' : 'Cloudflare Browser Rendering' : 'Not set up · wallets are confirmed by hand'}</dd></div>
+        {#if browserUsage && renderer}<div><dt>Browser time today (UTC)</dt><dd>{browserUsage.chargedSeconds}{renderer.dailyLimitSeconds === null ? '' : ` / ${renderer.dailyLimitSeconds}`} s · {browserUsage.syncs} {browserUsage.syncs === 1 ? 'sync' : 'syncs'}</dd></div>{/if}
       </dl>
     </section>
   {/if}

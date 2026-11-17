@@ -1,7 +1,8 @@
 <script lang="ts">
   import { BITCOIN_FORMATS, bitcoinAccountKey, bitcoinFormatLabels, type BitcoinScanMode } from '#lib/domain/bitcoin.ts';
   import { untrack } from 'svelte';
-  import { accountWithAddress, accountsWithSameName, canSyncWallet, DEBANK_SYNC_LIMIT, duplicateAddressMessage, evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
+  import { accountWithAddress, accountsWithSameName, canSyncWallet, duplicateAddressMessage, evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
@@ -9,7 +10,7 @@
   let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId, kind: initialKind }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.kind, address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
-  const atLimit = untrack(() => data.accounts.filter(canSyncWallet).length >= DEBANK_SYNC_LIMIT);
+  const atLimit = untrack(() => { const limit = portfolio.debank?.walletLimit ?? null; return limit !== null && data.accounts.filter(canSyncWallet).length >= limit; });
   let matchingAddress = $derived(accountWithAddress(draft, data.accounts));
   let matchingNames = $derived(accountsWithSameName(draft, data.accounts));
   let confirmed = $state(false);

@@ -1,6 +1,6 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, canSyncWallet, compareSnapshots, DEBANK_SYNC_LIMIT, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -34,7 +34,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
 - If a balance is still correct, confirm_positions records that it was checked now.
-- Up to ${DEBANK_SYNC_LIMIT} wallets can sync balances with DeBank. Set syncPaused: true in save_account to pause balance checks while keeping recorded holdings. Manual, paused and archived wallets use no sync slot.
+- Wallets sync balances with DeBank when the server has a browser for it; some servers limit how many wallets may sync, and save_account says so when the limit is reached. Set syncPaused: true in save_account to pause balance checks while keeping recorded holdings. Manual, paused and archived wallets do not count towards a limit.
 - A portfolio holds up to 10 active Bitcoin wallets; archived wallets do not count.
 - close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
 

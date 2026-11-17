@@ -1,14 +1,16 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { DEBANK_SYNC_LIMIT, canSyncWallet, parsePositionCsv, validatePortfolio } from '../domain/index.ts';
+import { canSyncWallet, parsePositionCsv, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
 }
 
-export const EVM_LIMIT_MESSAGE = `Up to ${DEBANK_SYNC_LIMIT} wallets can sync with DeBank. Pause sync on another wallet to free a slot. Manual, paused and archived wallets do not count.`;
+/** How wallets sync with DeBank on this server: `walletLimit` is how many may, or null when the browser that reads DeBank is not metered. */
+export interface DeBankSync { walletLimit: number | null }
+const walletLimitMessage = (limit: number) => `Up to ${limit} wallets can sync with DeBank. Pause sync on another wallet to free a slot. Manual, paused and archived wallets do not count.`;
 
-export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), automaticDeBank = false): { state: PortfolioData; reason: Snapshot['reason'] } {
+export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), debank: DeBankSync | null = null): { state: PortfolioData; reason: Snapshot['reason'] } {
   const state = structuredClone(data);
   let reason: Snapshot['reason'] = 'manual';
   const versioned = <T extends Account | Position>(incoming: T, rows: T[]): T => {
@@ -51,7 +53,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
       // Older clients may omit the pause setting on an edit; keep the saved choice.
       if (account.source === 'debank' && account.syncPaused === undefined && previous?.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
-      if (canSyncWallet(account) && !(previous && canSyncWallet(previous)) && !automaticDeBank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
+      if (canSyncWallet(account) && !(previous && canSyncWallet(previous)) && !debank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
       if (account.kind === 'bitcoin') {
         let key;
         try { key = bitcoinAccountKey(account.bitcoinXpub); }
@@ -83,7 +85,8 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (state.accounts.filter(row => row.kind === 'bitcoin' && !row.archived).length > 10) {
         throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active Bitcoin wallets.', 422);
       }
-      if (state.accounts.filter(canSyncWallet).length > DEBANK_SYNC_LIMIT) throw new RequestError('PORTFOLIO_LIMIT', EVM_LIMIT_MESSAGE, 422);
+      const walletLimit = debank?.walletLimit ?? null;
+      if (walletLimit !== null && state.accounts.filter(canSyncWallet).length > walletLimit) throw new RequestError('PORTFOLIO_LIMIT', walletLimitMessage(walletLimit), 422);
       break;
     }
     case 'save_position': {

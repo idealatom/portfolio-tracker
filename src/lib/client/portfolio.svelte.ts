@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
+import { DEBANK_SYNC_LIMIT } from '#lib/domain/accounts.ts';
 import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
@@ -31,6 +32,8 @@ export const portfolio = new class {
   data = $state<PortfolioData | null>(null);
   history = $state<HistoryStatus>({ snapshots: false, holdings: false });
   profile = $state<{ id: string } | null>(null);
+  /** How wallets sync with DeBank on this server: null when it has no browser for that, otherwise how many may sync. */
+  debank = $state<{ walletLimit: number | null } | null>(null);
   /** Whether this browser holds a session. It is assumed on start and corrected by the first reply. */
   signedIn = $state(false);
   loading = $state(true);
@@ -91,6 +94,7 @@ export const portfolio = new class {
     }
     if (!response.unchanged) this.tag = typeof response.tag === 'string' ? response.tag : null;
     if (response.profile) this.profile = { id: response.profile.id };
+    if ('debank' in response) this.debank = response.debank;
     if (typeof response.version === 'number') this.version = response.version;
     if (response.refresh) this.refreshRuns = [{ ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') }];
     if (this.demo && this.data) sessionStorage.setItem('portfolio-demo', JSON.stringify({ state: this.data, version: this.version }));
@@ -118,6 +122,7 @@ export const portfolio = new class {
       if (this.demo) {
         this.signedIn = true;
         this.profile = { id: demoOwner };
+        this.debank = { walletLimit: DEBANK_SYNC_LIMIT };
         const saved = sessionStorage.getItem('portfolio-demo');
         if (saved) this.accept(JSON.parse(saved));
         else this.data = { accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, observationStartedAt: null } };
@@ -255,6 +260,7 @@ export const portfolio = new class {
     this.positionHistory = null;
     this.data = null;
     this.profile = null;
+    this.debank = null;
     this.signedIn = false;
     this.importPreview = null;
     this.importBackup = null;
@@ -287,7 +293,7 @@ export const portfolio = new class {
         if (!this.data) throw new Error('Sign in to continue.');
         const { applyMutation } = await import('#lib/shared/operations.ts');
         const now = new Date().toISOString();
-        const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data)), action, payload, demoOwner, now, true);
+        const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data)), action, payload, demoOwner, now, this.debank);
         state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey: crypto.randomUUID(), previous: state.snapshots.at(-1) }));
         this.accept({ state, version: this.version + 1 });
       } else {

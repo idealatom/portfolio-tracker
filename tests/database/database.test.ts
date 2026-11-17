@@ -140,7 +140,7 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
       for (let index = 0; index < 2; index++) {
         const run = (await db.query<{ result: { status: string; runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
         expect(run.status).toBe('acquired');
-        const attempt = (await db.query<{ result: { status: string; attemptId: string } }>('select reserve_browser_attempt($1,$2,$3) result', [run.runId, run.leaseToken, id])).rows[0].result;
+        const attempt = (await db.query<{ result: { status: string; attemptId: string } }>('select reserve_browser_attempt($1,$2,$3,420) result', [run.runId, run.leaseToken, id])).rows[0].result;
         expect(attempt.status).toBe('acquired');
         await db.query('select finish_browser_attempt($1,$2,$3,1)', [attempt.attemptId, run.runId, run.leaseToken]);
         await db.query("select finish_refresh($1,$2,'success')", [run.runId, run.leaseToken]);
@@ -148,11 +148,11 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
       }
       await db.exec("update refresh_runs set started_at=now()-interval '2 minutes'");
       const automatic = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'cron') result", [A])).rows[0].result;
-      expect((await db.query<{ result: { reason: string } }>('select reserve_browser_attempt($1,$2,$3) result', [automatic.runId, automatic.leaseToken, id])).rows[0].result.reason).toBe('frequency');
+      expect((await db.query<{ result: { reason: string } }>('select reserve_browser_attempt($1,$2,$3,420) result', [automatic.runId, automatic.leaseToken, id])).rows[0].result.reason).toBe('frequency');
       await db.query("select finish_refresh($1,$2,'deferred')", [automatic.runId, automatic.leaseToken]);
       await db.exec("update browser_attempts set next_available_at=now()+interval '5 minutes'");
       const manual = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
-      expect((await db.query<{ result: { status: string } }>('select reserve_browser_attempt($1,$2,$3) result', [manual.runId, manual.leaseToken, id])).rows[0].result.status).toBe('deferred');
+      expect((await db.query<{ result: { status: string } }>('select reserve_browser_attempt($1,$2,$3,420) result', [manual.runId, manual.leaseToken, id])).rows[0].result.status).toBe('deferred');
     } finally { await db.exec('rollback'); }
   });
 
@@ -163,7 +163,7 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
       await db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [id, A, JSON.stringify(wallet)]);
       await db.exec("update refresh_runs set started_at=now()-interval '2 minutes'; update browser_executor set lease_until=null,next_allowed_at=null;");
       const run = (await db.query<{ acquire_refresh: { runId: string; leaseToken: string } }>('select acquire_refresh($1,$2)', [A, trigger])).rows[0].acquire_refresh;
-      const result = (await db.query<{ reserve_browser_attempt: { status: string; attemptId: string; reason: string } }>('select reserve_browser_attempt($1,$2,$3)', [run.runId, run.leaseToken, id])).rows[0].reserve_browser_attempt;
+      const result = (await db.query<{ reserve_browser_attempt: { status: string; attemptId: string; reason: string } }>('select reserve_browser_attempt($1,$2,$3,420)', [run.runId, run.leaseToken, id])).rows[0].reserve_browser_attempt;
       if (result.status === 'acquired') {
         await db.query('select finish_browser_attempt($1,$2,$3)', [result.attemptId, run.runId, run.leaseToken]);
       }
@@ -179,15 +179,15 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(budget.rows[0]).toEqual({ charged: '405', manual: '135' });
     await db.exec("update refresh_runs set started_at=now()-interval '2 minutes'; update browser_executor set lease_until=null,next_allowed_at=null; update browser_attempts set started_at=now()-interval '2 days';");
     const run = (await db.query<{ acquire_refresh: { runId: string; leaseToken: string } }>('select acquire_refresh($1,$2)', [A, 'cron'])).rows[0].acquire_refresh;
-    const result = (await db.query<{ reserve_browser_attempt: { status: string; reason: string } }>('select reserve_browser_attempt($1,$2,$3)', [run.runId, run.leaseToken, '00000000-0000-4000-8000-000000000104'])).rows[0].reserve_browser_attempt;
+    const result = (await db.query<{ reserve_browser_attempt: { status: string; reason: string } }>('select reserve_browser_attempt($1,$2,$3,420)', [run.runId, run.leaseToken, '00000000-0000-4000-8000-000000000104'])).rows[0].reserve_browser_attempt;
     expect(result).toMatchObject({ status: 'deferred', reason: 'daily_budget' });
     await db.query('select finish_refresh($1,$2,$3)', [run.runId, run.leaseToken, 'deferred']);
   });
 
-  it('reserves an account address even after archiving and enforces ten addresses', async () => {
+  it('reserves an account address even after archiving', async () => {
     const state = (await db.query<{ get_portfolio: { accounts: Record<string, unknown>[]; positions: unknown[] } }>('select get_portfolio($1,null,null)', [A])).rows[0].get_portfolio;
     const duplicate = { ...account(), id: '00000000-0000-4000-8000-000000000199', kind: 'evm', source: 'debank', address: `0x${'1'.padStart(40, '0')}` };
-    await expect(commit(A, 2, 'eleventh-wallet', { ...state, accounts: [...state.accounts, duplicate] }, snapshot(A, '00000000-0000-4000-8000-000000000038'))).rejects.toThrow(/ADDRESS_LIMIT_REACHED/);
+    await expect(commit(A, 2, 'eleventh-wallet', { ...state, accounts: [...state.accounts, duplicate] }, snapshot(A, '00000000-0000-4000-8000-000000000038'))).rejects.toThrow(/unique constraint/);
     await db.exec(`update accounts set data=jsonb_set(data,'{archived}','true') where id='00000000-0000-4000-8000-000000000101'`);
     await expect(db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [duplicate.id, A, JSON.stringify(duplicate)])).rejects.toThrow(/unique constraint/);
     const otherWallet = { ...duplicate, ownerId: B };

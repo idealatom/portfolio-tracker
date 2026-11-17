@@ -20,9 +20,9 @@ describe('shared mutations', () => {
   it('saves and removes a favicon website on a synced account without changing its observed value', () => {
     const original = state();
     original.accounts[0] = { ...account, kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'account_total', totalValueUsd: '80', totalObservedAt: now };
-    const saved = applyMutation(original, 'save_account', { account: { ...original.accounts[0], websiteUrl: 'https://wio.io' } }, owner, now, true).state;
+    const saved = applyMutation(original, 'save_account', { account: { ...original.accounts[0], websiteUrl: 'https://wio.io' } }, owner, now, { walletLimit: 10 }).state;
     expect(saved.accounts[0]).toMatchObject({ websiteUrl: 'https://wio.io', totalValueUsd: '80', totalObservedAt: now, source: 'debank' });
-    expect(applyMutation(saved, 'save_account', { account: { ...saved.accounts[0], websiteUrl: null } }, owner, now, true).state.accounts[0].websiteUrl).toBeNull();
+    expect(applyMutation(saved, 'save_account', { account: { ...saved.accounts[0], websiteUrl: null } }, owner, now, { walletLimit: 10 }).state.accounts[0].websiteUrl).toBeNull();
     expect(saved.observations).toEqual(original.observations);
   });
   it('archives an account without changing its existing history or source data', () => {
@@ -57,12 +57,15 @@ describe('shared mutations', () => {
     const active = Array.from({ length: 10 }, (_, index) => wallet(index + 1));
     active[0] = { ...active[0], totalValueUsd: '125', totalObservedAt: now };
     const original = { ...state(), accounts: [...active, wallet(11, { archived: true })] };
-    const save = (data: PortfolioData, next: Account, configured = true) => applyMutation(data, 'save_account', { account: next }, owner, now, configured).state;
+    const save = (data: PortfolioData, next: Account, configured = true) => applyMutation(data, 'save_account', { account: next }, owner, now, configured ? { walletLimit: 10 } : null).state;
     const manual = save(original, wallet(12, { source: 'manual', version: 0 }));
     const added = save(manual, wallet(13, { syncPaused: true, version: 0 }), false);
     expect(added.accounts).toHaveLength(13);
     expect(() => save(added, { ...added.accounts[12], syncPaused: false })).toThrow('Pause sync on another wallet');
     expect(() => save(added, { ...added.accounts[10], archived: false })).toThrow('Pause sync on another wallet');
+    // A browser that nothing meters lets any number of wallets sync.
+    const unmetered = applyMutation(added, 'save_account', { account: { ...added.accounts[12], syncPaused: false } }, owner, now, { walletLimit: null }).state;
+    expect(unmetered.accounts.filter(row => row.source === 'debank' && !row.archived && !row.syncPaused)).toHaveLength(11);
     const paused = save(added, { ...active[0], syncPaused: true }, false);
     expect(paused.accounts[0]).toMatchObject({ archived: false, syncPaused: true, totalValueUsd: '125', totalObservedAt: now });
     const { syncPaused: _, ...olderClientEdit } = paused.accounts[0];
@@ -112,6 +115,6 @@ describe('shared mutations', () => {
   it('does not label an edited manual total as an automatic source observation', () => {
     const data = state();
     data.accounts[0] = { ...account, kind: 'evm', address: `0x${'1'.repeat(40)}`, source: 'debank', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: '2026-10-01T00:00:00Z' };
-    expect(() => applyMutation(data, 'save_account', { account: { ...data.accounts[0], totalValueUsd: '999999' } }, owner, now, true)).toThrow('manual');
+    expect(() => applyMutation(data, 'save_account', { account: { ...data.accounts[0], totalValueUsd: '999999' } }, owner, now, { walletLimit: 10 })).toThrow('manual');
   });
 });

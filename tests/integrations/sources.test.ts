@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fetchDeBank, fetchFx, parseDeBank } from '../../src/lib/server/sources.ts';
 import { readBoundedText } from '../../src/lib/server/http.ts';
+import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 
 const address = '0x5853ed4f26a3fcea565b3fbc698bb19cdf6deb85';
 const fetchedAt = '2026-10-09T10:00:00.000Z';
@@ -272,7 +273,8 @@ describe('DeBank conservative parser', () => {
 });
 
 describe('Cloudflare content adapter', () => {
-  const config = { cloudflareAccountId: 'a'.repeat(32), apiToken: 'server-secret', now: () => new Date(fetchedAt) };
+  const accountId = 'a'.repeat(32);
+  const config = { renderer: cloudflareRenderer({ accountId, apiToken: 'server-secret' }), now: () => new Date(fetchedAt) };
 
   it('uses the one fixed endpoint with bounded rendering and carries charged browser duration', async () => {
     const requests: { url: string; init?: RequestInit }[] = [];
@@ -283,7 +285,7 @@ describe('Cloudflare content adapter', () => {
     const result = await fetchDeBank(address, { ...config, fetchImpl });
     expect(result).toMatchObject({ total_usd: '100', browser_ms_used: 18500, quota_uncertain: false });
     expect(requests).toHaveLength(1);
-    expect(requests[0].url).toBe(`https://api.cloudflare.com/client/v4/accounts/${config.cloudflareAccountId}/browser-rendering/content?cacheTTL=0`);
+    expect(requests[0].url).toBe(`https://api.cloudflare.com/client/v4/accounts/${accountId}/browser-rendering/content?cacheTTL=0`);
     const body = JSON.parse(String(requests[0].init?.body));
     expect(body.url).toBe(`https://debank.com/profile/${address}`);
     expect(body.gotoOptions.timeout + body.actionTimeout).toBeLessThanOrEqual(45000);

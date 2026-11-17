@@ -3,6 +3,7 @@ import type { Account, PortfolioData } from '../../src/lib/domain/types.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import type { Rpc, ServerConfig } from '../../src/lib/server/api.ts';
 import { PASSWORD } from './support.ts';
+import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const state = (): PortfolioData & { version: number } => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 1 });
@@ -68,7 +69,7 @@ describe('one persisted refresh coordinator', () => {
     // Reduced captured layout with synthetic balances verifies the full coordinator path.
     const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">$100.00</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated ${age}</p><div class="TokenWallet_container__test"><div class="ProjectTitle_projectTitle__test"><div class="ProjectTitle_name__test">Wallet</div></div><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}"><img src="https://static.debank.com/image/token/logo/usdc.png" />USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">80</div><div class="db-table-cell">$80.00</div></div></div><div id="eth_aave3" class="ProjectTitle_projectTitle__test"><img src="https://static.debank.com/image/project/logo/aave.png" /><div class="ProjectTitle_name__test">Aave V3</div><div class="projectTitle-number">$20.00</div></div></main>`;
     // DefiLlama does not price the synthetic token, so both rows keep DeBank's values.
-    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async (input) => {
+    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) }, async (input) => {
       if (String(input).startsWith('https://coins.llama.fi/')) return Response.json({ coins: {} });
       browserCalls++;
       return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } });
@@ -109,7 +110,7 @@ describe('one persisted refresh coordinator', () => {
       return {} as T;
     };
     const html = `<main><div class="HeaderInfo_address__test">${address}</div><div class="HeaderInfo_totalAssetInner__test">${total}</div><div class="ChainPopover_chainLable__test ChainPopover_isSelected__test"><div class="ChainPopover_chainLableText__test">All Chain</div></div><p>Data updated 1 min ago</p><div class="TokenWallet_container__test"><div class="db-table-header">${['Token', 'Price', 'Amount', 'USD Value'].map((text) => `<div class="db-table-headerItem">${text}</div>`).join('')}</div><div class="db-table-row"><div class="db-table-cell"><a href="/token/eth/0x${'3'.repeat(40)}">USDC</a></div><div class="db-table-cell">$1.00</div><div class="db-table-cell">100</div><div class="db-table-cell">$100.00</div></div></div></main>`;
-    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async (input) => String(input).startsWith('https://coins.llama.fi/')
+    const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) }, async (input) => String(input).startsWith('https://coins.llama.fi/')
       ? Response.json({ coins: {} }) : Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
     const commit = writes.find((write) => write.name === 'commit_portfolio')!.params;
     const updated = commit.p_state as PortfolioData;
@@ -134,7 +135,7 @@ describe('one persisted refresh coordinator', () => {
       if (name === 'finish_refresh') { nextCursor = params.p_cursor as number; persistedErrors = params.p_errors; }
       return {} as T;
     };
-    const result = await runRefresh(owner, 'cron', {}, rpc, { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'server-only' }, async () => { throw new Error('No browser attempt allowed'); });
+    const result = await runRefresh(owner, 'cron', {}, rpc, { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) }, async () => { throw new Error('No browser attempt allowed'); });
     expect(result.status).toBe('deferred');
     expect(nextCursor).toBe(2);
     expect(result.nextAvailableAt).toBe(retryAfter);

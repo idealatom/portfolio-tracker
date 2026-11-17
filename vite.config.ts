@@ -1,15 +1,21 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { sveltekit } from '@sveltejs/kit/vite';
 import adapter from '@sveltejs/adapter-node';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 import { iconOrigins } from './src/lib/shared/icon-origins.ts';
 
+/** app.html sets the theme in an inline script before the app loads. The policy is a response header, so it names that script's hash. */
+const themeScript = /<script>([\s\S]*?)<\/script>/.exec(readFileSync('src/app.html', 'utf8'))![1];
+const themeScriptHash = `sha256-${createHash('sha256').update(themeScript).digest('base64')}` as const;
+
 export default defineConfig({
   plugins: [sveltekit({
     adapter: adapter(),
     preprocess: vitePreprocess(),
     csp: { mode: 'hash', directives: {
-      'default-src': ['self'], 'script-src': ['self'], 'style-src': ['self', 'unsafe-inline'],
+      'default-src': ['self'], 'script-src': ['self', themeScriptHash], 'style-src': ['self', 'unsafe-inline'],
       'img-src': ['self', 'data:', ...iconOrigins],
       'connect-src': ['self'], 'font-src': ['self'], 'base-uri': ['self'], 'form-action': ['self'], 'frame-ancestors': ['none']
     } }

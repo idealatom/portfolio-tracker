@@ -3,6 +3,7 @@ import { type ServerConfig, type StoredPortfolio } from '../../src/lib/server/ap
 import { createSnapshot, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
 import type { Account } from '../../src/lib/domain/types.ts';
 import { PASSWORD, SESSION, stubHandler } from './support.ts';
+import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const accountId = '22222222-2222-4222-8222-222222222222';
@@ -147,9 +148,9 @@ describe('authenticated portfolio endpoint', () => {
   it('explains database limits instead of a generic failure', async () => {
     const failing = (message: string, code = 'P0001') => harness(empty(), { rpc: (name) => name === 'commit_portfolio' ? Response.json({ code, message }, { status: 400 }) : undefined });
     const save = (handler: ReturnType<typeof harness>) => handler.call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'limit-1' });
-    const limit = await save(failing('ADDRESS_LIMIT_REACHED'));
+    const limit = await save(failing('POSITION_LIMIT_REACHED'));
     expect(limit.status).toBe(422);
-    expect((await limit.json()).error).toMatchObject({ code: 'ADDRESS_LIMIT_REACHED', message: expect.stringContaining('Pause sync on another wallet') });
+    expect((await limit.json()).error).toMatchObject({ code: 'POSITION_LIMIT_REACHED', message: expect.stringContaining('up to 200') });
     const duplicate = await save(failing('duplicate key value violates unique constraint "accounts_owner_id_normalized_address_key"', '23505'));
     expect((await duplicate.json()).error).toMatchObject({ code: 'ADDRESS_EXISTS', message: expect.stringContaining('Restore or delete') });
   });
@@ -260,7 +261,7 @@ describe('authenticated portfolio endpoint', () => {
     const address = `0x${'1'.repeat(40)}`;
     data.accounts = [{ ...account(), version: 1, kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '100', totalObservedAt: '2026-10-01T00:00:00.000Z' }];
     const { call, writes } = harness(data, {
-      config: { ...config, debankImportVerified: true, cloudflareAccountId: 'a'.repeat(32), cloudflareApiToken: 'test-token' },
+      config: { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'test-token' }) },
       rpc: (name) => {
         if (name === 'acquire_refresh') return Response.json({ status: 'acquired', runId: 'run', leaseToken: 'lease' });
         if (name === 'reserve_browser_attempt') return Response.json({ status: 'acquired', attemptId: 'attempt' });

@@ -1,9 +1,10 @@
 import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, validateImport, parsePositionCsv } from '../domain/index.ts';
 import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
-import { applyMutation, EVM_LIMIT_MESSAGE, RequestError } from '../shared/operations.ts';
+import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
 import type { Database } from './database.ts';
+import type { PageRenderer } from './renderer.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
 import { SourceError } from './sources.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, WRITE_TOOLS, type AgentAccess, type AgentBackend } from './agent-tools.ts';
@@ -12,9 +13,8 @@ import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 export interface ServerConfig {
   /** The one password that opens this instance's portfolio in a browser. */
   password: string;
-  cloudflareAccountId?: string;
-  cloudflareApiToken?: string;
-  debankImportVerified?: boolean;
+  /** The browser that reads wallet pages from DeBank. Without one, wallets are confirmed by hand. */
+  renderer?: PageRenderer | null;
   bitcoinEsploraUrl?: string;
 }
 
@@ -78,11 +78,10 @@ export function createHandler(config: ServerConfig, database: Database, transpor
         IDEMPOTENCY_CONFLICT: 'This request ID was already used for another operation.',
         TOKEN_LIMIT_REACHED: 'You can keep up to 10 access tokens. Revoke one first.',
         INVALID_TIMEZONE: 'Choose a valid IANA time zone, such as "Europe/Berlin".',
-        ADDRESS_LIMIT_REACHED: EVM_LIMIT_MESSAGE,
         POSITION_LIMIT_REACHED: 'A portfolio supports up to 200 current manual positions. Close one first.',
         ACCOUNT_SYNCING: 'This wallet is syncing with DeBank right now. Try again in a minute.'
       };
-      const statuses: Record<string, number> = { FORBIDDEN: 403, ADDRESS_LIMIT_REACHED: 422, POSITION_LIMIT_REACHED: 422 };
+      const statuses: Record<string, number> = { FORBIDDEN: 403, POSITION_LIMIT_REACHED: 422 };
       const code = Object.keys(messages).find((code) => message.includes(code));
       if (code) throw new RequestError(code, messages[code], statuses[code] ?? 409);
       // An archived or deleted-then-restored account keeps its address: the unique index names the column.
@@ -93,6 +92,8 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       throw new RequestError('DATABASE_ERROR', `The database refused this request, so nothing was changed by it. Try again; if it happens again, report reference ${reference}.`, 503);
     }
   };
+  /** Whether wallets sync with DeBank on this server, and how many may. */
+  const debank = config.renderer ? { walletLimit: config.renderer.walletLimit } : null;
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
   /** The portfolio with the snapshots in `range` and the latest refresh, read in parallel. */
   const envelope = async (ownerId: string, range: Record<string, unknown> = {}) => {
@@ -107,7 +108,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
    */
   const appState = async (ownerId: string) => {
     const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
-    const reply = { ...body, history };
+    const reply = { ...body, history, debank };
     return { ...reply, refresh, tag: await sha256(JSON.stringify(reply)) };
   };
 
@@ -164,7 +165,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       const [snapshots, prices] = await Promise.all([rpc('get_position_history', range), rpc('get_price_history', range)]);
       return { snapshots, prices };
     }
-    if (action === 'system_status') return { status: await rpc('get_system_status') };
+    if (action === 'system_status') return { status: { ...await rpc<Record<string, unknown>>('get_system_status'), renderer: config.renderer ? { name: config.renderer.name, dailyLimitSeconds: config.renderer.dailyLimitSeconds } : null } };
     if (action === 'refresh') {
       if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
       if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
@@ -217,7 +218,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     if (!['save_account', 'archive_account', 'delete_account', 'save_position', 'close_position', 'confirm_position', 'save_observation', 'save_settings', 'import_csv'].includes(action)) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
     await commitAction(input, ownerId, async (current) => {
       const now = new Date().toISOString();
-      const updated = applyMutation(current, action, input, ownerId, now, Boolean(config.debankImportVerified && config.cloudflareApiToken && config.cloudflareAccountId));
+      const updated = applyMutation(current, action, input, ownerId, now, debank);
       if (action === 'save_position' || action === 'import_csv') {
         const instrumentIds = [...new Set(updated.state.positions.filter(position => position.valuationMode === 'market' && position.instrumentId && !position.closed && !updated.state.quotes.some(quote => quote.instrumentId === position.instrumentId)).map(position => position.instrumentId!))];
         if (instrumentIds.length) updated.state.quotes.push(...await rpc<Quote[]>('get_instrument_quotes', { p_instrument_ids: instrumentIds }));

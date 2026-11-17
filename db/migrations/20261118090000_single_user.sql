@@ -96,7 +96,8 @@ declare budget browser_budget; today date:=(now() at time zone 'UTC')::date;
 begin
   select * into budget from browser_budget where day=today;
   return jsonb_build_object('databaseBytes',pg_database_size(current_database()),
-    'browser',jsonb_build_object('day',today,'chargedSeconds',coalesce(budget.charged_seconds,0),'manualSeconds',coalesce(budget.manual_seconds,0),'dailyLimitSeconds',420));
+    'browser',jsonb_build_object('day',today,'chargedSeconds',coalesce(budget.charged_seconds,0),'manualSeconds',coalesce(budget.manual_seconds,0),
+      'syncs',(select count(*) from browser_attempts where day=today)));
 end $$;
 
 -- A browser that signed in with the password holds a random token in a cookie. Only a hash is stored, and the

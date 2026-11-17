@@ -148,19 +148,19 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
           }
         }
       } else if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
-      else if (!config.debankImportVerified || !config.cloudflareAccountId || !config.cloudflareApiToken) {
+      else if (!config.renderer) {
         if (!options.accountId) cursor = nextWalletCursor;
         errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
       } else {
         cursor = walletIndex * 2;
-        const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id });
+        const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id, p_daily_limit_seconds: config.renderer.dailyLimitSeconds });
         if (attempt.status !== 'acquired') {
           deferred = true;
           nextAvailableAt = attempt.nextAvailableAt;
           errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
           if (attempt.reason === 'frequency' || attempt.reason === 'sync_paused') cursor = nextWalletCursor;
         } else {
-          const result = await fetchDeBank(account.address!, { cloudflareAccountId: config.cloudflareAccountId, apiToken: config.cloudflareApiToken, fetchImpl: transport });
+          const result = await fetchDeBank(account.address!, { renderer: config.renderer, fetchImpl: transport });
           const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;
           await rpc('finish_browser_attempt', { p_attempt_id: attempt.attemptId, p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_measured_seconds: result.browser_ms_used === null ? null : result.browser_ms_used / 1000, p_outcome: result.quota_uncertain ? 'unknown' : valid ? 'success' : 'error', p_error: result.error_code, p_retry_after: result.retry_after });
           const current = state.accounts.find((row) => row.id === account.id);
