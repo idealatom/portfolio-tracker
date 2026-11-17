@@ -50,3 +50,20 @@ test('names the market price source in the asset details and Settings', async ({
   await expect(crypto).toBeVisible();
   await expect(page.getByText('Hourly · DefiLlama', { exact: true })).toBeVisible();
 });
+
+test('shows a bundled Bitcoin logo for the DefiLlama instrument used by Bitcoin wallets', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved: { state: PortfolioData } = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const id = 'defillama:bitcoin:native';
+    saved.state.instruments = [{ ...saved.state.instruments[0], id, name: 'Bitcoin', symbol: 'BTC',
+      providerId: 'coingecko:bitcoin', chainId: null, native: false }];
+    saved.state.quotes = [{ ...saved.state.quotes[0], id, instrumentId: id, price: '65000' }];
+    saved.state.positions = [{ ...saved.state.positions[0], instrumentId: id, name: 'Bitcoin', quantity: '0.25', chainId: null }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const bitcoin = page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'Bitcoin' });
+  const icon = bitcoin.locator('.asset-icon img');
+  await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
+  await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});

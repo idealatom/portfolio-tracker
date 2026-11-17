@@ -9,8 +9,12 @@
   let light = $state<string[]>([]);
   const logoService = 'https://images.financialmodelingprep.com/';
   let sources = $derived.by(() => {
-    const providerId = instrument?.native ? nativeTokens[instrument.chainId ?? ''] : instrument?.provider?.toLowerCase() === 'coingecko' ? instrument.providerId : null;
-    const svg = instrument ? tokenIcons[providerId ?? ''] : networkIcons[chainId ?? ''];
+    const provider = instrument?.provider?.toLowerCase();
+    const providerId = instrument?.providerId;
+    const coinId = provider === 'coingecko' ? providerId
+      : provider === 'defillama' && providerId?.startsWith('coingecko:') ? providerId.slice('coingecko:'.length) : null;
+    const nativeId = instrument?.native ? nativeTokens[instrument.chainId ?? ''] : undefined;
+    const svg = instrument ? tokenIcons[nativeId ?? coinId ?? ''] : networkIcons[chainId ?? ''];
     const contractIcon = instrument?.chainId === '1' && /^0x[\da-f]{40}$/i.test(instrument.contractAddress ?? '') ? `https://tokens.1inch.io/${instrument.contractAddress!.toLowerCase()}.png` : null;
     const stockIcon = instrument && ['equity', 'fund'].includes(instrument.assetType) && instrument.symbol.trim() ? `${logoService}symbol/${encodeURIComponent(instrument.symbol.trim().toUpperCase())}.png` : null;
     return [...websiteIconUrls(website), safeIconUrl(url), safeIconUrl(instrument?.iconUrl), stockIcon, contractIcon, svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null].filter((source): source is string => !!source);
