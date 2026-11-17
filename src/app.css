@@ -450,6 +450,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .entity-icon img{width:100%;height:100%;object-fit:contain}
 .entity-icon:has(img){background:var(--logo-bg)}
 .entity-icon.light-logo{background:#26343c}
+.entity-icon.wallet-icon{color:#fff;font-weight:650}
 .asset-icon>.entity-icon{width:100%;height:100%;flex:1;font-size:inherit}
 .asset-locations{display:flex;flex-wrap:wrap;gap:5px 10px;margin-top:5px}
 .asset-location{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
@@ -459,7 +460,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .asset-group-heading small{font-size:11px;font-weight:400}
 .account-name,.select-option-label{display:inline-flex;align-items:center;gap:7px;min-width:0}
 .account-name>span:last-child{overflow-wrap:anywhere}
-.mobile-asset-heading{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;background:var(--surface-subtle);font-size:11px;color:var(--muted);gap:8px;flex-wrap:wrap}
+.mobile-list-heading{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;background:var(--surface-subtle);font-size:11px;color:var(--muted);gap:8px;flex-wrap:wrap}
 .select-leading-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);display:flex;pointer-events:none}
 .select-control.has-icon input{padding-left:35px}
 .mobile-asset-group{margin-top:10px;padding-inline:14px}

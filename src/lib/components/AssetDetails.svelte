@@ -28,7 +28,7 @@
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? data.quotes.filter(row => row.instrumentId === position.instrumentId && row.kind !== 'fx').sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0] : undefined);
   /** A wallet holding priced by the market whose price is current: when it is stale, the last DeBank sync is what aged. */
   let walletAmountStale = $derived(position.source === 'debank' && item?.source === 'market' && !!quote && !quote.stale && Date.now() - Date.parse(quote.observedAt) < 86_400_000);
-  let sourceLabel = $derived(position.source === 'debank'
+  let sourceLabel = $derived(position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
     : item?.source === 'market' ? `Market quote · ${item.priceKind}` : item?.priceKind === 'missing' ? 'Manual · price missing' : 'Manual entry');
   let profitFeePercent = $derived(Number(position.profitFeePercent ?? 0));
@@ -80,6 +80,9 @@
     {#if item.source === 'manual'}
       <strong>Is this value still right?</strong>
       <p>Last confirmed {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}).</p>
+    {:else if position.source === 'bitcoin' && Date.now() - Date.parse(position.observedAt) > 86_400_000}
+      <strong>Bitcoin balance is out of date</strong>
+      <p>Last synced {dateTime(position.observedAt, data.settings)}.</p>
     {:else if item.source === 'debank' || walletAmountStale}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
     {:else}

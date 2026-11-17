@@ -30,5 +30,6 @@ Deno.serve(createHandler({
   cronSecret: required('CRON_SECRET'),
   cloudflareAccountId: Deno.env.get('CLOUDFLARE_ACCOUNT_ID'),
   cloudflareApiToken: Deno.env.get('CLOUDFLARE_BROWSER_TOKEN'),
+  bitcoinEsploraUrl: Deno.env.get('BITCOIN_ESPLORA_URL'),
   debankImportVerified: Deno.env.get('DEBANK_IMPORT_VERIFIED') === 'true'
 }));

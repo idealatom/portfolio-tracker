@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, dateTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, compareAmounts, compareKnown, compareNames, dateTime, knownTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import { Decimal } from '../../src/lib/domain/decimal';
@@ -227,4 +227,16 @@ it('uses one price per asset from saved snapshots, so the same token changes ali
   // A hand-entered price stays the position's own.
   const manual = positionTrends([saved], [{ ...item('small', '105', '1.4', 'manual'), unitPrice: '75' }], 1, now).get('small')?.change;
   expect(manual?.from).toBe(new Decimal(100).div('1.4').toFixed());
+});
+
+it('sorts amounts, times and names either way and keeps unknown values last', () => {
+  const amounts = ['9', null, '100', '-5', undefined, '10.5'];
+  expect([...amounts].sort((a, b) => compareAmounts(a, b, true))).toEqual(['100', '10.5', '9', '-5', null, undefined]);
+  expect([...amounts].sort((a, b) => compareAmounts(a, b, false))).toEqual(['-5', '9', '10.5', '100', null, undefined]);
+  expect(knownTime('2026-02-01T00:00:00Z')).toBe(Date.parse('2026-02-01T00:00:00Z'));
+  expect([knownTime('not a date'), knownTime(''), knownTime(null), knownTime(undefined)]).toEqual([null, null, null, null]);
+  const times = ['2026-01-01T00:00:00Z', 'not a date', '2026-02-01T00:00:00Z'].map(knownTime);
+  expect([...times].sort((a, b) => compareKnown(a, b, (left, right) => left - right, true))).toEqual([times[2], times[0], null]);
+  expect(['Wallet 10', 'wallet 2', 'Alpha'].sort(compareNames)).toEqual(['Alpha', 'wallet 2', 'Wallet 10']);
+  expect(compareNames('ledger', 'Ledger')).toBe(0);
 });

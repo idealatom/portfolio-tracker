@@ -6,7 +6,24 @@ export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', p
 export const classLabels = { cash: 'Cash & equivalents', equity: 'Stocks', crypto: 'Crypto', private: 'Private investments', other: 'Other' };
 export const availabilityLabels = { available: 'Available', locked: 'Locked', unknown: 'Unknown availability' };
 export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
-export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
+export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', bitcoin: 'Bitcoin wallet', other: 'Other' };
+
+/** Shown when an icon has no image: short text on a colored chip. */
+export interface IconFallback { text: string; color: string }
+
+// Dark enough for white text (contrast above 5:1 for each).
+const walletColors = ['#34628f', '#744a96', '#986039', '#28756c', '#a0475b', '#586c35', '#535ba1', '#8c526d', '#306e87', '#806222', '#775348', '#416f4c'];
+
+/**
+ * A wallet's icon when it has no website icon, or that icon fails to load: the two characters after 0x,
+ * on a color hashed from the whole address so wallets with the same first characters usually still differ.
+ */
+export function walletIcon(address: string | null | undefined): IconFallback | null {
+  if (!address || !/^0x[\da-f]{40}$/i.test(address)) return null;
+  let hash = 2166136261;
+  for (const character of address.toLowerCase()) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  return { text: address.slice(2, 4).toUpperCase(), color: walletColors[(hash >>> 0) % walletColors.length] };
+}
 /** Line icons for asset types and categories, drawn in a 24×24 view box. */
 export const assetTypeIcons: Record<string, string> = {
   cash: 'M2.5 7h19v10h-19zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 12h.01M18 12h.01',
@@ -233,6 +250,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
+  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
   if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
@@ -240,6 +258,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
 
 /** What made a stale value stale: a synced amount, a market price, or a hand-entered value awaiting confirmation. */
 export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' {
+  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   return item.source === 'manual' ? 'value' : 'price';
 }
@@ -331,4 +350,22 @@ export function matchOptions<T extends { label: string }>(options: T[], query: s
     return 2;
   };
   return options.map(option => ({ option, rank: rank(option.label) })).filter(item => item.rank >= 0).sort((a, b) => a.rank - b.rank).map(item => item.option);
+}
+
+/** Orders known values either way and keeps unknown ones (null or undefined) last in both directions. */
+export function compareKnown<T>(a: T | null | undefined, b: T | null | undefined, compare: (left: T, right: T) => number, descending: boolean) {
+  return a == null ? b == null ? 0 : 1 : b == null ? -1 : compare(a, b) * (descending ? -1 : 1);
+}
+
+/** Orders decimal amounts such as USD values, with unvalued ones last. */
+export const compareAmounts = (a: string | null | undefined, b: string | null | undefined, descending: boolean) =>
+  compareKnown(a, b, (left, right) => new Decimal(left).cmp(right), descending);
+
+/** Orders names A to Z, ignoring case and reading digits as numbers ("Wallet 2" before "Wallet 10"). */
+export const compareNames = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+
+/** A timestamp in milliseconds, or null when it is missing or not a valid date. */
+export function knownTime(value: string | null | undefined) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : null;
 }

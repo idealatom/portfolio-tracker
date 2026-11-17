@@ -17,6 +17,7 @@ export interface ServerConfig {
   cloudflareAccountId?: string;
   cloudflareApiToken?: string;
   debankImportVerified?: boolean;
+  bitcoinEsploraUrl?: string;
 }
 
 export type Rpc = <T = unknown>(name: string, params?: Record<string, unknown>) => Promise<T>;
@@ -88,6 +89,7 @@ export function createHandler(config: ServerConfig, transport: typeof fetch = fe
       if (code) throw new RequestError(code, messages[code], statuses[code] ?? 409);
       // An archived or deleted-then-restored account keeps its address: the unique index names the column.
       if (value?.code === '23505' && message.includes('normalized_address')) throw new RequestError('ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.', 409);
+      if (value?.code === '23505' && message.includes('accounts_owner_bitcoin_xpub')) throw new RequestError('ADDRESS_EXISTS', 'This Bitcoin wallet is already tracked. Restore or delete it if archived.', 409);
       const reference = failureReference();
       console.error('Database call failed', reference, name, value?.code, message);
       throw new RequestError('DATABASE_ERROR', `The database refused this request, so nothing was changed by it. Try again; if it happens again, report reference ${reference}.`, 503);

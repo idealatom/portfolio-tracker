@@ -1,6 +1,8 @@
+import type { BitcoinFormat, BitcoinScanMode } from './bitcoin.ts';
+
 export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
-export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'other'] as const;
+export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'other'] as const;
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
@@ -17,8 +19,12 @@ export interface Account {
   websiteUrl?: string | null;
   kind: AccountKind;
   address: string | null;
+  bitcoinXpub?: string;
+  bitcoinScanMode?: BitcoinScanMode;
   valuationMode: 'detailed' | 'account_total';
-  source: 'manual' | 'debank';
+  source: 'manual' | 'debank' | 'bitcoin';
+  /** Pause DeBank balance checks while keeping existing holdings and market pricing. Absent means enabled. */
+  syncPaused?: boolean;
   totalValueUsd: DecimalString | null;
   totalObservedAt: string | null;
   observationId: string | null;
@@ -70,7 +76,7 @@ export interface Position {
   observedAt: string;
   priceObservedAt: string | null;
   observationId: string | null;
-  source: 'manual' | 'debank';
+  source: 'manual' | 'debank' | 'bitcoin';
   stale: boolean;
   note: string;
   unlockAt: string | null;
@@ -105,11 +111,12 @@ export interface Observation {
   ownerId: string;
   accountId: string;
   positionId: string | null;
-  source: 'manual' | 'debank';
+  source: 'manual' | 'debank' | 'bitcoin';
   observedAt: string;
   fetchedAt: string;
   sourceAge: string | null;
   parserVersion: string;
+  bitcoinFormats?: BitcoinFormat[];
   totalValueUsd: DecimalString | null;
   detailComplete: boolean;
   precision?: 'rounded' | 'exact' | 'less_than';

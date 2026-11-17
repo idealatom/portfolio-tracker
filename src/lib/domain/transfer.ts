@@ -1,3 +1,4 @@
+import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { isDecimal, isIsoDate, validatePortfolio, validatePosition } from './validation.ts';
@@ -11,8 +12,9 @@ const precisionFields = { precision: '~rounded|exact|less_than', roundingErrorUs
 const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
-    source: 'manual|debank', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
+    source: 'manual|debank|bitcoin', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
+    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`,
+    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url', syncPaused: '~boolean'
   },
   instruments: {
     id: 'id', assetType: assetTypes, name: 'id', symbol: 'text', currency: 'currency', quoteUnitFactor: 'decimal',
@@ -24,7 +26,7 @@ const schemas: Record<string, Record<string, string>> = {
     kind: 'standard|bank_deposit|defi', direction: 'asset|liability', quantity: '?decimal',
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
-    priceObservedAt: '?date', observationId: '?id', source: 'manual|debank', stale: 'boolean', note: 'text',
+    priceObservedAt: '?date', observationId: '?id', source: 'manual|debank|bitcoin', stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', websiteUrl: '~?url',
     sourceValueUsd: '~decimal'
   },
@@ -33,9 +35,9 @@ const schemas: Record<string, Record<string, string>> = {
     source: 'id', observedAt: 'date', fetchedAt: 'date', dataDate: '?day', stale: 'boolean'
   },
   observations: {
-    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: 'manual|debank', observedAt: 'date',
+    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: 'manual|debank|bitcoin', observedAt: 'date',
     fetchedAt: 'date', sourceAge: '?text', parserVersion: 'id', totalValueUsd: '?signed', detailComplete: 'boolean',
-    ...precisionFields
+    bitcoinFormats: '~bitcoinFormats', ...precisionFields
   },
   snapshots: {
     id: 'id', ownerId: 'id', timestamp: 'date', reason: 'manual|refresh|daily|archive|import|mode_change',
@@ -78,6 +80,7 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     const type = nullable ? rule.slice(1) : rule;
     let valid = false;
     if (type === 'boolean') valid = typeof current === 'boolean';
+    else if (type === 'bitcoinFormats') valid = Array.isArray(current) && current.length <= BITCOIN_FORMATS.length && current.every(format => BITCOIN_FORMATS.includes(format));
     else if (type === 'integer') valid = Number.isSafeInteger(current) && Number(current) >= 0;
     else if (type === 'decimal' || type === 'signed') valid = isDecimal(current, type === 'signed');
     else if (type === 'fingerprint') valid = typeof current === 'string' && /^0x[\da-f]{64}$/.test(current);
@@ -322,6 +325,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const item = Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]]));
     const account = data.accounts.filter((candidate) => candidate.name === item.account_name && candidate.kind === item.account_kind && !candidate.archived);
     if (account.length !== 1) { issues.push({ path, message: 'Choose one existing, active account by name and kind.' }); return; }
+    if (account[0].kind === 'bitcoin') { issues.push({ path, message: 'Bitcoin wallet balances are updated by sync.' }); return; }
     let observedAt = item.observed_at;
     if (!/[zZ]|[+-]\d{2}:\d{2}$/.test(observedAt)) {
       if (formatter && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(observedAt)) observedAt += ':00';
