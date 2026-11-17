@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { page } from '$app/state';
+  import { tick } from 'svelte';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import { checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
@@ -12,6 +14,12 @@
   let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
   let syncing = $state<string | null>(null);
   let expanded = $state<string[]>([]);
+  $effect(() => {
+    const linked = page.url.searchParams.get('review');
+    if (!linked) return;
+    expanded = [linked];
+    void tick().then(() => document.getElementById(`account-details-${linked}`)?.scrollIntoView({ block: 'nearest' }));
+  });
   let refresh = $derived(refreshRuns[0]);
   let accountValues = $derived(groupValuation(valuation, 'account'));
   let accounts = $derived(data.accounts.filter((account) => archived || !account.archived));

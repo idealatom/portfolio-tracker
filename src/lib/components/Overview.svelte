@@ -9,8 +9,8 @@
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel } from './display';
-  let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange }: {
+  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
+  let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
     /** Nothing is held now and no snapshot ever counted a holding. */
@@ -20,6 +20,8 @@
     onaddaccount: () => void;
     oneditaccount: (account: Account | undefined) => void;
     onopenaccount?: (account: Account) => void;
+    onrefresh: () => void;
+    refreshDisabled: boolean;
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
@@ -42,13 +44,30 @@
   let scopeAccount = $derived(selectedScope.value.startsWith('account:') ? selectedScope.value.slice(8) : undefined);
   let scopeGroup = $derived(scopeAccount ? accountAllocation.find(group => group.key === scopeAccount) : scopeCategory !== 'all' ? categoryGroups.find(group => group.key === scopeCategory) : undefined);
   let headline = $derived(selectedScope.value === 'all' ? valuation : scopeGroup ?? { valueUsd: '0' });
-  let attention = $derived(valuation.items.filter(item => needsAttention(item)).map(item => ({ item, position: data.positions.find(position => position.id === item.positionId) })));
-
-  function review(item: PortfolioValuation['items'][number]) {
-    const position = data.positions.find((position) => position.id === item.positionId);
-    if (position) onselect(position);
-    else oneditaccount(data.accounts.find((account) => account.id === item.accountId));
-  }
+  let attention = $derived.by(() => {
+    const positions = new Map(data.positions.map(position => [position.id, position]));
+    const accounts = new Map(activeAccounts.map(account => [account.id, account]));
+    const wallets = new Map<string, { account: Account; count: number }>();
+    const entries = [];
+    let total = 0, stalePrices = 0;
+    for (const item of valuation.items) {
+      if (!needsAttention(item)) continue;
+      total++;
+      const position = item.positionId ? positions.get(item.positionId) : undefined;
+      const account = accounts.get(item.accountId);
+      const subject = staleSubject(item, position);
+      if (account?.source === 'debank' && subject === 'amount') {
+        const group = wallets.get(account.id) ?? { account, count: 0 };
+        group.count++;
+        wallets.set(account.id, group);
+      } else if (item.stale && item.valueUsd !== null && subject === 'price') {
+        stalePrices++;
+      } else {
+        entries.push({ item, position, account });
+      }
+    }
+    return { total, wallets: [...wallets.values()], stalePrices, entries };
+  });
 </script>
 
 {#if starting}
@@ -58,7 +77,7 @@
   </section>
 {:else}
   <HistoryChart hero title={selectedScope.label} current={headline} category={scopeCategory} accountId={scopeAccount} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
-    {#snippet scope()}<div class="chart-scope"><SearchSelect label="Show" hideLabel sort={false} bind:value={chartScope} options={scopeOptions} /></div>{/snippet}
+    {#snippet scope()}<div class="chart-scope"><SearchSelect label="Chart scope" hideLabel sort={false} bind:value={chartScope} options={scopeOptions} /></div>{/snippet}
     {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
@@ -71,19 +90,31 @@
     {/snippet}
   </HistoryChart>
 
-  {#if attention.length}
-    <section class="attention-panel">
-      <div class="attention-intro"><span class="attention-icon" aria-hidden="true">!</span><h2>Worth a quick check <small>{attention.length}</small></h2></div>
-      <div class="attention-list">
-        {#each attention.slice(0, 4) as { item, position }}
-          <button onclick={() => review(item)}>
-            <span>{#if position}{positionName(position)}{:else}<AccountName account={data.accounts.find(account => account.id === item.accountId)} />{/if}</span>
-            <small>{attentionReason(item, position)}</small>
-            <span aria-hidden="true">→</span>
-          </button>
+  {#if attention.total}
+    <details class="attention-panel">
+      <summary><span class="attention-icon" aria-hidden="true">!</span><span>Needs review · {attention.total}</span><span class="select-chevron" aria-hidden="true"></span></summary>
+      <ul class="attention-list">
+        {#each attention.wallets as { account, count } (account.id)}
+          <li>
+            <div><strong>{account.name}</strong><small>{count} {count === 1 ? 'value needs' : 'values need'} a fresh DeBank sync</small></div>
+            <a class="text-link" href={`/accounts?review=${encodeURIComponent(account.id)}`}>Open wallet sync <span aria-hidden="true">→</span></a>
+          </li>
         {/each}
-      </div>
-    </section>
+        {#if attention.stalePrices}
+          <li>
+            <div><strong>Market prices</strong><small>{attention.stalePrices} {attention.stalePrices === 1 ? 'price is' : 'prices are'} outdated</small></div>
+            <button class="button secondary small" disabled={refreshDisabled} onclick={onrefresh}>Refresh prices</button>
+          </li>
+        {/if}
+        {#each attention.entries as { item, position, account } (item.key)}
+          <li>
+            <div><strong>{position ? positionName(position) : account?.name ?? item.name}</strong><small>{attentionReason(item, position)}</small></div>
+            {#if position}<button class="button secondary small" onclick={() => onselect(position)}>{position.source === 'manual' && item.valueUsd !== null ? 'Review balance' : 'Review valuation'}</button>
+            {:else if account}<button class="button secondary small" onclick={() => oneditaccount(account)}>Review account value</button>{/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
   {/if}
 
   <div class="overview-grid">

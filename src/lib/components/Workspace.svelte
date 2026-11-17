@@ -114,11 +114,11 @@
     </aside>
     <div class="workspace">
       <main id="main-content" class="main-content">
-        <div class="page-heading">
+        <div class="page-heading" class:overview-heading={active.id === 'overview'}>
           <h1>{active.label}</h1>
           {#if active.id === 'overview' && !starting}
             <div class="inline-actions">
-              <button class="button secondary" disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class:rotating={portfolio.busy} aria-hidden="true">↻</span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class:rotating={portfolio.busy} aria-hidden="true">↻</span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
               <button class="button primary" onclick={addAsset}>+ Add asset</button>
             </div>
           {:else if active.id === 'assets'}
@@ -129,7 +129,7 @@
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
-            <Overview data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} />
+            <Overview data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={addAccount} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
           {:else if active.id === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} />
           {:else if active.id === 'accounts'}

@@ -47,10 +47,17 @@
     if (value === 'YTD') return startOfYear(settings.timezone || 'UTC', now);
     return periodDays[value] ? now - periodDays[value] * 86400000 : null;
   }
+  let range = $derived.by(() => {
+    void snapshots;
+    const now = Date.now();
+    return {
+      start: period === 'CUSTOM' ? (from ? Date.parse(from + 'T00:00:00Z') : null) : periodStart(period, now),
+      end: period === 'CUSTOM' && to ? Date.parse(to + 'T23:59:59.999Z') : now
+    };
+  });
   let points = $derived.by(() => {
-    const cutoff = period === 'CUSTOM' ? (from ? new Date(from + 'T00:00:00Z').getTime() : 0) : periodStart(period) ?? 0;
-    const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').getTime() : Infinity;
-    return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= cutoff && Date.parse(point.timestamp) <= end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
+    if (invalidRange) return [];
+    return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= (range.start ?? 0) && Date.parse(point.timestamp) <= range.end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
       if (positionId) {
         const item = point.items.find((item) => item.positionId === positionId);
         return item ? { ...point, valueUsd: item.valueUsd ?? '0', unavailable: item.valueUsd === null, precision: item.precision, roundingErrorUsd: item.roundingErrorUsd, quality: item.valueUsd === null ? 'partial' : item.stale ? 'mixed' : 'complete' } : null;
@@ -65,6 +72,8 @@
   });
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
+  let startsLate = $derived(!historyLoading && !!first && range.start !== null
+    && Date.parse(first.timestamp) - range.start > Math.min(3_600_000, (range.end - range.start) * 0.05));
   let change = $derived(points.length > 1 && !first.unavailable && !last.unavailable ? compareSnapshots(first, last) : null);
   let compositionChanges = $derived(new Set(points.filter((point, index) => index > 0 && point.compositionKey !== points[index - 1].compositionKey).map(point => point.timestamp)));
   let trend = $derived(change ? Math.sign(Number(change.changeUsd)) : 0);
@@ -73,13 +82,11 @@
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
 
   $effect(() => {
-    snapshots;
     historyLoading = false;
     historyError = '';
     if (invalidRange) return;
-    const preset = period === 'CUSTOM' ? null : periodStart(period);
-    const start = period === 'CUSTOM' ? from ? new Date(from + 'T00:00:00Z').toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z' : preset !== null ? new Date(preset).toISOString() : historyStartedAt ?? '1970-01-01T00:00:00Z';
-    const end = period === 'CUSTOM' && to ? new Date(to + 'T23:59:59Z').toISOString() : new Date().toISOString();
+    const start = range.start === null ? historyStartedAt ?? '1970-01-01T00:00:00Z' : new Date(range.start).toISOString();
+    const end = new Date(range.end).toISOString();
     const details = !!positionId;
     if (!onrange || start > end) return;
     let cancelled = false;
@@ -122,15 +129,28 @@
     const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
     const surface = token('--surface', '#fff'), partial = token('--partial', '#b08a4a'), warning = token('--warning', '#986828');
     const color = trend < 0 ? red : accent;
-    const span = points.length > 1 ? Date.parse(last.timestamp) - Date.parse(first.timestamp) : 0;
+    // Render the selected window even when its first days have no observations.
+    const min = invalidRange ? undefined : range.start ?? undefined;
+    const max = invalidRange || period === 'ALL' || (period === 'CUSTOM' && !to) ? undefined : range.end;
+    const span = (max ?? (last ? Date.parse(last.timestamp) : range.end)) - (min ?? (first ? Date.parse(first.timestamp) : range.end));
     const axisDate = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000 ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone } : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone } : { month: 'short', day: 'numeric', timeZone: settings.timezone });
     const compact = new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 });
-    // Insert an explicit break when more than 36 hours pass without an observation.
-    const series = (include: (point: HistoryPoint) => boolean) => points.flatMap((point, index) => {
-      const entries: [string, number | null][] = [[point.timestamp, include(point) && !point.unavailable ? Number(point.valueUsd) : null]];
-      if (index && Date.parse(point.timestamp) - Date.parse(points[index - 1].timestamp) > 36 * 3600000) entries.unshift([new Date(Date.parse(point.timestamp) - 1).toISOString(), null]);
-      return entries;
-    });
+    const gap = 36 * 3_600_000;
+    const series = (include: (point: HistoryPoint) => boolean) => {
+      const hasValue = (point: HistoryPoint) => include(point) && !point.unavailable;
+      return points.flatMap((point, index) => {
+        const time = Date.parse(point.timestamp);
+        const previous = points[index - 1];
+        const connected = [previous, points[index + 1]].some(neighbor =>
+          neighbor && hasValue(neighbor) && Math.abs(Date.parse(neighbor.timestamp) - time) <= gap);
+        const value: [string, number | null] = [point.timestamp, hasValue(point) ? Number(point.valueUsd) : null];
+        // Keep isolated observations visible without drawing a line across gaps.
+        const entry = { value, symbol: connected ? 'none' : 'circle' };
+        return previous && time - Date.parse(previous.timestamp) > gap
+          ? [{ value: [new Date(time - 1).toISOString(), null] as [string, null], symbol: 'none' }, entry]
+          : [entry];
+      });
+    };
     const area = (alpha: number) => color.startsWith('#') && color.length === 7 ? `${color}${Math.round(alpha * 255).toString(16).padStart(2, '0')}` : color;
     chart.setOption({
       animation: false,
@@ -153,14 +173,14 @@
             + (note ? `<div style="font:400 11px/1.5 system-ui,sans-serif;color:${warning};margin-top:2px">${note}</div>` : '');
         }
       },
-      xAxis: { type: 'time', boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
+      xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
       yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compact.format(value) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
       series: [
-        { name: 'Value', type: 'line', connectNulls: false, showSymbol: points.length === 1, symbol: 'circle', symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
+        { name: 'Value', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
           areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
           data: series(point => point.quality !== 'partial') },
-        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: false, symbol: 'circle', symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
+        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
       ]
     }, true);
   });
@@ -178,7 +198,10 @@
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
           <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {signedMoney(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
-          <span class="muted">{periodLabels[period]}</span>{/if}
+          <span class="muted">{startsLate ? `since ${dateTime(first.timestamp, settings)}` : periodLabels[period]}</span>
+        {:else if startsLate}
+          <span class="muted">First observation: {dateTime(first.timestamp, settings)}</span>
+        {/if}
         {#if historyLoading}<span class="muted chart-loading">Loading…</span>{/if}
         {@render meta?.()}
       </div>
@@ -220,6 +243,10 @@
   .chart-notes > span { display: inline-flex; align-items: center; gap: 6px; }
   .legend-line { width: 16px; border-top: 2px dotted var(--partial); display: inline-block; }
   .hero :global(.chart-wrap) { height: 300px; }
+  @media (max-width: 780px) {
+    .hero .chart-head { flex-direction: column; align-items: stretch; gap: 12px; }
+    .hero .periods { justify-content: space-between; }
+  }
   @media (max-width: 680px) {
     .chart-head { flex-direction: column; gap: 14px; }
     .chart-controls { width: 100%; }

@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { createSnapshot } from '../../src/lib/domain/history.ts';
+import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 import { openAssetFilters } from './filters';
 
 const errors = new WeakMap<Page, string[]>();
@@ -262,6 +264,73 @@ test('history explains an empty date range and recovers from reversed dates', as
   await expect(page.locator('.chart-empty')).toHaveCount(0);
 });
 
+test('keeps Overview actions compact, reports short history and opens the wallet sync controls', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 727, height: 897 });
+  await page.clock.install({ time: new Date('2026-11-17T18:00:00Z') });
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const accountId = '00000000-0000-4000-8000-000000000002';
+  const observedAt = '2026-11-15T14:00:00Z';
+  const position: Position = { id: 'demo-eth', ownerId, accountId, instrumentId: null, name: 'ETH', assetType: 'crypto',
+    kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'manual_total', currency: 'USD',
+    manualUnitPrice: null, manualTotalValue: '1200', chainId: '1', protocol: null, pool: null, observedAt, priceObservedAt: observedAt,
+    observationId: 'wallet-sync', source: 'debank', stale: true, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const data: PortfolioData = {
+    accounts: [{ id: accountId, ownerId, name: 'Demo wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'detailed',
+      source: 'debank', totalValueUsd: '1500', totalObservedAt: observedAt, observationId: 'wallet-sync', detailComplete: true, stale: true, archived: false, version: 1 }],
+    positions: [position, { ...position, id: 'demo-uni', name: 'UNI', manualTotalValue: '300' }],
+    instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: observedAt },
+    observations: [{ id: 'wallet-sync', ownerId, accountId, positionId: null, source: 'debank', observedAt, fetchedAt: observedAt,
+      sourceAge: 'just now', parserVersion: 'demo', totalValueUsd: '1500', detailComplete: true }]
+  };
+  data.snapshots = [observedAt, '2026-11-17T17:00:00Z'].map((timestamp, index) =>
+    createSnapshot(data, { id: `demo-${index}`, ownerId, timestamp, reason: 'refresh', idempotencyKey: `demo-${index}` }));
+  await page.goto('/');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+
+  const heading = page.locator('.overview-heading');
+  const refresh = heading.getByRole('button', { name: 'Refresh prices' });
+  const add = heading.getByRole('button', { name: 'Add asset' });
+  const buttonCoordinates = async () => {
+    const left = (await refresh.boundingBox())!;
+    const right = (await add.boundingBox())!;
+    return [left.x, left.y, right.x, right.y];
+  };
+  const before = await buttonCoordinates();
+  expect(before[1]).toBe(before[3]);
+  expect(before[0]).toBeLessThan(before[2]);
+  expect(before[1]).toBeGreaterThan((await heading.getByRole('heading').boundingBox())!.y);
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  expect(await buttonCoordinates()).toEqual(before);
+  await page.getByRole('button', { name: 'Dismiss notification' }).click();
+
+  const scope = page.getByRole('button', { name: 'Show chart scope options' });
+  await scope.click();
+  await expect(page.getByRole('option', { name: 'Net worth', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const chart = page.locator('.chart-panel.hero');
+  await expect(chart.getByText(/since Nov 15/)).toBeVisible();
+  await chart.getByRole('button', { name: '1D', exact: true }).click();
+  await expect(chart.getByText(/First observation: Nov 17/)).toBeVisible();
+  await chart.getByRole('button', { name: '30D', exact: true }).click();
+  await expect(chart.getByText(/since Nov 15/)).toBeVisible();
+
+  const review = page.locator('.attention-panel');
+  await expect(review.getByText('Needs review · 2')).toBeVisible();
+  await expect(review.getByRole('link', { name: 'Open wallet sync' })).toBeHidden();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(chart.locator('canvas').first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('overview-727.png'), animations: 'disabled' });
+  await review.locator('summary').click();
+  await expect(review.getByText('2 values need a fresh DeBank sync')).toBeVisible();
+  await expect(review.getByRole('link', { name: 'Open wallet sync' })).toHaveCount(1);
+  await review.getByRole('link', { name: 'Open wallet sync' }).click();
+  await expect(page.getByRole('button', { name: 'Details for Demo wallet' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Sync DeBank', exact: true })).toBeVisible();
+});
+
 test('the old History page opens the overview, whose chart can show one account', async ({ page }) => {
   await addAccount(page);
   await addAccount(page, 'Second bank');
@@ -271,7 +340,7 @@ test('the old History page opens the overview, whose chart can show one account'
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('link', { name: 'History' })).toHaveCount(0);
   await expect(page.locator('.chart-value')).toHaveText('$350.00');
-  await page.getByRole('combobox', { name: 'Show', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Second bank', exact: true }).click();
   await expect(page.locator('.chart-value')).toHaveText('$50.00');
   await expect(page.locator('.chart-empty')).toHaveCount(0);

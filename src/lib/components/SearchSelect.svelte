@@ -69,7 +69,7 @@
         {#snippet child({ props })}<input {...props} value={open ? query : selectedLabel} />{/snippet}
       </Combobox.Input>
       {#if canReset}<button type="button" class="select-reset" aria-label={`Reset ${label.toLowerCase()}`} onclick={() => { update(neutral as T); query = ''; open = false; }}>×</button>{/if}
-      <Combobox.Trigger class="select-toggle" aria-label={`Show ${label.toLowerCase()} options`}><span aria-hidden="true">⌄</span></Combobox.Trigger>
+      <Combobox.Trigger class="select-toggle" aria-label={`Show ${label.toLowerCase()} options`}><span class="select-chevron" aria-hidden="true"></span></Combobox.Trigger>
     </div>
     <Combobox.Content class="select-menu" sideOffset={4} preventScroll={false}>
       <Combobox.Viewport class="select-options">
