@@ -74,7 +74,9 @@ export const portfolio = new class {
   private importCsv: string | null = null;
   private importTimezone: string | undefined;
   private positionHistory: { days: number; loadedAt: number; epoch: number; result: Promise<PositionHistory> } | null = null;
-  get valuation() { return this.data ? evaluatePortfolio(this.data, clock.now) : null; }
+  /** Share the valuation across views until portfolio data or the minute clock changes. */
+  private currentValuation = $derived(this.data ? evaluatePortfolio(this.data, clock.now) : null);
+  get valuation() { return this.currentValuation; }
 
   private async request(action: string, payload: Record<string, unknown> = {}) {
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
