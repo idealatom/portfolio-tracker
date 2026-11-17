@@ -1,3 +1,4 @@
+import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
 import { compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationMode, ValuedItem } from '../domain/types.ts';
@@ -26,14 +27,14 @@ export const POSITION_TYPES = ['cash', 'deposit', 'stock', 'fund', 'crypto', 'de
 type PositionType = typeof POSITION_TYPES[number];
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
-export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks, brokers, exchanges, EVM wallets, other) hold positions: cash, bank deposits, stocks, funds, crypto, DeFi, private investments and other assets. Values are converted to USD.
+export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks, brokers, exchanges, EVM and Bitcoin wallets, other) hold positions: cash, bank deposits, stocks, funds, crypto, DeFi, private investments and other assets. Values are converted to USD.
 - Start with get_portfolio: it lists every account and position with its id and current USD value.
 - Amounts are decimal strings such as "1234.56"; dates are ISO 8601. Fields without a value are left out; valueUsd null means the value is unknown.
 - To change a balance, call save_position with the position id and only the fields that change, such as quantity.
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
 - If a balance is still correct, confirm_positions records that it was checked now.
-- A portfolio holds up to 10 active EVM wallets; archived wallets do not count.
+- A portfolio holds up to 10 active EVM wallets and 10 active Bitcoin wallets; archived wallets do not count.
 - close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
@@ -144,14 +145,19 @@ export function describePosition(position: Position, data: PortfolioData, item: 
       investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
-    synced: position.source === 'debank', closed: position.closed, version: position.version
+    synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
 }
 
 export function describeAccount(account: Account, data: PortfolioData, valueUsd: string | null | undefined) {
   return compact({
     id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
-    sync: account.source, valuation: account.valuationMode, valueUsd: account.archived ? null : money(valueUsd ?? '0'),
+    sync: account.source, valuation: account.valuationMode,
+    valueUsd: account.archived ? null : money(valueUsd ?? (account.kind === 'bitcoin' ? null : '0')),
+    ...(account.kind === 'bitcoin' ? {
+      bitcoinScanMode: account.bitcoinScanMode, lastSyncedAt: account.totalObservedAt,
+      bitcoinFormats: data.observations.find(row => row.id === account.observationId)?.bitcoinFormats
+    } : {}),
     ...(account.valuationMode === 'account_total' || account.source === 'debank' ? { reportedTotalUsd: money(account.totalValueUsd), reportedAt: account.totalObservedAt } : {}),
     openPositions: data.positions.filter(position => position.accountId === account.id && !position.closed).length,
     stale: account.stale, archived: account.archived, version: account.version
@@ -340,8 +346,11 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
     id: crypto.randomUUID(), ownerId: '', name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual',
     totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0
   };
-  const kind = choice(args, 'kind', ['bank', 'broker', 'exchange', 'evm', 'other'] as const);
+  const kind = choice(args, 'kind', ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'other'] as const);
   const address = optionalText(args, 'address', 42);
+  const bitcoinXpub = text(args, 'bitcoinXpub', 111);
+  const bitcoinScanMode = choice(args, 'bitcoinScanMode', ['auto', ...BITCOIN_FORMATS] as const);
+  if (existing && (bitcoinXpub !== undefined || bitcoinScanMode !== undefined)) fail('Create a new account to change the Bitcoin public key or scan mode.');
   if (existing && kind !== undefined && kind !== existing.kind) fail('An account type cannot change. Create a new account, then archive or delete this one.');
   if (existing && address !== undefined && address?.toLowerCase() !== existing.address) fail('A wallet address cannot change. Create a new account, then archive or delete this one.');
   if (kind) next.kind = kind;
@@ -358,6 +367,14 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;
   next.source = choice(args, 'sync', ['manual', 'debank'] as const) ?? next.source;
+  if (next.kind === 'bitcoin') {
+    if (!existing && !bitcoinXpub) fail('A Bitcoin wallet needs a mainnet account public key.');
+    next.source = 'bitcoin';
+    if (!existing) {
+      next.bitcoinXpub = bitcoinXpub;
+      next.bitcoinScanMode = bitcoinScanMode;
+    }
+  } else if (bitcoinXpub !== undefined || bitcoinScanMode !== undefined) fail('Bitcoin public keys belong to Bitcoin accounts.');
   const total = decimal(args, 'totalValueUsd', true);
   const asOf = pastInstant(args, 'asOf', now);
   if (total !== undefined || asOf !== undefined) {
@@ -411,7 +428,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         const { state, version } = await backend.portfolio();
         const now = clock();
         const { valuation, total } = summary(state, now);
-        const accountValues = new Map(groupValuation(valuation, 'account').map(group => [group.key, group.valueUsd]));
+        const accountValues = new Map(groupValuation(valuation, 'account').map(group => [group.key, group]));
         const items = new Map(valuation.items.filter(item => item.positionId).map(item => [item.positionId!, item]));
         const accounts = state.accounts.filter(account => (!accountId || account.id === accountId) && (!account.archived || flag(args, 'includeArchived')));
         if (accountId && !accounts.length) fail('Account not found. Use an id from get_portfolio.', 'NOT_FOUND', 404);
@@ -419,7 +436,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         return {
           asOf: now, timezone: state.settings.timezone, version, total,
           allocation: groupValuation(valuation, 'assetClass').map(group => ({ assetClass: group.key, valueUsd: money(group.valueUsd), sharePercent: percent(group.sharePercent) })),
-          accounts: accounts.map(account => describeAccount(account, state, accountValues.get(account.id))),
+          accounts: accounts.map(account => describeAccount(account, state, account.kind === 'bitcoin' && accountValues.get(account.id)?.missingCount ? null : accountValues.get(account.id)?.valueUsd)),
           positions: state.positions.filter(position => shown.has(position.accountId) && (!position.closed || flag(args, 'includeClosed')))
             .map(position => describePosition(position, state, items.get(position.id), now)),
           unitemized: valuation.items.filter(item => !item.positionId && shown.has(item.accountId) && item.kind !== 'account_total')
@@ -486,12 +503,14 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     },
     {
       name: 'save_account', title: 'Add or update an account', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-      description: 'Creates an account (omit id) or changes an existing one (pass id and only the fields to change). An account is where assets are held: a bank, broker, exchange, EVM wallet or other.',
+      description: 'Creates an account (omit id) or changes an existing one (pass id and only the fields to change). Supports banks, brokers, exchanges, EVM wallets and watch-only Bitcoin wallets.',
       inputSchema: { type: 'object', additionalProperties: false, properties: {
         id: idSchema('Account to change. Omit to create a new account.'),
         name: { type: 'string', maxLength: 200, description: 'Display name, e.g. "Interactive Brokers". Required when creating.' },
-        kind: { type: 'string', enum: ['bank', 'broker', 'exchange', 'evm', 'other'], description: 'Account type; set only when creating. Default "bank".' },
+        kind: { type: 'string', enum: ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'other'], description: 'Account type; set only when creating. Default "bank".' },
         address: { type: 'string', description: 'EVM wallet address (0x…); required for kind "evm", set only when creating.' },
+        bitcoinXpub: { type: 'string', description: 'Bitcoin mainnet account public key (xpub, ypub or zpub). Required for Bitcoin accounts on creation.' },
+        bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'EVM wallets only: "detailed" values each position, "account_total" uses one total.' },
         sync: { type: 'string', enum: ['manual', 'debank'], description: 'EVM wallets only: "debank" imports holdings automatically, if the operator enabled it.' },
@@ -503,7 +522,9 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         const result = await mutate('save_account', ({ state }) => { const account = buildAccount(args, state, clock()); accountId = account.id; return { account }; });
         const account = result.state.accounts.find(row => row.id === accountId)!;
         const valuation = evaluatePortfolio(result.state, clock());
-        return { account: describeAccount(account, result.state, groupValuation(valuation, 'account').find(group => group.key === accountId)?.valueUsd), portfolioValueUsd: money(valuation.valueUsd) };
+        const group = groupValuation(valuation, 'account').find(group => group.key === accountId);
+        const valueUsd = account.kind === 'bitcoin' && group?.missingCount ? null : group?.valueUsd;
+        return { account: describeAccount(account, result.state, valueUsd), portfolioValueUsd: money(valuation.valueUsd) };
       }
     },
     {
@@ -622,8 +643,8 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     },
     {
       name: 'refresh_prices', title: 'Refresh prices', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      description: 'Fetches current exchange rates and market prices now (and syncs DeBank wallets when due). Prices also refresh automatically every hour.',
-      inputSchema: { type: 'object', additionalProperties: false, properties: { accountId: idSchema('Sync only this DeBank wallet.') } },
+      description: 'Fetches current exchange rates and market prices now (and syncs DeBank and Bitcoin wallets when due). Prices also refresh automatically every hour.',
+      inputSchema: { type: 'object', additionalProperties: false, properties: { accountId: idSchema('Sync only this DeBank or Bitcoin wallet.') } },
       run: async args => {
         const accountId = id(args, 'accountId');
         const response = await backend.call({ action: 'refresh', trigger: 'manual', ...(accountId ? { accountId } : {}) });

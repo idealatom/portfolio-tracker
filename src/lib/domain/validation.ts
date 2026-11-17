@@ -1,3 +1,4 @@
+import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
 import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
 import { getAddress } from 'viem';
@@ -62,7 +63,8 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
-  if (!['manual', 'debank'].includes(account.source) || (account.source === 'debank' && account.kind !== 'evm')) add('source', 'Invalid account source');
+  if (account.kind === 'bitcoin' ? account.source !== 'bitcoin'
+    : account.source !== 'manual' && !(account.source === 'debank' && account.kind === 'evm')) add('source', 'Invalid account source');
   if (account.valuationMode === 'account_total' && account.kind !== 'evm') add('valuationMode', 'Account totals are available for EVM accounts only');
   if (account.kind === 'evm') {
     try {
@@ -70,6 +72,20 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
       if (accounts.some(other => other.ownerId === account.ownerId && other.id !== account.id && other.address?.toLowerCase() === address)) add('address', 'This address already exists; restore or delete the archived account first');
     } catch (error) { add('address', (error as Error).message); }
   } else if (account.address !== null) add('address', 'Only EVM accounts have an address');
+  if (account.kind === 'bitcoin') {
+    try {
+      const parsed = bitcoinAccountKey(account.bitcoinXpub);
+      const mode = account.bitcoinScanMode;
+      if (mode !== undefined && (!['auto', ...BITCOIN_FORMATS].includes(mode) || (parsed.format && parsed.format !== mode))) {
+        add('bitcoinScanMode', 'Choose a format that matches the public key.');
+      }
+      if (accounts.some(other => other.ownerId === account.ownerId && other.id !== account.id && other.bitcoinXpub === parsed.xpub)) {
+        add('bitcoinXpub', 'This Bitcoin account is already tracked. Restore or delete it if archived.');
+      }
+    } catch (error) { add('bitcoinXpub', (error as Error).message); }
+  } else if (account.bitcoinXpub !== undefined || account.bitcoinScanMode !== undefined) {
+    add('bitcoinXpub', 'Bitcoin public keys belong to Bitcoin accounts.');
+  }
   if (account.totalValueUsd !== null && !isDecimal(account.totalValueUsd, true)) add('totalValueUsd', 'Enter a decimal value');
   if (account.totalObservedAt !== null && !isIsoDate(account.totalObservedAt)) add('totalObservedAt', 'Use an ISO date with a timezone offset');
   if (account.source === 'manual' && account.totalValueUsd !== null && account.totalObservedAt === null) add('totalObservedAt', 'A confirmed total needs an observation date');
@@ -92,7 +108,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!['asset', 'liability'].includes(position.direction)) add('direction', 'Invalid direction');
   if (!VALUATION_MODES.includes(position.valuationMode)) add('valuationMode', 'Invalid valuation mode');
   if (position.assetType === 'private' && position.valuationMode === 'market') add('valuationMode', 'Private investments use manual valuation. Choose Stocks after listing.');
-  if (!['manual', 'debank'].includes(position.source)) add('source', 'Invalid observation source');
+  if (!['manual', 'debank', 'bitcoin'].includes(position.source)) add('source', 'Invalid observation source');
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
@@ -139,10 +155,29 @@ export function validatePosition(position: Position, instruments: Instrument[]):
 
 export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  for (const account of data.accounts) issues.push(...validateAccount(account, data.accounts).map(issue => ({ ...issue, path: `accounts.${account.id}.${issue.path}` })));
+  for (const account of data.accounts) {
+    const path = `accounts.${account.id}`;
+    issues.push(...validateAccount(account, data.accounts).map(issue => ({ ...issue, path: `${path}.${issue.path}` })));
+    if (account.kind === 'bitcoin' && (!account.bitcoinXpub?.startsWith('xpub') || account.bitcoinScanMode === undefined)) {
+      issues.push({ path, message: 'Stored Bitcoin wallets require a canonical xpub and a scan mode' });
+    }
+  }
+  if (data.accounts.filter(account => account.kind === 'bitcoin' && !account.archived).length > 10) {
+    issues.push({ path: 'accounts', message: 'A portfolio supports up to 10 active Bitcoin wallets' });
+  }
+  const bitcoinPositions = new Set<string>();
   for (const position of data.positions) {
     issues.push(...validatePosition(position, data.instruments).map(issue => ({ ...issue, path: `positions.${position.id}.${issue.path}` })));
     const account = data.accounts.find(item => item.id === position.accountId);
+    if (account && (account.kind === 'bitcoin') !== (position.source === 'bitcoin')) {
+      issues.push({ path: `positions.${position.id}.source`, message: 'Bitcoin balances can only come from a Bitcoin wallet sync' });
+    }
+    if (position.source === 'bitcoin') {
+      if (bitcoinPositions.has(position.accountId)) {
+        issues.push({ path: `positions.${position.id}.accountId`, message: 'A Bitcoin wallet has one synced balance' });
+      }
+      bitcoinPositions.add(position.accountId);
+    }
     if (!account || account.ownerId !== position.ownerId) issues.push({ path: `positions.${position.id}.accountId`, message: 'Position account is missing or belongs to a different owner' });
   }
   for (const observation of data.observations) {

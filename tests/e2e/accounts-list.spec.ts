@@ -1,3 +1,4 @@
+import { HDKey } from '@scure/bip32';
 import { test, expect } from '@playwright/test';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
@@ -67,4 +68,22 @@ test('deletes an archived wallet for good after confirmation and keeps the other
   const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state as PortfolioData);
   expect(saved.accounts.map((account) => account.id)).toEqual([bank.id]);
   expect(saved.positions).toEqual([]);
+});
+
+test('adds an xpub wallet in automatic mode and shows when its balance is pending', async ({ page }) => {
+  const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(1)).derive("m/84'/0'/0'").publicExtendedKey;
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: '+ Add account' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: 'Bitcoin wallet' }).check();
+  await dialog.getByLabel('Account name').fill('Cold storage');
+  await dialog.getByLabel('Bitcoin account public key').fill(xpub);
+  await expect(dialog.getByLabel('Address format')).toHaveValue('auto');
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Cold storage', exact: true }) });
+  await expect(row).toContainText('Awaiting first sync');
+  await expect(row).not.toContainText('$0.00');
+  await page.getByRole('button', { name: 'Details for Cold storage' }).click();
+  await expect(page.getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
+  await expect(page.getByText(xpub, { exact: true })).toHaveCount(0);
 });

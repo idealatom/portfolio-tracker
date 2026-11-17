@@ -45,7 +45,7 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 
 ## Application
 
-- Accounts for banks, brokers, exchanges and public EVM wallets; archive and restore without deleting history.
+- Accounts for banks, brokers, exchanges, public EVM wallets and watch-only Bitcoin wallets; archive and restore without deleting history.
 - Cash in ISO currencies, deposits, listed stocks/ETFs, private pre-IPO and venture investments, crypto and DeFi; separate balance and price timestamps.
 - Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
@@ -83,6 +83,16 @@ Manual positions of every asset type support **Available**, **Locked until a dat
 Overview includes an availability chart and a list of locked holdings, sorted by unlock date with days remaining. Undated locks remain in the list as unknown-date locks. The chart uses independent positive asset balances, excludes liabilities, and labels account totals without lock details as **Unknown availability**. Asset lists show padlock icons and support combined asset-type and availability filters. Every column of the asset table sorts, the asset name too. The gear beside the table chooses which columns show (Asset and Value always do); the choice is saved in the browser and applies to the overview, the Assets page and account dialogs. An outdated market price or DeBank amount shows as a clock beside that figure, with the reason in its tooltip, or beside the value when that column is hidden.
 
 JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply migrations through `20261027011000_private_instrument_constraints.sql` before deploying the updated API and UI. Local tests do not apply migrations to a hosted database.
+
+## Track a Bitcoin wallet
+
+Choose **Accounts → Add account → Bitcoin wallet** and paste a Bitcoin mainnet account public key. A `ypub` selects Nested SegWit (addresses starting with `3`); a `zpub` selects Native SegWit (`bc1q`). An `xpub` in Automatic mode checks Legacy (`1`), Nested SegWit and Native SegWit. You can select a known format for an `xpub`.
+
+The sync checks both receive and change addresses under the account key. It stops after 20 consecutive addresses without confirmed activity per format and branch, with a safety cap of 200 addresses per branch. A wallet with a longer unused gap, another account key, multisig or Taproot is outside this scan. Account details show formats with confirmed transaction history, including formats whose balance has already been spent.
+
+**Sync Bitcoin** checks the wallet now. The existing dispatcher checks due wallets daily, and DefiLlama quotes revalue BTC hourly. Bitcoin contributes one position per account, using the exact confirmed amount within the scanned range. An unsuccessful or incomplete scan keeps the previous balance. Before the first successful scan its balance is unknown.
+
+The account key stays in your portfolio and its JSON backups. The server derives addresses and queries the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress) at Blockstream. An operator can optionally set `BITCOIN_ESPLORA_URL` to the base URL of their own mainnet Esplora instance. Apply the Bitcoin wallet migration before running the updated Edge function and UI.
 
 ## Connect a fresh Supabase project
 

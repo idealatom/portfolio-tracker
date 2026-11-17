@@ -1,3 +1,5 @@
+import { BITCOIN_SYNC_INTERVAL_MS } from '../domain/bitcoin.ts';
+import { refreshBitcoinWallet } from './bitcoin.ts';
 import { currencies } from '../catalog.ts';
 import { createSnapshot, debankObservationStale, Decimal } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
@@ -70,8 +72,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
   try {
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
     if (options.accountId && !initial.accounts.some((account) => account.id === options.accountId && !account.archived)) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
-    const accounts = initial.accounts.filter(account => account.kind === 'evm' && !account.archived && account.source === 'debank').sort((left, right) => left.id.localeCompare(right.id));
-    // The low cursor bit reserves a browser turn so failing quotes cannot starve wallets.
+    const accounts = initial.accounts.filter(account => !account.archived && (account.source === 'debank' || account.source === 'bitcoin')).sort((left, right) => left.id.localeCompare(right.id));
+    // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
     const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
     const activeAccounts = new Set(initial.accounts.filter(account => !account.archived).map(account => account.id));
@@ -131,11 +133,23 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const observations: Observation[] = [];
     const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts[walletIndex];
     if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
-      if (account.source === 'debank') cursor = walletIndex * 2;
-      if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
-      else if (!config.debankImportVerified || !config.cloudflareAccountId || !config.cloudflareApiToken) errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
-      else {
-        const nextWalletCursor = (accounts.findIndex(row => row.id === account.id) + 1) * 2;
+      const nextWalletCursor = (accounts.findIndex(row => row.id === account.id) + 1) * 2;
+      if (account.source === 'bitcoin') {
+        if (!options.accountId) cursor = nextWalletCursor;
+        const due = !account.totalObservedAt || Date.now() - Date.parse(account.totalObservedAt) >= BITCOIN_SYNC_INTERVAL_MS;
+        if (options.accountId || (due && await rpc<boolean>('claim_quote_refresh', { p_source: `bitcoin:${account.id}` }))) {
+          const observation = await refreshBitcoinWallet(account, state, rpc, transport, budgeted(transport, 10_000), config.bitcoinEsploraUrl, errors);
+          if (observation) {
+            observations.push(observation);
+            changed = true;
+          }
+        }
+      } else if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
+      else if (!config.debankImportVerified || !config.cloudflareAccountId || !config.cloudflareApiToken) {
+        if (!options.accountId) cursor = nextWalletCursor;
+        errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
+      } else {
+        cursor = walletIndex * 2;
         const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id });
         if (attempt.status !== 'acquired') {
           deferred = true;

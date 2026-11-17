@@ -65,7 +65,7 @@
   function addAccount() { editingAccount = undefined; selectedAccount = undefined; selectedPosition = undefined; modal = 'account'; }
   function editAccount(account: Account | undefined) { editingAccount = account; modal = 'account'; }
   function addAsset() {
-    if (!portfolio.data?.accounts.some((account) => !account.archived && account.source !== 'debank')) {
+    if (!portfolio.data?.accounts.some((account) => !account.archived && account.source === 'manual')) {
       toasts.info('Add a manual account before adding your first asset.');
       addAccount();
       return;

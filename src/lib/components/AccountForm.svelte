@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { BITCOIN_FORMATS, bitcoinFormatLabels, type BitcoinScanMode } from '#lib/domain/bitcoin.ts';
   import { untrack } from 'svelte';
   import { evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
@@ -9,11 +10,13 @@
   const initial = untrack(() => ({ account, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   let confirmed = $state(false);
+  let bitcoinXpub = $state('');
+  let bitcoinScanMode = $state<BitcoinScanMode>('auto');
   let error = $state('');
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
-  const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', other: 'e.g. AngelList' };
-  const initialFields = untrack(() => JSON.stringify([draft, checkedOn]));
-  $effect(() => { dirty = JSON.stringify([draft, checkedOn]) !== initialFields; });
+  const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode]));
+  $effect(() => { dirty = JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode]) !== initialFields; });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
   let proposed = $derived.by(() => {
@@ -26,6 +29,14 @@
     event.preventDefault();
     error = '';
     const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
+    if (next.kind === 'bitcoin' && !initial.account) {
+      next.bitcoinXpub = bitcoinXpub.trim();
+      next.bitcoinScanMode = next.bitcoinXpub.startsWith('xpub') ? bitcoinScanMode : undefined;
+      next.source = 'bitcoin';
+      next.valuationMode = 'detailed';
+      next.totalValueUsd = null;
+      next.totalObservedAt = null;
+    }
     const issues = validateAccount(next, data.accounts);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
@@ -56,6 +67,19 @@
           <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
         </div>
       {/if}
+    {/if}
+  {:else if draft.kind === 'bitcoin' && !account}
+    <label>Bitcoin account public key
+      <input bind:value={bitcoinXpub} maxlength="111" required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
+      <small>Use the mainnet account public key. The explorer receives derived addresses. Keep private keys and seed phrases in your wallet.</small>
+    </label>
+    {#if bitcoinXpub.trim().startsWith('xpub')}
+      <label>Address format
+        <select bind:value={bitcoinScanMode}>
+          <option value="auto">Automatic</option>
+          {#each BITCOIN_FORMATS as format}<option value={format}>{bitcoinFormatLabels[format]}</option>{/each}
+        </select>
+      </label>
     {/if}
   {/if}
   <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />

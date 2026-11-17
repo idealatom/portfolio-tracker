@@ -1,3 +1,4 @@
+import { bitcoinAccountKey } from '../domain/bitcoin.ts';
 import { parsePositionCsv, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
@@ -49,6 +50,20 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const index = state.accounts.findIndex((row) => row.id === account.id);
       const previous = index < 0 ? undefined : state.accounts[index];
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
+      if (account.kind === 'bitcoin') {
+        let key;
+        try { key = bitcoinAccountKey(account.bitcoinXpub); }
+        catch (error) { throw new RequestError('INVALID_DATA', (error as Error).message, 422); }
+        const mode = key.format ?? account.bitcoinScanMode ?? 'auto';
+        if (previous && (previous.bitcoinXpub !== key.xpub || previous.bitcoinScanMode !== mode)) {
+          throw new RequestError('INVALID_REQUEST', 'Create a new account to change its Bitcoin public key or scan mode.');
+        }
+        Object.assign(account, {
+          bitcoinXpub: key.xpub, bitcoinScanMode: mode, totalValueUsd: null,
+          totalObservedAt: previous?.totalObservedAt ?? null, detailComplete: previous?.detailComplete ?? false,
+          observationId: previous?.observationId ?? null, stale: previous?.stale ?? true
+        });
+      }
       if (account.source === 'debank') {
         if (previous && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');
         Object.assign(account, { totalValueUsd: previous?.totalValueUsd ?? null, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null, detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'debank' ? previous.stale : true });
@@ -63,6 +78,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
         state.accounts[index] = account;
       } else state.accounts.push(account);
+      if (state.accounts.filter(row => row.kind === 'bitcoin' && !row.archived).length > 10) {
+        throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active Bitcoin wallets.', 422);
+      }
       if (state.accounts.filter((row) => row.kind === 'evm' && !row.archived).length > 10) throw new RequestError('PORTFOLIO_LIMIT', EVM_LIMIT_MESSAGE, 422);
       break;
     }

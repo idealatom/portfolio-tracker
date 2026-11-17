@@ -6,7 +6,7 @@ export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', p
 export const classLabels = { cash: 'Cash & equivalents', equity: 'Stocks', crypto: 'Crypto', private: 'Private investments', other: 'Other' };
 export const availabilityLabels = { available: 'Available', locked: 'Locked', unknown: 'Unknown availability' };
 export const modeLabels = { market: 'Market price', fx: 'Shared FX rate', manual_price: 'Manual unit price', manual_total: 'Manual total value' };
-export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', other: 'Other' };
+export const accountLabels = { bank: 'Bank', broker: 'Broker', exchange: 'Exchange', evm: 'EVM wallet', bitcoin: 'Bitcoin wallet', other: 'Other' };
 /** Line icons for asset types and categories, drawn in a 24×24 view box. */
 export const assetTypeIcons: Record<string, string> = {
   cash: 'M2.5 7h19v10h-19zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 12h.01M18 12h.01',
@@ -233,6 +233,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
+  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
   if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
@@ -240,6 +241,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
 
 /** What made a stale value stale: a synced amount, a market price, or a hand-entered value awaiting confirmation. */
 export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' {
+  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   return item.source === 'manual' ? 'value' : 'price';
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { BITCOIN_SYNC_INTERVAL_MS, bitcoinFormatLabels } from '#lib/domain/bitcoin.ts';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import { checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
@@ -32,7 +33,7 @@
           {@const value = accountValues.find((item) => item.key === account.id)}
           {@const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed)}
           {@const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt))}
-          {@const lastSync = observations.find((item) => item.source === 'debank')}
+          {@const lastSync = observations.find((item) => item.source === account.source && account.source !== 'manual')}
           {@const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0]}
           {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
           {@const sourceError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
@@ -46,10 +47,10 @@
               <td class="name-cell"><button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button></td>
               <td class="type-cell">{accountLabels[account.kind]}</td>
               <td class="value-cell">
-                <strong>{account.archived ? 'Archived' : estimateMoney(value?.valueUsd ?? null, value)}</strong>
+                <strong>{account.archived ? 'Archived' : estimateMoney(account.kind === 'bitcoin' && value?.missingCount ? null : value?.valueUsd ?? null, value)}</strong>
                 {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
-                {#if account.stale}<small class="account-warning">Stale value</small>{/if}
-                {#if !account.archived && account.source === 'debank' && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
+                {#if account.stale || (account.kind === 'bitcoin' && !!account.totalObservedAt && Date.now() - Date.parse(account.totalObservedAt) > BITCOIN_SYNC_INTERVAL_MS)}<small class="account-warning">Stale value</small>{/if}
+                {#if !account.archived && account.source !== 'manual' && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
                 {:else if !account.archived && unitemized}<small class="account-warning">Partial breakdown</small>{/if}
               </td>
               <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
@@ -68,10 +69,18 @@
                       <p>{account.source === 'debank' ? 'DeBank browser sync' : 'Manual confirmation'}</p>
                     {/if}
                     <p>Last observation: {dateTime(updated, data.settings)}</p>
-                    {#if account.source === 'debank'}
+                    {#if account.source === 'bitcoin'}
+                      <p>Confirmed BTC on Bitcoin mainnet · scans receive and change addresses</p>
+                      {#if account.bitcoinScanMode === 'auto' && lastSync}
+                        <p>{lastSync.bitcoinFormats?.length ? `Activity found: ${lastSync.bitcoinFormats.map(format => bitcoinFormatLabels[format]).join(', ')}` : 'No confirmed activity found within the scan gap'}</p>
+                      {:else if account.bitcoinScanMode && account.bitcoinScanMode !== 'auto'}
+                        <p>{bitcoinFormatLabels[account.bitcoinScanMode]}</p>
+                      {/if}
+                    {/if}
+                    {#if account.source !== 'manual'}
                       <div class="sync-status" aria-live="polite">
                         <span class="status-badge" class:warning={!!sourceError || !!deferred}>{syncStatus}</span>
-                        {#if syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: 'debank', code: sourceError.code })}</small>{/if}
+                        {#if syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: account.source, code: sourceError.code })}</small>{/if}
                         <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
                         {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
                         {#if retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
@@ -81,7 +90,7 @@
                   </div>
                   <div class="inline-actions account-detail-actions">
                     <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
-                    {#if account.kind === 'evm' && !account.archived}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => account.source === 'debank' ? sync(account.id) : onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>{syncing === account.id ? 'Syncing…' : account.source === 'debank' ? 'Sync DeBank' : 'Confirm value manually'}</button>{/if}
+                    {#if (account.kind === 'evm' || account.kind === 'bitcoin') && !account.archived}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => account.source !== 'manual' ? sync(account.id) : onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>{syncing === account.id ? 'Syncing…' : account.source === 'debank' ? 'Sync DeBank' : account.source === 'bitcoin' ? 'Sync Bitcoin' : 'Confirm value manually'}</button>{/if}
                     <button class="button text small" onclick={() => confirming = { id: account.id, action: 'archive' }}>{account.archived ? 'Restore' : 'Archive'}</button>
                     <button class="button danger-text small" onclick={() => confirming = { id: account.id, action: 'delete' }}>Delete</button>
                   </div>
