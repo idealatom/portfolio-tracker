@@ -72,8 +72,16 @@
   });
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
+  /** The usual time between observations in the window: a window that opens between two of them has not started late. */
+  let spacing = $derived.by(() => {
+    const gaps = points.slice(1).map((point, index) => Date.parse(point.timestamp) - Date.parse(points[index].timestamp)).sort((a, b) => a - b);
+    return gaps.length ? gaps[gaps.length >> 1] : 0;
+  });
   let startsLate = $derived(!historyLoading && !!first && range.start !== null
-    && Date.parse(first.timestamp) - range.start > Math.min(3_600_000, (range.end - range.start) * 0.05));
+    && Date.parse(first.timestamp) - range.start > Math.max(spacing, Math.min(3_600_000, (range.end - range.start) * 0.05)));
+  /** The first observation: its day for windows longer than two days, the day and time for shorter ones, as on the axis. */
+  let firstSeen = $derived(!first ? '' : range.start !== null && range.end - range.start <= 2 * 86400000 ? dateTime(first.timestamp, settings)
+    : new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: settings.timezone || 'UTC' }).format(new Date(first.timestamp)));
   let change = $derived(points.length > 1 && !first.unavailable && !last.unavailable ? compareSnapshots(first, last) : null);
   let compositionChanges = $derived(new Set(points.filter((point, index) => index > 0 && point.compositionKey !== points[index - 1].compositionKey).map(point => point.timestamp)));
   let trend = $derived(change ? Math.sign(Number(change.changeUsd)) : 0);
@@ -198,9 +206,9 @@
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
           <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {signedMoney(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
-          <span class="muted">{startsLate ? `since ${dateTime(first.timestamp, settings)}` : periodLabels[period]}</span>
+          <span class="muted">{startsLate ? `since ${firstSeen}` : periodLabels[period]}</span>
         {:else if startsLate}
-          <span class="muted">First observation: {dateTime(first.timestamp, settings)}</span>
+          <span class="muted">First observation: {firstSeen}</span>
         {/if}
         {#if historyLoading}<span class="muted chart-loading">Loading…</span>{/if}
         {@render meta?.()}

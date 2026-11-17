@@ -329,6 +329,46 @@ test('keeps Overview actions compact, reports short history and opens the wallet
   await review.getByRole('link', { name: 'Open wallet sync' }).click();
   await expect(page.getByRole('button', { name: 'Details for Demo wallet' })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('button', { name: 'Sync DeBank', exact: true })).toBeVisible();
+  // The link opens the wallet once: a new sort keeps the rows as the viewer left them.
+  await page.getByRole('button', { name: 'Details for Demo wallet' }).click();
+  await page.getByRole('button', { name: /^Value \(USD\)/ }).filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/sort=value/);
+  await expect(page.getByRole('button', { name: 'Details for Demo wallet' })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('names the period, not a date, when observations simply do not fall on the window start', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-17T18:00:00Z') });
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const accountId = '00000000-0000-4000-8000-000000000002';
+  const now = Date.parse('2026-11-17T18:00:00Z');
+  const position: Position = { id: 'cash', ownerId, accountId, instrumentId: null, name: 'Savings', assetType: 'cash',
+    kind: 'standard', direction: 'asset', quantity: '1000', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null,
+    chainId: null, protocol: null, pool: null, observedAt: new Date(now).toISOString(), priceObservedAt: null, observationId: null, source: 'manual',
+    stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const data: PortfolioData = {
+    accounts: [{ id: accountId, ownerId, name: 'Bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null,
+      totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 }],
+    positions: [position], instruments: [], quotes: [], observations: [], snapshots: [],
+    settings: { timezone: 'UTC', observationStartedAt: new Date(now - 60 * 86400000).toISOString() }
+  };
+  // One snapshot a day, a few hours off midnight: every preset window opens between two of them.
+  data.snapshots = Array.from({ length: 60 }, (_, day) => {
+    position.quantity = String(1000 + day * 10);
+    const timestamp = new Date(now - (59 - day) * 86400000 - 5 * 3600000).toISOString();
+    return createSnapshot(data, { id: `daily-${day}`, ownerId, timestamp, reason: 'daily', idempotencyKey: `daily-${day}` });
+  });
+  await page.goto('/');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+
+  const chart = page.locator('.chart-panel.hero');
+  await expect(chart.locator('.chart-change')).toContainText('past 30 days');
+  await chart.getByRole('button', { name: '7D', exact: true }).click();
+  await expect(chart.locator('.chart-change')).toContainText('past 7 days');
+  // History began 59 days ago, so the 90-day change starts at its first day, named without a time.
+  await chart.getByRole('button', { name: '90D', exact: true }).click();
+  await expect(chart.locator('.chart-change')).toContainText('since Sep 19, 2026');
+  await expect(chart.locator('.chart-change')).not.toContainText('since Sep 19, 2026,');
 });
 
 test('the old History page opens the overview, whose chart can show one account', async ({ page }) => {

@@ -16,12 +16,10 @@
   let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
   let syncing = $state<string | null>(null);
   let expanded = $state<string[]>([]);
-  // A link from Overview opens that account's details once. Later address changes, such as a new sort, leave the rows as the viewer set them.
-  let reviewed = '';
+  // A link from Overview opens that account's details. The sort rewrites the address by shallow routing, which leaves page.url as it was.
   $effect(() => {
     const linked = page.url.searchParams.get('review');
-    if (!linked || linked === reviewed) return;
-    reviewed = linked;
+    if (!linked) return;
     expanded = [linked];
     void tick().then(() => document.getElementById(`account-details-${linked}`)?.scrollIntoView({ block: 'nearest' }));
   });
