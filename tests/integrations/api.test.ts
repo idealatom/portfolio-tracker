@@ -76,6 +76,21 @@ describe('authenticated portfolio endpoint', () => {
     expect(writes).toHaveLength(0);
   });
 
+  it('renames an existing DeBank wallet even when the provider is not configured', async () => {
+    const wallet: Account = {
+      ...account(), kind: 'evm', address: '0x' + 'a'.repeat(40), source: 'debank', version: 1,
+      totalValueUsd: '125', totalObservedAt: '2026-10-01T00:00:00Z'
+    };
+    const { call, writes } = harness({ ...empty(), accounts: [wallet], version: 3 });
+    const response = await call({
+      action: 'save_account', account: { ...wallet, name: 'Renamed wallet' }, expectedVersion: 3, idempotencyKey: 'rename-debank'
+    });
+    expect(response.status).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].name).toBe('commit_portfolio');
+    expect((writes[0].body.p_state as StoredPortfolio).accounts).toEqual([{ ...wallet, name: 'Renamed wallet', version: 2 }]);
+  });
+
   it('does not issue invitations to ordinary users', async () => {
     const { call, writes } = harness();
     expect((await call({ action: 'create_invitation' })).status).toBe(403);
@@ -141,7 +156,7 @@ describe('authenticated portfolio endpoint', () => {
     const save = (handler: ReturnType<typeof harness>) => handler.call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: 'limit-1' });
     const limit = await save(failing('ADDRESS_LIMIT_REACHED'));
     expect(limit.status).toBe(422);
-    expect((await limit.json()).error).toMatchObject({ code: 'ADDRESS_LIMIT_REACHED', message: expect.stringContaining('archived wallets do not count') });
+    expect((await limit.json()).error).toMatchObject({ code: 'ADDRESS_LIMIT_REACHED', message: expect.stringContaining('Pause sync on another wallet') });
     const duplicate = await save(failing('duplicate key value violates unique constraint "accounts_owner_id_normalized_address_key"', '23505'));
     expect((await duplicate.json()).error).toMatchObject({ code: 'ADDRESS_EXISTS', message: expect.stringContaining('Restore or delete') });
   });

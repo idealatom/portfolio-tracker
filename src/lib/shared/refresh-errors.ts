@@ -15,6 +15,7 @@ const debank: Record<string, string> = {
   details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
   price_mismatch: 'A token’s market price differs from DeBank’s value by more than 20%, so it keeps DeBank’s value until the next sync.',
   source_unverified: 'Automatic DeBank sync is not configured.',
+  sync_paused: 'DeBank sync is paused for this wallet. Resume sync from Accounts to update its balances.',
   manual_confirmation_required: 'This wallet is valued by hand: confirm or edit its value instead of syncing it.',
   older_source_observation: 'DeBank returned data older than the last sync, so the newer values were kept.',
   account_changed: 'The wallet was edited while it synced, so this sync was discarded. Sync it again.',
