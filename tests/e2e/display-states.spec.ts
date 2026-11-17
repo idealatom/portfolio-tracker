@@ -54,4 +54,10 @@ test('keeps investment totals within narrow dialogs and explains wallet and FX s
   await page.goto('/settings');
   const sources = page.locator('.source-list > div').filter({ hasText: 'DeBank wallets' });
   await expect(sources).toContainText('1 enabled · 1 paused');
+
+  // A review entry names the account that holds it.
+  await page.goto('/');
+  const review = page.locator('.attention-panel');
+  await review.locator('summary').click();
+  await expect(review.locator('li').filter({ hasText: 'Cash with no rate' })).toContainText('Investment account · Missing valuation');
 });

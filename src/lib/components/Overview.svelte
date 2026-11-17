@@ -108,7 +108,7 @@
         {/if}
         {#each attention.entries as { item, position, account } (item.key)}
           <li>
-            <div><strong>{position ? positionName(position) : account?.name ?? item.name}</strong><small>{attentionReason(item, position)}</small></div>
+            <div><strong>{position ? positionName(position) : account?.name ?? item.name}</strong><small>{position && account ? `${account.name} · ` : ''}{attentionReason(item, position)}</small></div>
             {#if position}<button class="button secondary small" onclick={() => onselect(position)}>{position.source === 'manual' && item.valueUsd !== null ? 'Review balance' : 'Review valuation'}</button>
             {:else if account}<button class="button secondary small" onclick={() => oneditaccount(account)}>Review account value</button>{/if}
           </li>
