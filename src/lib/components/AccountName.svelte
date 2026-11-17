@@ -4,4 +4,4 @@
   let { account }: { account: Account | undefined } = $props();
 </script>
 
-{#if account}<span class="account-name"><EntityIcon website={account.websiteUrl} label={account.name} /><span>{account.name}</span></span>{/if}
+{#if account}<span class="account-name">{#if account.kind === 'evm' && account.address && !account.websiteUrl}<span class="entity-icon" aria-hidden="true">{account.address.slice(2, 4).toUpperCase()}</span>{:else}<EntityIcon website={account.websiteUrl} label={account.name} />{/if}<span>{account.name}</span></span>{/if}
