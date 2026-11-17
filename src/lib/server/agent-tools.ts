@@ -1,5 +1,5 @@
 import { chainById, popularCoins } from '../catalog.ts';
-import { compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, canSyncWallet, compareSnapshots, DEBANK_SYNC_LIMIT, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -33,7 +33,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
 - If a balance is still correct, confirm_positions records that it was checked now.
-- A portfolio holds up to 10 active EVM wallets; archived wallets do not count.
+- Up to ${DEBANK_SYNC_LIMIT} wallets can sync balances with DeBank. Set syncPaused: true in save_account to pause balance checks while keeping recorded holdings. Manual, paused and archived wallets use no sync slot.
 - close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
@@ -149,9 +149,13 @@ export function describePosition(position: Position, data: PortfolioData, item: 
 }
 
 export function describeAccount(account: Account, data: PortfolioData, valueUsd: string | null | undefined) {
+  const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
   return compact({
     id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
-    sync: account.source, valuation: account.valuationMode, valueUsd: account.archived ? null : money(valueUsd ?? '0'),
+    sync: account.source,
+    ...(account.source === 'debank' ? { syncPaused: account.syncPaused ?? false, syncEnabled: canSyncWallet(account) } : {}),
+    ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
+    valuation: account.valuationMode, valueUsd: account.archived ? null : money(valueUsd ?? '0'),
     ...(account.valuationMode === 'account_total' || account.source === 'debank' ? { reportedTotalUsd: money(account.totalValueUsd), reportedAt: account.totalObservedAt } : {}),
     openPositions: data.positions.filter(position => position.accountId === account.id && !position.closed).length,
     stale: account.stale, archived: account.archived, version: account.version
@@ -358,6 +362,9 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;
   next.source = choice(args, 'sync', ['manual', 'debank'] as const) ?? next.source;
+  const syncPaused = flag(args, 'syncPaused');
+  if (syncPaused !== undefined) next.syncPaused = syncPaused;
+  else if (next.source === 'manual') delete next.syncPaused;
   const total = decimal(args, 'totalValueUsd', true);
   const asOf = pastInstant(args, 'asOf', now);
   if (total !== undefined || asOf !== undefined) {
@@ -495,6 +502,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'EVM wallets only: "detailed" values each position, "account_total" uses one total.' },
         sync: { type: 'string', enum: ['manual', 'debank'], description: 'EVM wallets only: "debank" imports holdings automatically, if the operator enabled it.' },
+        syncPaused: { type: 'boolean', description: 'For DeBank wallets: true pauses balance checks and frees a slot, false resumes. Existing holdings stay in the portfolio.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }
       } },
