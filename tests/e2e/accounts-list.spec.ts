@@ -1,3 +1,4 @@
+import { base58 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { test, expect } from '@playwright/test';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
@@ -89,4 +90,20 @@ test('adds an xpub wallet in automatic mode and shows when its balance is pendin
   await page.getByRole('button', { name: 'Details for Cold storage' }).click();
   await expect(page.getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
   await expect(page.getByText(xpub, { exact: true })).toHaveCount(0);
+});
+
+test('opens the Bitcoin form directly and accepts a converted Rotki ypub', async ({ page }) => {
+  const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(2)).derive("m/49'/0'/0'").publicExtendedKey;
+  const converted = base58.decode(xpub);
+  new DataView(converted.buffer).setUint32(0, 0x049d7cb2);
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add Bitcoin wallet', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: 'Bitcoin wallet' })).toBeChecked();
+  await dialog.getByLabel('Account name').fill('Old savings');
+  await dialog.getByLabel('Bitcoin account public key').fill(base58.encode(converted));
+  await expect(dialog.getByText(/Nested SegWit.*Original xpub checksum verified/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await page.getByRole('button', { name: 'Details for Old savings' }).click();
+  await expect(page.getByText('Nested SegWit', { exact: true })).toBeVisible();
 });

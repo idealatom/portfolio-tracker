@@ -1,4 +1,5 @@
 import { pbkdf2Sync } from 'node:crypto';
+import { base58 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { expect, it } from 'vitest';
 import { bitcoinAccountKey, bitcoinAddress } from '../../src/lib/domain/bitcoin.ts';
@@ -24,6 +25,19 @@ it('validates account keys and derives the BIP84 receive and change addresses', 
   expect(() => bitcoinAccountKey(key.privateExtendedKey)).toThrow(/account public key/);
   expect(() => bitcoinAccountKey(root.publicExtendedKey)).toThrow(/account public key/);
   expect(() => bitcoinAccountKey(xpub.slice(0, -1) + (xpub.endsWith('1') ? '2' : '1'))).toThrow(/account public key/);
+});
+
+it.each([
+  { version: 0x049d7cb2, prefix: 'ypub', format: 'nested-segwit' },
+  { version: 0x04b24746, prefix: 'zpub', format: 'native-segwit' }
+])('recognizes $prefix keys that retained their original xpub checksum', ({ version, prefix, format }) => {
+  const converted = base58.decode(xpub);
+  new DataView(converted.buffer).setUint32(0, version);
+  const input = base58.encode(converted);
+  expect(input.startsWith(prefix)).toBe(true);
+  expect(bitcoinAccountKey(input)).toMatchObject({ xpub, format, normalizedChecksum: true });
+  converted[81] ^= 1;
+  expect(() => bitcoinAccountKey(base58.encode(converted))).toThrow(/invalid checksum/);
 });
 
 it('stores one priced BTC balance after scanning both branches and retains it when the provider fails', async () => {

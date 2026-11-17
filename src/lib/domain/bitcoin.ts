@@ -1,6 +1,6 @@
 import { ripemd160 } from '@noble/hashes/ripemd160';
 import { sha256 } from '@noble/hashes/sha256';
-import { base58check, bech32 } from '@scure/base';
+import { base58 as rawBase58, base58check, bech32 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 
 export const BITCOIN_SYNC_INTERVAL_MS = 86_400_000;
@@ -13,12 +13,30 @@ export const bitcoinFormatLabels: Record<BitcoinFormat, string> = {
 const base58 = base58check(sha256);
 const xpubVersion = 0x0488b21e;
 
+/** Some ypub/zpub conversions change the version bytes but carry over the original xpub checksum. */
+function decodeAccountKey(value: string) {
+  try {
+    return { bytes: base58.decode(value), normalizedChecksum: false };
+  } catch {
+    const raw = rawBase58.decode(value);
+    if (!/^[yz]pub/.test(value) || raw.length !== 82) throw new Error('Invalid checksum');
+    const original = raw.slice();
+    new DataView(original.buffer).setUint32(0, xpubVersion);
+    // Require the supplied checksum to validate against the same payload with the original xpub version.
+    base58.decode(rawBase58.encode(original));
+    return { bytes: raw.slice(0, 78), normalizedChecksum: true };
+  }
+}
+
 /** Decode only mainnet, single-signature account public keys. Normalize their identity across SLIP-132 encodings. */
 export function bitcoinAccountKey(value: unknown) {
   const error = 'Enter a Bitcoin mainnet account public key (xpub, ypub or zpub).';
   if (typeof value !== 'string' || !/^[xyz]pub[1-9A-HJ-NP-Za-km-z]{107}$/.test(value.trim())) throw new Error(error);
+  let decoded: ReturnType<typeof decodeAccountKey>;
+  try { decoded = decodeAccountKey(value.trim()); }
+  catch { throw new Error('The Bitcoin account public key has an invalid checksum. Copy it again from your wallet.'); }
   try {
-    const bytes = base58.decode(value.trim());
+    const { bytes, normalizedChecksum } = decoded;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.length !== 78 || bytes[4] !== 3 || view.getUint32(9) < 0x80000000 || (bytes[45] !== 2 && bytes[45] !== 3)) throw new Error();
     const version = view.getUint32(0);
@@ -29,7 +47,7 @@ export function bitcoinAccountKey(value: unknown) {
     view.setUint32(0, xpubVersion);
     const xpub = base58.encode(bytes);
     const key = HDKey.fromExtendedKey(xpub);
-    return { key, xpub, format };
+    return { key, xpub, format, normalizedChecksum };
   } catch { throw new Error(error); }
 }
 

@@ -1,17 +1,23 @@
 <script lang="ts">
-  import { BITCOIN_FORMATS, bitcoinFormatLabels, type BitcoinScanMode } from '#lib/domain/bitcoin.ts';
+  import { BITCOIN_FORMATS, bitcoinAccountKey, bitcoinFormatLabels, type BitcoinScanMode } from '#lib/domain/bitcoin.ts';
   import { untrack } from 'svelte';
   import { evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
-  let { account, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
-  const initial = untrack(() => ({ account, ownerId }));
-  let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
+  let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  const initial = untrack(() => ({ account, ownerId, kind: initialKind }));
+  let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.kind, address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   let confirmed = $state(false);
   let bitcoinXpub = $state('');
   let bitcoinScanMode = $state<BitcoinScanMode>('auto');
+  let bitcoinKeyInfo = $derived.by(() => {
+    const input = bitcoinXpub.trim();
+    if (draft.kind !== 'bitcoin' || account || input.length < 111) return null;
+    try { return { parsed: bitcoinAccountKey(input), error: null }; }
+    catch (cause) { return { parsed: null, error: (cause as Error).message }; }
+  });
   let error = $state('');
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
@@ -70,19 +76,25 @@
     {/if}
   {:else if draft.kind === 'bitcoin' && !account}
     <label>Bitcoin account public key
-      <input bind:value={bitcoinXpub} maxlength="111" required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
+      <input bind:value={bitcoinXpub} oninput={() => error = ''} required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
       <small>Use the mainnet account public key. The explorer receives derived addresses. Keep private keys and seed phrases in your wallet.</small>
+      {#if bitcoinKeyInfo?.parsed?.format}
+        <small aria-live="polite">Detected address format: {bitcoinFormatLabels[bitcoinKeyInfo.parsed.format]}{bitcoinKeyInfo.parsed.normalizedChecksum ? ' · Original xpub checksum verified' : ''}</small>
+      {:else if bitcoinKeyInfo?.error && !error}
+        <small class="form-error" aria-live="polite">{bitcoinKeyInfo.error}</small>
+      {/if}
     </label>
-    {#if bitcoinXpub.trim().startsWith('xpub')}
+    {#if bitcoinKeyInfo?.parsed && !bitcoinKeyInfo.parsed.format}
       <label>Address format
         <select bind:value={bitcoinScanMode}>
           <option value="auto">Automatic</option>
           {#each BITCOIN_FORMATS as format}<option value={format}>{bitcoinFormatLabels[format]}</option>{/each}
         </select>
+        <small>Automatic checks Legacy, Nested SegWit and Native SegWit.</small>
       </label>
     {/if}
   {/if}
-  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />
+  {#if draft.kind !== 'bitcoin'}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />{/if}
   {#if changingMode}
     <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}

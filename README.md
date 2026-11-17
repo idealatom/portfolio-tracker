@@ -86,7 +86,7 @@ JSON and CSV transfers retain private investment types, entry prices, commission
 
 ## Track a Bitcoin wallet
 
-Choose **Accounts → Add account → Bitcoin wallet** and paste a Bitcoin mainnet account public key. A `ypub` selects Nested SegWit (addresses starting with `3`); a `zpub` selects Native SegWit (`bc1q`). An `xpub` in Automatic mode checks Legacy (`1`), Nested SegWit and Native SegWit. You can select a known format for an `xpub`.
+Choose **Accounts → Add Bitcoin wallet** and paste a Bitcoin mainnet account public key. A `ypub` selects Nested SegWit (addresses starting with `3`); a `zpub` selects Native SegWit (`bc1q`). An `xpub` in Automatic mode checks Legacy (`1`), Nested SegWit and Native SegWit. You can select a known format for an `xpub`. If a converted `ypub` or `zpub` carries its original `xpub` checksum, the tracker verifies it against the original version bytes and accepts it with the selected address format.
 
 The sync checks both receive and change addresses under the account key. It stops after 20 consecutive addresses without confirmed activity per format and branch, with a safety cap of 200 addresses per branch. A wallet with a longer unused gap, another account key, multisig or Taproot is outside this scan. Account details show formats with confirmed transaction history, including formats whose balance has already been spent.
 

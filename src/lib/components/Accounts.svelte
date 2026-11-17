@@ -8,7 +8,7 @@
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
-  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
+  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: (kind?: Account['kind']) => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
   let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
   let syncing = $state<string | null>(null);
@@ -23,7 +23,10 @@
 <section aria-label="Accounts">
   <div class="accounts-toolbar">
     <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts</label>
-    <button class="button primary" onclick={() => onadd()}>+ Add account</button>
+    <div class="inline-actions account-add-actions">
+      <button class="button secondary" onclick={() => onadd('bitcoin')}>Add Bitcoin wallet</button>
+      <button class="button primary" onclick={() => onadd()}>+ Add account</button>
+    </div>
   </div>
   {#if accounts.length}
     <div class="accounts-list">
@@ -144,7 +147,8 @@
     .account-detail-actions { justify-content: flex-start; }
   }
   @media (max-width: 700px) {
-    .accounts-toolbar { gap: 10px; }
+    .accounts-toolbar { gap: 10px; flex-wrap: wrap; }
+    .account-add-actions { flex-wrap: wrap; }
     .accounts-toolbar .check-label { max-width: 150px; }
     .accounts-table, tbody { display: block; }
     thead { display: none; }
