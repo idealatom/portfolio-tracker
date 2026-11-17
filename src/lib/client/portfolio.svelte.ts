@@ -319,7 +319,7 @@ export const portfolio = new class {
         if (!this.data) throw new Error('Sign in to continue.');
         const { applyMutation } = await import('#lib/shared/operations.ts');
         const now = new Date().toISOString();
-        const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data)), action, payload, demoOwner, now);
+        const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data)), action, payload, demoOwner, now, true);
         state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey: crypto.randomUUID(), previous: state.snapshots.at(-1) }));
         this.accept({ state, version: this.version + 1 });
       } else {

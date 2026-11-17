@@ -2,13 +2,13 @@
   import Decimal from 'decimal.js';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { checksumAddress, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
+  import { accountsWithSameName, canSyncWallet, checksumAddress, DEBANK_SYNC_LIMIT, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import type { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
   import { accountLabels, dateTime, estimateMoney } from './display';
-  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
+  let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onsyncchange, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onsyncchange: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
   let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
   let syncing = $state<string | null>(null);
@@ -45,6 +45,9 @@
     sortColumn = column;
   }
   const ariaSort = (column: SortColumn) => sortColumn === column ? descending ? 'descending' : 'ascending' : 'none';
+  let syncingCount = $derived(data.accounts.filter(canSyncWallet).length);
+  let hasDeBank = $derived(data.accounts.some((account) => account.source === 'debank'));
+  let archivedCount = $derived(data.accounts.filter((account) => account.archived).length);
   async function run(action: () => Promise<void>) { try { await action(); } catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' }); } }
   async function sync(id: string) { syncing = id; await run(() => onrefresh(id)); syncing = null; }
 </script>
@@ -55,7 +58,10 @@
 
 <section aria-label="Accounts">
   <div class="accounts-toolbar">
-    <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts</label>
+    <div class="account-filters">
+      <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts{archivedCount ? ` (${archivedCount})` : ''}</label>
+      {#if hasDeBank}<small aria-live="polite">{syncingCount} of {DEBANK_SYNC_LIMIT} DeBank sync slots in use</small>{/if}
+    </div>
     <button class="button primary" onclick={() => onadd()}>+ Add account</button>
   </div>
   {#if accounts.length}
@@ -70,17 +76,23 @@
           {@const deferred = refresh?.status === 'deferred' && (currentError || !refresh.errors?.length)}
           {@const retryAfter = deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
           {@const unitemized = unitemizedRemainder(valuation, account.id)}
-          {@const syncStatus = syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? unitemized ? 'Partial breakdown' : 'Last sync successful' : 'Awaiting first sync'}
+          {@const syncEnabled = canSyncWallet(account)}
+          {@const sameNames = accountsWithSameName(account, data.accounts)}
+          {@const syncStatus = account.archived ? 'Archived' : account.syncPaused ? 'Sync paused' : syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? unitemized ? 'Partial breakdown' : 'Last sync successful' : 'Awaiting first sync'}
           {@const detailsOpen = expanded.includes(account.id)}
           <tbody class:archived={account.archived}>
             <tr class="account-row">
               <td class="name-cell"><button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button></td>
-              <td class="type-cell">{accountLabels[account.kind]}</td>
+              <td class="type-cell">{accountLabels[account.kind]}
+                {#if sameNames.length}<small class="account-warning">Possible duplicate name</small>{/if}
+                {#if syncEnabled}<small class="sync-enabled">DeBank sync on</small>
+                {:else if account.syncPaused && !account.archived}<small class="account-warning">DeBank sync paused</small>{/if}
+              </td>
               <td class="value-cell">
                 <strong>{account.archived ? 'Archived' : estimateMoney(value?.valueUsd ?? null, value)}</strong>
                 {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
                 {#if account.stale}<small class="account-warning">Stale value</small>{/if}
-                {#if !account.archived && account.source === 'debank' && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
+                {#if syncEnabled && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
                 {:else if !account.archived && unitemized}<small class="account-warning">Partial breakdown</small>{/if}
               </td>
               <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
@@ -97,30 +109,34 @@
                     {#if account.kind === 'evm' && account.address}
                       <a class="wallet-address monospace" href={`https://debank.com/profile/${account.address}`} target="_blank" rel="noopener noreferrer" title={checksumAddress(account.address)}>{checksumAddress(account.address)}<span>DeBank ↗</span></a>
                       <p>{account.source === 'debank' ? 'DeBank browser sync' : 'Manual confirmation'}</p>
+                      {#if account.syncPaused && !account.archived}<p>Last recorded balances stay in the portfolio. Market prices can still update.</p>{/if}
                     {/if}
+                    {#if sameNames.length}<p>Same name as {sameNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. Compare the account details before deleting anything.</p>{/if}
                     <p>Last observation: {dateTime(updated, data.settings)}</p>
                     {#if account.source === 'debank'}
                       <div class="sync-status" aria-live="polite">
-                        <span class="status-badge" class:warning={!!sourceError || !!deferred}>{syncStatus}</span>
-                        {#if syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: 'debank', code: sourceError.code })}</small>{/if}
+                        <span class="status-badge" class:warning={syncEnabled && (!!sourceError || !!deferred)}>{syncStatus}</span>
+                        {#if syncEnabled && syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: 'debank', code: sourceError.code })}</small>{/if}
                         <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
                         {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
-                        {#if retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
+                        {#if syncEnabled && retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
                       </div>
                     {/if}
                     {#if unitemized}<p>{estimateMoney(unitemized.valueUsd, unitemized)} of the account total is not broken down into positions.</p>{/if}
                   </div>
                   <div class="inline-actions account-detail-actions">
                     <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
-                    {#if account.kind === 'evm' && !account.archived}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => account.source === 'debank' ? sync(account.id) : onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>{syncing === account.id ? 'Syncing…' : account.source === 'debank' ? 'Sync DeBank' : 'Confirm value manually'}</button>{/if}
+                    {#if syncEnabled}<button class="button secondary small" disabled={busy || syncing !== null} onclick={() => sync(account.id)}>{syncing === account.id ? 'Syncing…' : 'Sync DeBank'}</button>
+                    {:else if account.kind === 'evm' && account.source === 'manual' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>Confirm value manually</button>{/if}
+                    {#if account.source === 'debank' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => run(() => onsyncchange(account))}>{account.syncPaused ? 'Resume sync' : 'Pause sync'}</button>{/if}
                     <button class="button text small" onclick={() => confirming = { id: account.id, action: 'archive' }}>{account.archived ? 'Restore' : 'Archive'}</button>
                     <button class="button danger-text small" onclick={() => confirming = { id: account.id, action: 'delete' }}>Delete</button>
                   </div>
                 </div>
-                {#if confirming?.id === account.id && confirming.action === 'archive'}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>
+                {#if confirming?.id === account.id && confirming.action === 'archive'}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available. Use “Show archived accounts” to restore or delete it.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>
                 {:else if confirming?.id === account.id}
                   {@const owned = data.positions.filter((position) => position.accountId === account.id).length}
-                  <div class="notice warning"><p>Delete <strong>{account.name}</strong> for good? {owned ? `Its ${owned === 1 ? 'position' : `${owned} positions`} and recorded balances are deleted too.` : 'It has no positions.'} Past totals in history keep its value. This cannot be undone{account.archived ? '' : '; archive it instead to keep it restorable'}.</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button danger small" disabled={busy} onclick={() => run(async () => { await ondelete(account); confirming = null; })}>Delete account</button></div></div>{/if}
+                  <div class="notice warning"><p>Delete <strong>{account.name}</strong> for good? {owned ? `Its ${owned === 1 ? 'position' : `${owned} positions`} and recorded balances are deleted too.` : 'It has no positions. Any recorded balances are deleted too.'} Past totals in history keep its value. This cannot be undone{account.archived ? '' : '; archive it instead to keep it restorable'}.</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button danger small" disabled={busy} onclick={() => run(async () => { await ondelete(account); confirming = null; })}>Delete account</button></div></div>{/if}
               </td></tr>
             {/if}
           </tbody>
@@ -135,7 +151,8 @@
 <style>
   .mobile-account-sort { display: none; }
   .accounts-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-  .accounts-toolbar .check-label { color: var(--muted); font-size: 11px; }
+  .account-filters { display: grid; gap: 6px; color: var(--muted); }
+  .account-filters .check-label { font-size: 11px; }
   .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .accounts-table { table-layout: fixed; }
   th:first-child { width: 29%; }
@@ -150,6 +167,7 @@
   .type-cell, .updated-cell { color: var(--muted); }
   .value-cell { text-align: right; }
   .value-cell strong { display: block; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; }
+  .sync-enabled { display: block; font-size: 10px; margin-top: 3px; }
   .account-warning { display: block; color: var(--warning); font-size: 10px; margin-top: 3px; }
   .actions-cell { text-align: right; }
   .actions-cell .inline-actions { gap: 0; justify-content: flex-end; flex-wrap: nowrap; }

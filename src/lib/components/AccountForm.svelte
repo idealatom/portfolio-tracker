@@ -1,13 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
+  import { accountWithAddress, accountsWithSameName, canSyncWallet, DEBANK_SYNC_LIMIT, duplicateAddressMessage, evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
-  import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay } from './display';
+  import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   let { account, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
+  const atLimit = untrack(() => data.accounts.filter(canSyncWallet).length >= DEBANK_SYNC_LIMIT);
+  let matchingAddress = $derived(accountWithAddress(draft, data.accounts));
+  let matchingNames = $derived(accountsWithSameName(draft, data.accounts));
   let confirmed = $state(false);
   let error = $state('');
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
@@ -19,6 +22,7 @@
   let proposed = $derived.by(() => {
     if (!changingMode || !checkedOn) return null;
     const next = { ...draft, totalObservedAt: checkedAt(checkedOn, initial.account?.totalObservedAt) };
+    if (next.source !== 'debank') delete next.syncPaused;
     return validateAccount(next, data.accounts).length ? null : evaluatePortfolio({ ...data, accounts: [...data.accounts.filter((item) => item.id !== draft.id), next] });
   });
 
@@ -26,6 +30,7 @@
     event.preventDefault();
     error = '';
     const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
+    if (next.source !== 'debank') delete next.syncPaused;
     const issues = validateAccount(next, data.accounts);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
@@ -44,11 +49,21 @@
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
   {@render choice('account-kind', 'Account type', Object.entries(accountLabels), draft.kind, (value) => draft.kind = value as Account['kind'], !!account)}
   <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={namePlaceholders[draft.kind]} autocomplete="off" /></label>
+  {#if matchingNames.length}
+    <p class="notice warning" role="status">Possible duplicate: {matchingNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. You can keep separate accounts with the same name.</p>
+  {/if}
   {#if draft.kind === 'evm'}
-    <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
+    <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value.trim()} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
+    {#if matchingAddress}<p class="form-error" role="status">{duplicateAddressMessage(matchingAddress)}</p>{/if}
     {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
-    {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['debank', 'DeBank sync']], draft.source, (value) => draft.source = value as Account['source'])}
-    {#if draft.source !== 'debank'}
+    {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['debank', 'DeBank sync']], draft.source, (value) => {
+      draft.source = value as Account['source'];
+      if (value === 'debank' && initial.account?.source !== 'debank' && atLimit) draft.syncPaused = true;
+    })}
+    {#if draft.source === 'debank'}
+      <label class="check-label"><input type="checkbox" checked={!draft.syncPaused} onchange={(event) => draft.syncPaused = !event.currentTarget.checked} /> Check balances with DeBank</label>
+      <small>{atLimit && !draft.archived && !(account && canSyncWallet(account)) ? 'All DeBank sync slots are in use. Save with sync paused or pause another wallet first.' : 'Pausing keeps the last recorded balances in your portfolio.'}</small>
+    {:else}
       {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
       {#if draft.valuationMode === 'account_total'}
         <div class="form-grid">
@@ -58,11 +73,11 @@
       {/if}
     {/if}
   {/if}
-  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} />
+  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} fallback={draft.kind === 'evm' ? walletIcon(draft.address) : null} />
   {#if changingMode}
     <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
+  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || !!matchingAddress || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
 </form>

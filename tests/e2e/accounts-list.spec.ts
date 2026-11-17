@@ -69,6 +69,72 @@ test('deletes an archived wallet for good after confirmation and keeps the other
   expect(saved.positions).toEqual([]);
 });
 
+test('adds a wallet with sync paused at capacity, then switches the slot without archiving either wallet', async ({ page }) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const wallets: Account[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`, ownerId, name: `Wallet ${index + 1}`, kind: 'evm',
+    address: `0x${String(index + 1).padStart(40, '0')}`, valuationMode: 'account_total', source: 'debank', totalValueUsd: '125',
+    totalObservedAt: '2026-10-08T07:00:00Z', observationId: null, detailComplete: false, stale: false, archived: false, version: 1
+  }));
+  const data: PortfolioData = { accounts: wallets, positions: [], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
+  await page.goto('/accounts');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  await expect(page.getByText('10 of 10 DeBank sync slots in use')).toBeVisible();
+  await page.getByRole('button', { name: '+ Add account', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await form.getByRole('radio', { name: 'EVM wallet' }).check();
+  await form.getByLabel('Account name', { exact: true }).fill('Backup wallet');
+  await form.getByLabel(/Public EVM address/).fill(`0x${'a'.repeat(40)}`);
+  await form.getByRole('radio', { name: 'DeBank sync' }).check();
+  await expect(form.getByRole('checkbox', { name: 'Check balances with DeBank' })).not.toBeChecked();
+  await form.getByRole('button', { name: 'Add account', exact: true }).click();
+  const row = (name: string) => page.locator('.account-row').filter({ has: page.getByRole('button', { name, exact: true }) });
+  await expect(row('Backup wallet')).toContainText('DeBank sync paused');
+
+  await page.getByRole('button', { name: 'Details for Wallet 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Pause sync', exact: true }).click();
+  await expect(page.getByText('9 of 10 DeBank sync slots in use')).toBeVisible();
+  await expect(row('Wallet 1')).toContainText('$125');
+  await expect(page.getByRole('button', { name: 'Sync DeBank', exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Details for Backup wallet', exact: true }).click();
+  await row('Backup wallet').locator('..').getByRole('button', { name: 'Resume sync', exact: true }).click();
+  await expect(page.getByText('10 of 10 DeBank sync slots in use')).toBeVisible();
+  await page.reload();
+  await expect(row('Wallet 1')).toContainText('DeBank sync paused');
+  await expect(row('Backup wallet')).toContainText('DeBank sync on');
+});
+
+test('warns on matching names and blocks a differently named copy of an archived wallet address', async ({ page }) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const address = `0x${'a'.repeat(40)}`;
+  const wallet: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Main Wallet', kind: 'evm', address, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: true, version: 1 };
+  const data: PortfolioData = { accounts: [wallet], positions: [], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
+  await page.goto('/accounts');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  await page.getByRole('button', { name: '+ Add account', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await form.getByRole('radio', { name: 'EVM wallet' }).check();
+  const name = form.getByLabel('Account name', { exact: true });
+  const addressField = form.getByLabel(/Public EVM address/);
+  const save = form.getByRole('button', { name: 'Add account', exact: true });
+
+  await name.fill('Unrelated label');
+  await addressField.fill(`0x${'A'.repeat(40)}`);
+  await expect(form.getByText(/This address already exists as “Main Wallet” \(archived\)/)).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await name.fill('main   wallet');
+  await addressField.fill(`0x${'b'.repeat(40)}`);
+  await expect(form.getByText(/Possible duplicate: “Main Wallet” \(archived\)/)).toBeVisible();
+  await save.click();
+  await expect(page.getByText('Possible duplicate name', { exact: true })).toHaveCount(1);
+  await page.getByLabel('Show archived accounts').check();
+  await expect(page.getByText('Possible duplicate name', { exact: true })).toHaveCount(2);
+});
+
 test('sorts accounts by each displayed column and keeps unavailable values last', async ({ page }) => {
   await page.goto('/accounts');
   await page.evaluate(() => {

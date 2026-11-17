@@ -224,6 +224,16 @@ describe('held stock refresh', () => {
     expect(h.browserAttempts()).toEqual(['wallet-2', 'wallet-1']);
   });
 
+  it('skips a paused wallet in the rotation and refuses a direct balance check', async () => {
+    const h = harness([]);
+    h.addWallets();
+    h.saved.accounts[1].syncPaused = true;
+    await expect(h.run('manual', { accountId: 'wallet-1' })).rejects.toMatchObject({ code: 'SYNC_PAUSED' });
+    expect(h.browserAttempts()).toEqual([]);
+    await h.run('cron');
+    expect(h.browserAttempts()).toEqual(['wallet-2']);
+  });
+
   it('preserves the pending wallet turn when an unrelated manual account cannot be refreshed', async () => {
     const h = harness(['AAPL'], async () => new Response('', { status: 503 }));
     h.addWallets();
