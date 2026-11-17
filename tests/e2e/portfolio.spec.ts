@@ -344,7 +344,7 @@ test('the old History page opens the overview, whose chart can show one account'
   await page.getByRole('option', { name: 'Second bank', exact: true }).click();
   await expect(page.locator('.chart-value')).toHaveText('$50.00');
   await expect(page.locator('.chart-empty')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Reset show', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset chart scope', exact: true }).click();
   await expect(page.locator('.chart-value')).toHaveText('$350.00');
 });
 

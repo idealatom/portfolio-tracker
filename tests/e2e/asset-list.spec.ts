@@ -172,7 +172,7 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
   await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200.00');
-  await page.getByRole('combobox', { name: 'Show', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Stocks', exact: true }).click();
   await expect(page.locator('.chart-value')).toHaveText('$200.00');
   await expect(page.locator('.chart-change strong')).toContainText('$20.00');
