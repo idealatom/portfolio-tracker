@@ -136,7 +136,7 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
   const displayFx = displayCurrency === currency ? fx : quotes.filter(quote => quote.kind === 'fx' && quote.currency === displayCurrency)
     .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
-  const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
+  const stale = position.stale || (position.source === 'binance' && olderThan(position.observedAt, now, 1)) || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
     || (position.valuationMode === 'market' && marketPriceStale(market, now))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType) : 1))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
@@ -239,7 +239,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         category: account.kind === 'evm' ? 'crypto' : 'other', assetClass: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', availability: 'unknown', chainId: null, protocol: null,
         valueUsd: account.totalValueUsd, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD',
         includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
-        priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source,
+        priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source === 'binance' ? 'market' : account.source,
         ...(observation?.precision ? { precision: observation.precision, roundingErrorUsd: observation.roundingErrorUsd } : {}),
         stale: account.stale || (account.source === 'debank' && account.totalObservedAt === null ? debankObservationStale(observation, now) : olderThan(account.totalObservedAt, now, account.source === 'manual' ? 7 : 1)),
       };

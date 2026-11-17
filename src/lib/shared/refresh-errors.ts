@@ -38,6 +38,19 @@ const debank: Record<string, string> = {
   source_redirect: 'DeBank redirected the wallet page elsewhere, so it was not read. Previous values were kept; try again later.'
 };
 
+const binance: Record<string, string> = {
+  binance_auth: 'Binance rejected the signed request. Check the key, its IP restrictions and permissions.',
+  binance_read_only_required: 'Use a Binance key with reading enabled and trading, transfer and withdrawal permissions disabled.',
+  binance_duplicate_account: 'An existing Binance account overlaps this connection. Review it before syncing to avoid counting the same holdings twice.',
+  binance_not_configured: 'The local Binance connection has no credentials.',
+  binance_sync_deferred: 'The Binance connection is waiting for its next allowed refresh.',
+  binance_rate_limited: 'Binance limited requests. The last balances were kept.',
+  binance_invalid_response: 'Binance returned an incomplete or unreadable balance response. The last balances were kept.',
+  binance_unavailable: 'Binance did not respond. The last balances were kept.',
+  binance_prices_unavailable: 'Binance balances were updated. Market prices could not be refreshed.',
+  binance_account_changed: 'The account changed during this sync. Its saved balances were kept.'
+};
+
 const prices: Record<string, string> = {
   fx_unavailable: 'Exchange rates could not be updated right now; the last rates are used.',
   fx_rate_limited: 'The exchange rate provider is busy; the last rates are used until the next refresh.',
@@ -62,6 +75,7 @@ const stocks: Record<string, string> = {
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
   if (problem.code in debank) return debank[problem.code];
+  if (problem.code in binance) return binance[problem.code];
   if (problem.code in prices) return prices[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
   if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';

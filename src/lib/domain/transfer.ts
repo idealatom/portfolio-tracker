@@ -11,7 +11,7 @@ const precisionFields = { precision: '~rounded|exact|less_than', roundingErrorUs
 const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
-    source: 'manual|debank', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
+    source: 'manual|debank|binance', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
     detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
   },
   instruments: {
@@ -24,7 +24,7 @@ const schemas: Record<string, Record<string, string>> = {
     kind: 'standard|bank_deposit|defi', direction: 'asset|liability', quantity: '?decimal',
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
-    priceObservedAt: '?date', observationId: '?id', source: 'manual|debank', stale: 'boolean', note: 'text',
+    priceObservedAt: '?date', observationId: '?id', source: 'manual|debank|binance', stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', websiteUrl: '~?url',
     sourceValueUsd: '~decimal'
   },
@@ -33,7 +33,7 @@ const schemas: Record<string, Record<string, string>> = {
     source: 'id', observedAt: 'date', fetchedAt: 'date', dataDate: '?day', stale: 'boolean'
   },
   observations: {
-    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: 'manual|debank', observedAt: 'date',
+    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: 'manual|debank|binance', observedAt: 'date',
     fetchedAt: 'date', sourceAge: '?text', parserVersion: 'id', totalValueUsd: '?signed', detailComplete: 'boolean',
     ...precisionFields
   },

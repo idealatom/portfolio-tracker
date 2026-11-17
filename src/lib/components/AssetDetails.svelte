@@ -28,7 +28,8 @@
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? data.quotes.filter(row => row.instrumentId === position.instrumentId && row.kind !== 'fx').sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0] : undefined);
   /** A wallet holding priced by the market whose price is current: when it is stale, the last DeBank sync is what aged. */
   let walletAmountStale = $derived(position.source === 'debank' && item?.source === 'market' && !!quote && !quote.stale && Date.now() - Date.parse(quote.observedAt) < 86_400_000);
-  let sourceLabel = $derived(position.source === 'debank'
+  let sourceLabel = $derived(position.source === 'binance' ? ['Binance', position.pool].filter(Boolean).join(' · ')
+    : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
     : item?.source === 'market' ? `Market quote · ${item.priceKind}` : item?.priceKind === 'missing' ? 'Manual · price missing' : 'Manual entry');
   let profitFeePercent = $derived(Number(position.profitFeePercent ?? 0));

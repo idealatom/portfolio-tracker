@@ -8,6 +8,8 @@ import { SourceError } from './sources.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, WRITE_TOOLS, type AgentAccess, type AgentBackend } from './agent-tools.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 
+import type { BinanceCredentials } from './binance.ts';
+
 export interface ServerConfig {
   supabaseUrl: string;
   anonKey: string;
@@ -17,6 +19,7 @@ export interface ServerConfig {
   cloudflareAccountId?: string;
   cloudflareApiToken?: string;
   debankImportVerified?: boolean;
+  binance?: BinanceCredentials;
 }
 
 export type Rpc = <T = unknown>(name: string, params?: Record<string, unknown>) => Promise<T>;

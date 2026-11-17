@@ -49,6 +49,11 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const index = state.accounts.findIndex((row) => row.id === account.id);
       const previous = index < 0 ? undefined : state.accounts[index];
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
+      if (previous?.source === 'binance' || account.source === 'binance') {
+        if (previous?.source !== 'binance' || account.source !== 'binance') throw new RequestError('INVALID_REQUEST', 'Binance accounts are managed by the connection.');
+        Object.assign(account, { valuationMode: previous.valuationMode, totalValueUsd: previous.totalValueUsd,
+          totalObservedAt: previous.totalObservedAt, detailComplete: previous.detailComplete, stale: previous.stale });
+      }
       if (account.source === 'debank') {
         if (previous && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');
         Object.assign(account, { totalValueUsd: previous?.totalValueUsd ?? null, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null, detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'debank' ? previous.stale : true });

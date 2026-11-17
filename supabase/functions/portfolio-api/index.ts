@@ -22,7 +22,15 @@ const supabaseKey = (kind: 'PUBLISHABLE' | 'SECRET', legacyName: string) => {
   return value;
 };
 
+const binance = {
+  ownerId: Deno.env.get('PORTFOLIO_BINANCE_OWNER_ID'),
+  apiKey: Deno.env.get('PORTFOLIO_BINANCE_API_KEY'),
+  secret: Deno.env.get('PORTFOLIO_BINANCE_SECRET')
+};
+
 Deno.serve(createHandler({
+  binance: binance.ownerId && binance.apiKey && binance.secret
+    ? { ownerId: binance.ownerId, apiKey: binance.apiKey, secret: binance.secret } : undefined,
   supabaseUrl: required('SUPABASE_URL'),
   anonKey: supabaseKey('PUBLISHABLE', 'SUPABASE_ANON_KEY'),
   serviceRoleKey: supabaseKey('SECRET', 'SUPABASE_SERVICE_ROLE_KEY'),

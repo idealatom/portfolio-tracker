@@ -62,7 +62,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
-  if (!['manual', 'debank'].includes(account.source) || (account.source === 'debank' && account.kind !== 'evm')) add('source', 'Invalid account source');
+  if (!['manual', 'debank', 'binance'].includes(account.source) || (account.source === 'debank' && account.kind !== 'evm') || (account.source === 'binance' && (account.kind !== 'exchange' || account.valuationMode !== 'detailed' || account.totalValueUsd !== null))) add('source', 'Invalid account source');
   if (account.valuationMode === 'account_total' && account.kind !== 'evm') add('valuationMode', 'Account totals are available for EVM accounts only');
   if (account.kind === 'evm') {
     try {
@@ -92,7 +92,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!['asset', 'liability'].includes(position.direction)) add('direction', 'Invalid direction');
   if (!VALUATION_MODES.includes(position.valuationMode)) add('valuationMode', 'Invalid valuation mode');
   if (position.assetType === 'private' && position.valuationMode === 'market') add('valuationMode', 'Private investments use manual valuation. Choose Stocks after listing.');
-  if (!['manual', 'debank'].includes(position.source)) add('source', 'Invalid observation source');
+  if (!['manual', 'debank', 'binance'].includes(position.source)) add('source', 'Invalid observation source');
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');

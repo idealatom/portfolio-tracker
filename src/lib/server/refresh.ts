@@ -6,6 +6,7 @@ import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-errors.ts';
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
+import { applyBinanceBalances, binanceAccount, fetchBinanceBalances, fetchBinanceQuotes } from './binance.ts';
 import { fetchCryptoHistory, fetchCryptoPrices } from './prices.ts';
 import { lockedByLabel, priceWalletHoldings, walletInstrument, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
 
@@ -73,6 +74,30 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const accounts = initial.accounts.filter(account => account.kind === 'evm' && !account.archived && account.source === 'debank').sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a browser turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
+    const targeted = initial.accounts.find(account => account.id === options.accountId);
+    const credentials = config.binance?.ownerId === ownerId ? config.binance : undefined;
+    const canSyncBinance = trigger !== 'open' && (!targeted || targeted.source === 'binance');
+    let binanceJob: Promise<Awaited<ReturnType<typeof fetchBinanceBalances>> | null> | undefined;
+    let exchange: ReturnType<typeof binanceAccount>;
+    if (canSyncBinance && (credentials || targeted?.source === 'binance')) {
+      try {
+        if (!credentials) throw new SourceError('binance_not_configured');
+        exchange = binanceAccount(initial);
+        if (!exchange?.archived && await rpc<boolean>('claim_binance_refresh', { p_owner_id: ownerId, p_manual: trigger === 'manual' })) {
+          binanceJob = fetchBinanceBalances(credentials, budgeted(transport, 18_000)).catch(error => {
+            errors.push({ source: 'binance', accountId: exchange?.id, code: error instanceof SourceError ? error.code : 'binance_unavailable',
+              retryAfter: error instanceof SourceError ? error.retryAfter : null });
+            return null;
+          });
+        } else if (targeted) {
+          deferred = true;
+          errors.push({ source: 'binance', accountId: targeted.id, code: 'binance_sync_deferred' });
+        }
+      } catch (error) {
+        if (!(error instanceof SourceError)) throw error;
+        errors.push({ source: 'binance', accountId: targeted?.id, code: error.code });
+      }
+    }
     const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
     const activeAccounts = new Set(initial.accounts.filter(account => !account.archived).map(account => account.id));
     const held = new Set(initial.positions.filter(position => !position.closed && position.valuationMode === 'market'
@@ -130,7 +155,36 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     if (fetched.crypto || stocks.length) await backfillPrices(state);
     const observations: Observation[] = [];
     const account = options.accountId ? initial.accounts.find((row) => row.id === options.accountId) : accounts[walletIndex];
-    if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
+    if (binanceJob) {
+      const balances = await binanceJob;
+      const retryAfter = errors.find(error => error.source === 'binance' && error.retryAfter)?.retryAfter;
+      if (retryAfter) await rpc('claim_binance_refresh', { p_owner_id: ownerId, p_manual: false, p_retry_after: retryAfter });
+      const current = state.accounts.find(row => row.id === exchange?.id);
+      if (balances && (exchange ? current?.version === exchange.version : binanceAccount(state) === undefined)) {
+        const prospective = structuredClone(state);
+        const { observation, instruments } = applyBinanceBalances(prospective, ownerId,
+          prospective.accounts.find(row => row.id === current?.id), balances, new Date().toISOString());
+        let quotes: Awaited<ReturnType<typeof fetchBinanceQuotes>> = [];
+        const remaining = INVOCATION_BUDGET_MS - (Date.now() - startedAt);
+        try {
+          if (remaining > 3_000) quotes = await fetchBinanceQuotes(instruments, budgeted(transport, Math.min(8_000, remaining - 2_000)));
+        } catch (error) {
+          if (error instanceof SourceError && error.code === 'binance_rate_limited' && error.retryAfter) {
+            await rpc('claim_binance_refresh', { p_owner_id: ownerId, p_manual: false, p_retry_after: error.retryAfter });
+          }
+          errors.push({ source: 'binance', accountId: observation.accountId, code: 'binance_prices_unavailable' });
+        }
+        if (instruments.length) await rpc('store_quotes', { p_quotes: quotes, p_instruments: instruments });
+        state.accounts = prospective.accounts;
+        state.positions = prospective.positions;
+        state.observations = prospective.observations;
+        state.instruments = [...new Map([...state.instruments, ...instruments].map(item => [item.id, item])).values()];
+        state.quotes = [...new Map([...state.quotes, ...quotes].map(item => [item.id, item])).values()];
+        observations.push(observation);
+        changed = true;
+      } else if (balances) errors.push({ source: 'binance', accountId: exchange?.id, code: 'binance_account_changed' });
+    }
+    if (!binanceJob && !fxClaimed && !stocks.length && !cryptoDue && account && account.source !== 'binance' && trigger !== 'open') {
       if (account.source === 'debank') cursor = walletIndex * 2;
       if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
       else if (!config.debankImportVerified || !config.cloudflareAccountId || !config.cloudflareApiToken) errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });

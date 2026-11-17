@@ -18,7 +18,7 @@ export interface Account {
   kind: AccountKind;
   address: string | null;
   valuationMode: 'detailed' | 'account_total';
-  source: 'manual' | 'debank';
+  source: 'manual' | 'debank' | 'binance';
   totalValueUsd: DecimalString | null;
   totalObservedAt: string | null;
   observationId: string | null;
@@ -70,7 +70,7 @@ export interface Position {
   observedAt: string;
   priceObservedAt: string | null;
   observationId: string | null;
-  source: 'manual' | 'debank';
+  source: 'manual' | 'debank' | 'binance';
   stale: boolean;
   note: string;
   unlockAt: string | null;
@@ -105,7 +105,7 @@ export interface Observation {
   ownerId: string;
   accountId: string;
   positionId: string | null;
-  source: 'manual' | 'debank';
+  source: 'manual' | 'debank' | 'binance';
   observedAt: string;
   fetchedAt: string;
   sourceAge: string | null;
