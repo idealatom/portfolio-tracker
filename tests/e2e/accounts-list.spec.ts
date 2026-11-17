@@ -135,7 +135,7 @@ test('warns on matching names and blocks a differently named copy of an archived
   await expect(page.getByText('Possible duplicate name', { exact: true })).toHaveCount(2);
 });
 
-test('sorts accounts by each displayed column and keeps unavailable values last', async ({ page }) => {
+test('sorts accounts by each displayed column, keeps unavailable values last and remembers the sort', async ({ page, isMobile }) => {
   await page.goto('/accounts');
   await page.evaluate(() => {
     const base = { ownerId: 'owner', address: null, observationId: null, detailComplete: false, stale: false, version: 1 };
@@ -151,17 +151,37 @@ test('sorts accounts by each displayed column and keeps unavailable values last'
   await page.reload();
   const names = page.locator('.account-row .name-cell .account-name > span:last-child');
   const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
+  if (isMobile) await expect(page.getByRole('group', { name: 'Sort accounts' })).toBeVisible();
+  // Names A to Z is the default and keeps the address clean.
   await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await expect(page).toHaveURL(/\/accounts$/);
   await sort('Name');
   await expect(names).toHaveText(['Zebra', 'Missing', 'Alpha']);
+  await expect(page).toHaveURL(/\/accounts\?order=desc$/);
   await sort('Type');
   await expect(names).toHaveText(['Missing', 'Zebra', 'Alpha']);
+  await expect(page).toHaveURL(/\/accounts\?sort=type$/);
+  // Value and update time start largest and newest first; the address names the order only when it is reversed.
   await sort('Value (USD)');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=value$/);
   await sort('Value (USD)');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=value&order=asc$/);
   await sort('Updated');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
   await sort('Updated');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
+  // The sort stays for the session, also when the page opens without it in the address.
+  await page.goto('/accounts');
+  await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
+  await expect(page.getByRole('button', { name: 'Updated', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
+  // A copied address wins over the remembered sort; an unknown column falls back to names.
+  await page.goto('/accounts?sort=value');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await page.goto('/accounts?sort=toString');
+  await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await expect(page).toHaveURL(/\/accounts$/);
 });

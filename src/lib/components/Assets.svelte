@@ -15,7 +15,7 @@
   import PositionAvailability from './PositionAvailability.svelte';
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
-  import { assetCategory, attentionReason, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, savedTrendPeriod, saveTrendPeriod, shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
+  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, savedTrendPeriod, saveTrendPeriod, shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, accountId, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
@@ -222,7 +222,6 @@
     }
     return result;
   });
-  const compareValue = (a: string | null | undefined, b: string | null | undefined, desc = descending) => a == null ? b == null ? 0 : 1 : b == null ? -1 : new Decimal(a).cmp(b) * (desc ? -1 : 1);
   let columns = $derived(allColumns.filter(column => !hiddenColumns.includes(column) && (column !== 'account' || !accountId) && (column !== 'change' || showTrends)));
   let sortableColumns = $derived<SortColumn[]>(['name', ...columns]);
   /** A hidden column no longer orders the list; it falls back to the largest value first. */
@@ -232,14 +231,14 @@
   let sortedRows = $derived([...filteredRows].sort((a, b) => {
     if (a.group && b.group && a.group.key !== b.group.key) {
       const left = groups.get(a.group.key)!, right = groups.get(b.group.key)!;
-      return compareValue(left.known ? left.value.toFixed() : null, right.known ? right.value.toFixed() : null, sortKey === 'valueUsd' ? sortDescending : true) || left.label.localeCompare(right.label, 'en') || a.group.key.localeCompare(b.group.key);
+      return compareAmounts(left.known ? left.value.toFixed() : null, right.known ? right.value.toFixed() : null, sortKey === 'valueUsd' ? sortDescending : true) || left.label.localeCompare(right.label, 'en') || a.group.key.localeCompare(b.group.key);
     }
     const key = sortKey;
     return (key === 'name' || key === 'account'
-      ? sortText(a, key).localeCompare(sortText(b, key), 'en', { sensitivity: 'base', numeric: true }) * (sortDescending ? -1 : 1)
+      ? compareNames(sortText(a, key), sortText(b, key)) * (sortDescending ? -1 : 1)
         // Within one account, the largest holding comes first.
-        || (key === 'account' ? compareValue(a.valueUsd, b.valueUsd, true) : 0)
-      : compareValue(a[key as NumberSort], b[key as NumberSort], sortDescending))
+        || (key === 'account' ? compareAmounts(a.valueUsd, b.valueUsd, true) : 0)
+      : compareAmounts(a[key as NumberSort], b[key as NumberSort], sortDescending))
       || a.position.name.localeCompare(b.position.name, 'en');
   }));
   let rows = $derived(compact ? sortedRows.slice(0, limit) : sortedRows);
@@ -471,7 +470,7 @@
       </tr>
       {/if}
     {/each}</tbody></table></div>
-    <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-asset-heading" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each sortableColumns as column}{@render sortHeading(column)}{/each}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
+    <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each sortableColumns as column}{@render sortHeading(column)}{/each}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!collapsed.includes(`${grouping}:${row.group.key}`)} onclick={() => toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{collapsed.includes(`${grouping}:${row.group.key}`) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !collapsed.includes(`${grouping}:${row.group.key}`)}
       <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price">{shortPrice(row.price)}</span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>

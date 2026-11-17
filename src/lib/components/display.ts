@@ -349,3 +349,21 @@ export function matchOptions<T extends { label: string }>(options: T[], query: s
   };
   return options.map(option => ({ option, rank: rank(option.label) })).filter(item => item.rank >= 0).sort((a, b) => a.rank - b.rank).map(item => item.option);
 }
+
+/** Orders known values either way and keeps unknown ones (null or undefined) last in both directions. */
+export function compareKnown<T>(a: T | null | undefined, b: T | null | undefined, compare: (left: T, right: T) => number, descending: boolean) {
+  return a == null ? b == null ? 0 : 1 : b == null ? -1 : compare(a, b) * (descending ? -1 : 1);
+}
+
+/** Orders decimal amounts such as USD values, with unvalued ones last. */
+export const compareAmounts = (a: string | null | undefined, b: string | null | undefined, descending: boolean) =>
+  compareKnown(a, b, (left, right) => new Decimal(left).cmp(right), descending);
+
+/** Orders names A to Z, ignoring case and reading digits as numbers ("Wallet 2" before "Wallet 10"). */
+export const compareNames = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+
+/** A timestamp in milliseconds, or null when it is missing or not a valid date. */
+export function knownTime(value: string | null | undefined) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : null;
+}

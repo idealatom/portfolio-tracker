@@ -1,13 +1,15 @@
 <script lang="ts">
-  import Decimal from 'decimal.js';
+  import { onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { replaceState } from '$app/navigation';
   import AccountName from './AccountName.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import { accountsWithSameName, canSyncWallet, checksumAddress, DEBANK_SYNC_LIMIT, groupValuation, unitemizedRemainder } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
-  import type { portfolio } from '#lib/client/portfolio.svelte.ts';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
-  import { accountLabels, dateTime, estimateMoney } from './display';
+  import { accountLabels, compareAmounts, compareKnown, compareNames, dateTime, estimateMoney, knownTime } from './display';
   let { data, valuation, busy, refreshRuns, onadd, onedit, onselect, onarchive, ondelete, onsyncchange, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refreshRuns: typeof portfolio.refreshRuns; onadd: () => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onsyncchange: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
   let archived = $state(false);
   let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
@@ -15,36 +17,70 @@
   let expanded = $state<string[]>([]);
   let refresh = $derived(refreshRuns[0]);
   let accountValues = $derived(groupValuation(valuation, 'account'));
-  const labels = { name: 'Name', type: 'Type', value: 'Value (USD)', updated: 'Updated' };
-  type SortColumn = keyof typeof labels;
+  /** Every column but the actions sorts: names and types A to Z first, value and update time largest and newest first. */
+  const sortLabels = { name: 'Name', type: 'Type', value: 'Value (USD)', updated: 'Updated' };
+  type SortColumn = keyof typeof sortLabels;
+  const sortColumns = Object.keys(sortLabels) as SortColumn[];
+  const isSortColumn = (value: unknown): value is SortColumn => typeof value === 'string' && Object.hasOwn(sortLabels, value);
+  const startsDescending = (column: SortColumn) => column === 'value' || column === 'updated';
   let sortColumn = $state<SortColumn>('name');
   let descending = $state(false);
-  let accounts = $derived(data.accounts.filter((account) => archived || !account.archived).map(account => {
-    const value = accountValues.find(item => item.key === account.id);
-    const positions = data.positions.filter(position => position.accountId === account.id && !position.closed);
-    const observations = data.observations.filter(item => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
-    const updated = account.valuationMode === 'account_total' ? observations.find(item => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map(position => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  let viewKey = $state('');
+  let viewPath = '';
+  let accounts = $derived(data.accounts.filter((account) => archived || !account.archived).map((account) => {
+    const value = accountValues.find((item) => item.key === account.id);
+    const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed);
+    const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
+    const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
     return { account, value, positions, observations, updated };
   }).sort((a, b) => {
-    let comparison = 0;
-    if (sortColumn === 'name' || sortColumn === 'type') {
-      const left = sortColumn === 'name' ? a.account.name : accountLabels[a.account.kind];
-      const right = sortColumn === 'name' ? b.account.name : accountLabels[b.account.kind];
-      comparison = left.localeCompare(right, 'en', { sensitivity: 'base', numeric: true }) * (descending ? -1 : 1);
-    } else {
-      const left = sortColumn === 'value' ? (a.account.archived ? null : a.value?.valueUsd) : a.updated;
-      const right = sortColumn === 'value' ? (b.account.archived ? null : b.value?.valueUsd) : b.updated;
-      const leftValid = left != null && (sortColumn !== 'updated' || Number.isFinite(Date.parse(left)));
-      const rightValid = right != null && (sortColumn !== 'updated' || Number.isFinite(Date.parse(right)));
-      comparison = !leftValid ? (rightValid ? 1 : 0) : !rightValid ? -1 : (sortColumn === 'value' ? new Decimal(left!).cmp(right!) : Date.parse(left!) - Date.parse(right!)) * (descending ? -1 : 1);
-    }
-    return comparison || a.account.name.localeCompare(b.account.name, 'en', { sensitivity: 'base', numeric: true }) || a.account.id.localeCompare(b.account.id);
+    // Unvalued accounts, archived ones (shown as "Archived") and accounts never observed stay last either way.
+    const order = sortColumn === 'name' ? compareNames(a.account.name, b.account.name) * (descending ? -1 : 1)
+      : sortColumn === 'type' ? compareNames(accountLabels[a.account.kind], accountLabels[b.account.kind]) * (descending ? -1 : 1)
+      : sortColumn === 'value' ? compareAmounts(a.account.archived ? null : a.value?.valueUsd, b.account.archived ? null : b.value?.valueUsd, descending)
+      : compareKnown(knownTime(a.updated), knownTime(b.updated), (left, right) => left - right, descending);
+    return order || compareNames(a.account.name, b.account.name) || a.account.id.localeCompare(b.account.id);
   }));
   function sortBy(column: SortColumn) {
-    descending = sortColumn === column ? !descending : column === 'value' || column === 'updated';
+    descending = sortColumn === column ? !descending : startsDescending(column);
     sortColumn = column;
   }
   const ariaSort = (column: SortColumn) => sortColumn === column ? descending ? 'descending' : 'ascending' : 'none';
+
+  // The sort stays for the browser session, as on the Assets page; a link with a sort in the address wins.
+  onMount(() => {
+    const key = `portfolio-account-view:${portfolio.profile?.id}`;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key) ?? '{}');
+      if (isSortColumn(saved.sortColumn) && typeof saved.descending === 'boolean') ({ sortColumn, descending } = saved);
+    } catch {}
+    const linked = new URLSearchParams(window.location.search);
+    if (linked.has('sort') || linked.has('order')) {
+      const sort = linked.get('sort'), order = linked.get('order');
+      sortColumn = isSortColumn(sort) ? sort : 'name';
+      descending = order === 'desc' || (order !== 'asc' && startsDescending(sortColumn));
+    }
+    viewPath = window.location.pathname;
+    viewKey = key;
+  });
+  $effect(() => {
+    const view = { sortColumn, descending };
+    if (viewKey) { try { sessionStorage.setItem(viewKey, JSON.stringify(view)); } catch {} }
+  });
+  /** The address carries a sort other than names A to Z, and the order only when it is not the column's usual one. */
+  $effect(() => {
+    const column = sortColumn, reversed = descending !== startsDescending(sortColumn);
+    // Other query parameters stay; nothing is written once the page is leaving for another section.
+    if (!viewKey || window.location.pathname !== viewPath) return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('sort');
+    params.delete('order');
+    if (column !== 'name') params.set('sort', column);
+    if (reversed) params.set('order', descending ? 'desc' : 'asc');
+    const query = params.toString();
+    const next = `${window.location.pathname}${query ? `?${query}` : ''}`;
+    if (next !== `${window.location.pathname}${window.location.search}`) replaceState(next, page.state);
+  });
   let syncingCount = $derived(data.accounts.filter(canSyncWallet).length);
   let hasDeBank = $derived(data.accounts.some((account) => account.source === 'debank'));
   let archivedCount = $derived(data.accounts.filter((account) => account.archived).length);
@@ -53,7 +89,7 @@
 </script>
 
 {#snippet sortHeading(column: SortColumn)}
-  <button class="table-sort" aria-pressed={sortColumn === column} title={sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : 'Sort by ' + labels[column]} onclick={() => sortBy(column)}>{labels[column]}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
+  <button class="table-sort" aria-pressed={sortColumn === column} title={sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : startsDescending(column) ? 'Sort descending.' : 'Sort A to Z.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
 {/snippet}
 
 <section aria-label="Accounts">
@@ -65,8 +101,8 @@
     <button class="button primary" onclick={() => onadd()}>+ Add account</button>
   </div>
   {#if accounts.length}
-    <div class="mobile-account-sort" aria-label="Sort accounts">{#each Object.keys(labels) as column}{@render sortHeading(column as SortColumn)}{/each}</div>
     <div class="accounts-list">
+      <div class="mobile-list-heading mobile-account-sort" role="group" aria-label="Sort accounts">{#each sortColumns as column}{@render sortHeading(column)}{/each}</div>
       <table aria-label="Accounts" class="accounts-table">
         <thead><tr><th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th><th scope="col" aria-sort={ariaSort('type')}>{@render sortHeading('type')}</th><th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th><th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
         {#each accounts as { account, value, positions, observations, updated } (account.id)}
@@ -185,7 +221,7 @@
     .account-detail-actions { justify-content: flex-start; }
   }
   @media (max-width: 700px) {
-    .mobile-account-sort { display: flex; gap: 16px; overflow-x: auto; }
+    .mobile-account-sort { display: flex; }
     .accounts-toolbar { gap: 10px; }
     .accounts-toolbar .check-label { max-width: 150px; }
     .accounts-table, tbody { display: block; }
