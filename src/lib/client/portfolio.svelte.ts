@@ -369,12 +369,12 @@ export const portfolio = new class {
       this.importingVersion = this.version;
       if (this.demo) {
         const result = validateImport(this.importBackup);
-        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.snapshots);
-        this.importPreview = { ...result, format: 'json', errors: result.issues, canConfirm: !!result.data && !result.issues.length && !nonempty, warnings: nonempty ? ['Replacing a nonempty portfolio requires a verified durable backup and is blocked.'] : [] };
+        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.holdings);
+        this.importPreview = { ...result, format: 'json', errors: result.issues, canConfirm: !!result.data && !result.issues.length && !nonempty, warnings: nonempty ? ['A backup can only be restored into an empty portfolio. This one holds accounts or history.'] : [] };
       } else {
         const preview = (await this.request('preview_import', { backup: this.importBackup })).preview;
-        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.snapshots);
-        this.importPreview = { ...preview, format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && !nonempty, warnings: nonempty ? ['Replacing a nonempty portfolio requires a verified durable backup and is blocked.'] : [] };
+        const nonempty = Boolean(this.data?.accounts.length || this.data?.positions.length || this.history.holdings);
+        this.importPreview = { ...preview, format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && !nonempty, warnings: nonempty ? ['A backup can only be restored into an empty portfolio. This one holds accounts or history.'] : [] };
       }
     });
   }
@@ -398,7 +398,7 @@ export const portfolio = new class {
         return;
       }
       if (this.demo) {
-        if (this.data?.accounts.length || this.data?.positions.length || this.data?.snapshots.length) throw new Error('Restore is available only for an empty portfolio.');
+        if (this.data?.accounts.length || this.data?.positions.length || this.history.holdings) throw new Error('Restore is available only for an empty portfolio.');
         const result = validateImport(this.importBackup);
         if (!result.data || result.issues.length) throw new Error('The backup is not valid.');
         const state = remapImport(result.data, demoOwner, () => crypto.randomUUID());

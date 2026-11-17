@@ -36,8 +36,8 @@ To undo work that has already landed, push a `git revert` of it the same way. Hi
 
 1. Do the work on your branch as above. Before you open a pull request, merge `origin/main` into it and run the checks.
 2. Run `git push -u origin <branch>`, then open a pull request against `main` with `gh pr create --base main`. Say what changed and how you checked it. Point out anything the release will need:
-   * new files in `supabase/migrations/`;
-   * changes to the Edge function (`supabase/functions`, `src/lib/server`, `src/lib/shared`, `src/lib/domain`);
+   * new files in `db/migrations/`;
+   * changes to `Dockerfile` or `compose.yaml`;
    * new environment variables or secrets.
 3. Answer review comments by pushing more commits to the same branch. Do not merge the pull request yourself.
 4. Once the pull request is merged, remove your worktree and delete your local branch.
@@ -53,28 +53,26 @@ The owner lands a pull request only once its GitHub Actions checks pass, the sam
 Run these before landing or opening a pull request. GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every pull request and every push to `main`, with the desktop browser tests. Pull requests show the result.
 
 * Run `npm run check` and `npm test`. For UI changes, also run `npm run test:e2e`, or at least `npx playwright test --project=desktop` (install the browser once with `npx playwright install chromium`).
-* None of these checks touch a hosted database. SQL tests run the migrations in an in-memory PostgreSQL, and browser tests use the local demo (`PUBLIC_DEMO_MODE=true`).
+* None of these checks touch a real database. SQL tests run the migrations in an in-memory PostgreSQL, and browser tests use the local demo (`PUBLIC_DEMO_MODE=true`).
+* For changes to `Dockerfile`, `compose.yaml`, `db/migrations` or the server's start-up (`src/lib/server/runtime.ts`, `src/hooks.server.ts`), also start the stack once: `docker compose -p portfolio-check --env-file <a scratch env file> up -d --build`, check that `app` becomes healthy and that signing in works, then remove it with `docker compose -p portfolio-check down -v`. Use another port than a running instance's.
 * Node must be 22.17 or newer. Non-interactive shells may not have `node` on the path; on the owner's machine Node is managed by mise (`~/.local/share/mise/installs/node/<version>/bin`).
 
 ## Deploy (owner only)
 
-Deploy only when the owner asks, and only from `main`. Deploying needs the owner's credentials: `.env.deploy.local` in the owner's main checkout and a `wrangler` login to the owner's Cloudflare account. Contributors do not have them.
+Deploy only when the owner asks, and only from `main`. The owner's instance is the Docker Compose project of this repository (`compose.yaml`) on the owner's server. Its `.env` and its database live there, not in this repository, and contributors have no access to them. `README.md` describes the stack, its settings, backups and restores.
 
-1. Deploy a clean commit of `origin/main` that has been pushed and contains everything currently live.
-   * Find the live commit with `npx wrangler pages deployment list --project-name portfolio-tracker --environment production`.
-   * Check it with `git merge-base --is-ancestor <live-commit> HEAD`. If it is not an ancestor, merge it into `main` first.
-   * A deploy ships everything that has landed on `main` since the live commit, including other people's work. List it with `git log --first-parent <live-commit>..HEAD`. If it includes work beyond what the owner asked to deploy, especially migrations, tell the owner and confirm before going on.
-2. Back up first, in a new folder `~/Backups/portfolio-tracker/.env.<topic>-release-<YYYY-MM-DD>/` (folder mode 700, files 600):
-   * the live Edge function: `GET https://api.supabase.com/v1/projects/jbiscjsislapgbunqlfs/functions/portfolio-api` and `…/body`, authenticated with `SUPABASE_ACCESS_TOKEN` from the main checkout's `.env.deploy.local`;
-   * `manifest.json` with the source commit, the previous Edge version and the previous Pages deployment ID;
-   * a portfolio data export whenever the release includes migrations or changes stored data.
-3. Apply new files from `supabase/migrations/` to the hosted project before deploying code that needs them.
-4. Deploy the Edge function from the repository root: `SUPABASE_ACCESS_TOKEN=… npx -y supabase@3.1.0 functions deploy portfolio-api --project-ref jbiscjsislapgbunqlfs --yes`.
-5. Deploy Pages. Rebuild immediately before deploying, because e2e runs overwrite `build/` with a demo-mode build.
-   * Use a `.env` with `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`, `PUBLIC_SUPABASE_REGION=eu-west-1` (the database's region) and `PUBLIC_DEMO_MODE=false`. Copy it from the main checkout and delete the copy afterwards.
-   * Run `npm run build && npx wrangler pages deploy build --project-name portfolio-tracker --branch main --commit-hash $(git rev-parse HEAD)`.
-6. Verify, and record the result in the backup folder:
-   * the production Pages deployment shows the deployed commit;
-   * the Edge function version went up, is `ACTIVE` and still has `verify_jwt=false`;
-   * an unauthenticated `POST` to `/functions/v1/portfolio-api` returns 401.
-7. To roll back, redeploy the previous commit: both the Edge function and Pages.
+1. Deploy a commit of `origin/main` that has been pushed.
+   * A deploy ships everything that has landed on `main` since the running commit, including other people's work. List it with `git log --first-parent <running-commit>..HEAD`. If it includes work beyond what the owner asked to deploy, especially migrations, tell the owner and confirm before going on.
+2. Back up first, in a new folder `~/Backups/portfolio-tracker/<topic>-release-<YYYY-MM-DD>/` (folder mode 700, files 600):
+   * the database: `docker compose exec -T db pg_dump -U portfolio -d portfolio --format=custom > portfolio.dump`;
+   * `manifest.json` with the commit that was running and the commit being deployed.
+3. On the server, check out the commit and run `docker compose up -d --build`. The app applies new files from `db/migrations/` when it starts. If the server deploys through a platform such as Coolify, start the deployment of that commit there instead.
+4. Verify, and record the result in the backup folder:
+   * `docker compose ps` shows `app` as healthy, and its log shows no failed migration;
+   * `GET /healthz` returns 204;
+   * an unauthenticated `POST` to `/api` with `{"action":"read"}` returns 401.
+5. To roll back, deploy the previous commit the same way. Migrations are not reversed: if the release added one, restore the dump from step 2 into a new database volume, as `README.md` describes.
+
+### The earlier hosted deployment
+
+The app used to run on Supabase and Cloudflare Pages for several invited users. Commit `76b256f` is the last one on `main` that can be deployed there; everything after it is the single-user server. Until the owner has moved their portfolio to their own instance, that deployment keeps running as it is. Its release steps are in this file at that commit: `git show 76b256f:AGENTS.md`. Do not deploy `main` to it, and ask the owner before changing anything there.

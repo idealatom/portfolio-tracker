@@ -152,6 +152,30 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect((await database.query<{ count: number }>('select count(*)::int count from sessions')).rows[0].count).toBe(0);
   });
 
+  it('restores a backup into a portfolio that has only recorded its own emptiness, and into no other', async () => {
+    // A new instance a minute after its first start: the schedule has saved one snapshot of an empty portfolio.
+    const fresh = await (await call({ action: 'read' }, second)).json();
+    const emptyDay = createSnapshot(fresh.state, { id: crypto.randomUUID(), ownerId: second, timestamp: new Date().toISOString(), reason: 'daily', idempotencyKey: 'daily:first', detailed: true });
+    await database.query('select commit_portfolio($1,$2,$3,$4::jsonb,$5::jsonb,$6)', [second, fresh.version, 'daily:first', JSON.stringify(fresh.state), JSON.stringify(emptyDay), 'daily']);
+    const started = await (await call({ action: 'read' }, second)).json();
+    expect(started.history).toEqual({ snapshots: true, holdings: false });
+    const backup = JSON.parse((await (await call({ action: 'export_json' })).json()).backup);
+    const restored = await call({ action: 'import_json', backup, expectedVersion: started.version, idempotencyKey: 'restore-into-new' }, second);
+    expect(restored.status, JSON.stringify(await restored.clone().json())).toBe(200);
+    const state = (await restored.json()).state;
+    expect(state.accounts).toHaveLength(backup.accounts.length);
+    expect(state.positions).toHaveLength(backup.positions.length);
+    // The restored history replaces the snapshot of the empty portfolio and starts where the backup's did.
+    const saved = await history(second) as unknown as { id: string; timestamp: string }[];
+    expect(saved).toHaveLength(backup.snapshots.length);
+    expect(saved.some(snapshot => snapshot.id === emptyDay.id)).toBe(false);
+    expect(state.settings.observationStartedAt).toBe(saved[0].timestamp);
+    // What it now holds is not replaced by another restore.
+    const again = await call({ action: 'import_json', backup, expectedVersion: (await (await call({ action: 'read' }, second)).json()).version, idempotencyKey: 'restore-again' }, second);
+    expect(again.status).toBe(409);
+    expect((await again.json()).error.code).toBe('PORTFOLIO_NOT_EMPTY');
+  });
+
   it('offers approved public metadata to an empty portfolio without exposing another portfolio\'s restored metadata', async () => {
     const instrument = { id: 'native:1', assetType: 'crypto', name: 'Ether', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1', provider: null, providerId: null, exchange: null, isin: null, chainId: '1', contractAddress: null, native: true, iconUrl: null };
     await database.query('select store_quotes($1,$2)', ['[]', JSON.stringify([instrument])]);

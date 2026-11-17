@@ -21,6 +21,8 @@ export async function serve(request: Request): Promise<Response> {
 }
 
 async function start(): Promise<PortfolioHandler | null> {
+  // In development the settings live in .env; a deployed server gets them from its environment.
+  if (!process.env.DATABASE_URL) try { process.loadEnvFile(); } catch { /* No .env file: the environment is all there is. */ }
   const env = process.env;
   if (!env.DATABASE_URL) {
     console.warn('DATABASE_URL is not set: the API is off and only the local demo works.');

@@ -1,10 +1,10 @@
 # Portfolio Tracker
 
-A private, English-only portfolio tracker built with SvelteKit, Supabase PostgreSQL/Auth/Edge Functions, and Cloudflare Pages. It tracks confirmed balances and observations. Per-position ROI is shown when an entry price is recorded; portfolio-level returns and tax accounting are not tracked.
+A private, single-user portfolio tracker that you host yourself. It is one small server (SvelteKit on Node) with a PostgreSQL database, started with Docker Compose. One password opens it from any of your devices, and they all show the same portfolio. To give someone else a portfolio, they run an instance of their own.
 
-The configured deployment is live at https://portfolio-tracker-2mw.pages.dev with Google-only sign-in, an activated operator, invitations, both supplied EVM wallets and automatic DeBank refresh. Hosted acceptance and measured limits are recorded in `docs/supabase-report.md`. DeBank can return incomplete visible details. Stock and ETF quotes refresh hourly from Yahoo Finance; DeBank wallet tokens are priced hourly by DefiLlama; other assets use manual prices.
+It tracks confirmed balances and observations. Per-position ROI is shown when an entry price is recorded; portfolio-level returns and tax accounting are not tracked. Stock and ETF quotes refresh hourly from Yahoo Finance; DeBank wallet tokens are priced hourly by DefiLlama; other assets use manual prices.
 
-Source: https://github.com/idealatom/portfolio-tracker (private). DeBank imports require a completed update with a reported source age below five minutes; stale or unknown-age responses keep the previous balances. The shared 420-second browser budget renews daily at 00:00 UTC. It is an application allowance within Cloudflare Free's 600 seconds/day, not a monthly limit.
+Source: https://github.com/idealatom/portfolio-tracker (private).
 
 ## Run locally
 
@@ -12,18 +12,20 @@ Use Node 22.17 or newer.
 
 ```sh
 npm ci
-npm run dev
-```
-
-Without configuration, the application displays a connection setup screen. To exercise the application with an explicitly local, empty demo workspace:
-
-```sh
 PUBLIC_DEMO_MODE=true npm run dev
 ```
 
-Demo mode is restricted to `localhost` and `127.0.0.1`. Its data is isolated in the current browser session; it does not represent a cloud portfolio or cross-device persistence. It uses the same mutation validation and decimal calculations as the server.
+This is the demo: an empty workspace that lives in the browser tab and needs no server or database. It is restricted to `localhost` and `127.0.0.1`, and uses the same mutation validation and decimal calculations as the server. For a realistic sample portfolio, run `node scripts/demo-seed.ts > demo.json` and store the file's contents as `sessionStorage['portfolio-demo']` in the demo tab, then reload.
 
-The demo starts empty. For a realistic sample portfolio, run `node scripts/demo-seed.ts > demo.json` and store the file's contents as `sessionStorage['portfolio-demo']` in the demo tab, then reload.
+To develop against a real database, start a PostgreSQL and name it in `.env`:
+
+```sh
+docker run -d --name portfolio-dev-db -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5432:5432 postgres:17-alpine
+printf 'DATABASE_URL=postgres://postgres:dev@127.0.0.1:5432/postgres\nPORTFOLIO_PASSWORD=a-long-development-password\n' > .env
+npm run dev
+```
+
+The server applies the migrations in `db/migrations` when it starts. Without `DATABASE_URL` the API answers that it is not configured and only the demo works.
 
 ## Contributing
 
@@ -39,9 +41,7 @@ npx playwright install chromium firefox webkit
 npm run test:e2e
 ```
 
-SQL tests execute the real migration in an isolated in-memory PostgreSQL instance with test-only Auth claims. They never connect to a development or production database. Browser tests use the local demo. Hosted OAuth, concurrent sessions, Cron and Edge runtime checks require a configured Supabase project.
-
-`scripts/supabase-smoke.mjs` is a separate, opt-in hosted check for the explicitly identified deployment. It creates two disposable Auth users, verifies real persistence, tenant isolation and concurrent edits, then removes only its marked test records. `--daily-cron` also makes one populated test portfolio eligible for the existing Cron job and waits up to seven minutes for a detailed USD 100.25 daily snapshot; it never invokes or reschedules Cron itself. This mode requires the active five-minute job, UTC time between 00:10 and 23:52, and no other active profile awaiting its first dispatch. Normal shared FX refresh may run; FX unavailability is reported separately from daily-snapshot success. Cleanup disables the marked profile and waits up to two minutes for an existing refresh lease before removing test data. `--large-export` uses one disposable user and a capacity-limited annual-history fixture; `--position-limit` uses one user with 200 current positions and one detailed snapshot, then measures a real Edge mutation that recalculates the exact portfolio total. `--check-large-fixture` and `--check-position-fixture` validate the corresponding fixtures entirely offline. Hosted modes require password authentication for temporary test accounts; they do not verify Google OAuth. Run hosted modes only with `RUN_HOSTED_SMOKE=1` and the public configuration plus management token in the environment. See `docs/supabase-report.md` for completed runs and remaining provider checks.
+Database tests apply the real migrations, with the server's own migration runner, to an isolated in-memory PostgreSQL. They never connect to a development or production database. Browser tests use the local demo.
 
 ## Application
 
@@ -51,16 +51,16 @@ SQL tests execute the real migration in an isolated in-memory PostgreSQL instanc
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
 - Private manual instrument metadata including exchange, quote currency, chain and full checksum contract address.
 - Shared FX, conservative DeBank parsing, bounded background refresh, persisted quota/lease controls and failure retention.
-- Owner-isolated Google sign-in and single-use operator-issued invitations.
+- One password for the instance, a session cookie per browser, and personal access tokens for AI agents.
 - JSON backup/validated empty-portfolio restore and CSV export/selected-row append after preview.
 
-Listed stocks and ETFs use Yahoo Finance quotes. DeBank wallets report what is held (tokens, networks, contracts, amounts, DeFi breakdowns); each token is then priced from the free DefiLlama coins API by chain and contract address, so the same token has one price in every wallet. See [DeBank amounts, market prices](#debank-amounts-market-prices). Manual prices are fully supported. Cash never accepts a private FX override. DeBank import has an operator-controlled readiness gate; successful HTML retrieval alone does not enable it.
+Listed stocks and ETFs use Yahoo Finance quotes. DeBank wallets report what is held (tokens, networks, contracts, amounts, DeFi breakdowns); each token is then priced from the free DefiLlama coins API by chain and contract address, so the same token has one price in every wallet. See [DeBank amounts, market prices](#debank-amounts-market-prices). Manual prices are fully supported. Cash never accepts a private FX override. DeBank wallets sync only when the server has a browser to read DeBank with: see [The browser for DeBank](#the-browser-for-debank).
 
-The verified-instrument selector exposes the small, service-managed public catalog even before a user owns an instrument. There is no fabricated catalog or price-feed seed: an approved source populates public metadata through the service-only `store_quotes` RPC after its identity and usage rights are checked. Until then the selector is empty and users can enter private manual instrument metadata. Metadata availability alone does not imply an automatic quote. Restored private metadata remains visible only to its owner.
+The verified-instrument selector shows the instruments that the price sources have supplied so far. There is no fabricated catalog or price-feed seed: an instrument appears once a source has priced it. Until then you can enter manual instrument metadata. Metadata availability alone does not imply an automatic quote. Instruments that came with a restored backup stay with the portfolio and never become market quotes.
 
 ## DeBank amounts, market prices
 
-A DeBank sync (daily, or **Sync DeBank**) records amounts only. Use **Pause sync** in Accounts to skip balance checks for a wallet while keeping its last recorded holdings and market pricing. Resume when you want it checked again. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly per owner, and a sync fetches fresh prices for the wallet it reads.
+A DeBank sync (daily, or **Sync DeBank**) records amounts only. Use **Pause sync** in Accounts to skip balance checks for a wallet while keeping its last recorded holdings and market pricing. Resume when you want it checked again. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly, and a sync fetches fresh prices for the wallet it reads.
 
 - **Shared instruments.** A priced token becomes the shared instrument `defillama:<chain id>:<contract | native>`. Native coins use DefiLlama's CoinGecko key (ETH on L2s as `coingecko:ethereum`, HYPE as `coingecko:hyperliquid`).
 - **Fallbacks.** A token DefiLlama does not price, prices with a confidence below 0.9, or values more than 20% away from DeBank's own value (for holdings of at least $25) keeps DeBank's value from the last sync and is labelled as such. A mismatch is reported on the wallet as `price mismatch`. Net DeFi positions without a token breakdown keep DeBank's value.
@@ -68,7 +68,7 @@ A DeBank sync (daily, or **Sync DeBank**) records amounts only. Use **Pause sync
 - **Availability.** Wallet tokens are available; DeFi rows that DeBank labels Locked or Vesting are locked without a date.
 - **Change column.** Every stored market quote (crypto and stocks) adds an hourly point to `price_history`. Each newly held instrument also loads its recent history once: DefiLlama tokens 30 days every four hours plus the last 7 days hourly, Yahoo tickers about a month of hourly bars. Market-priced positions compare against that history, a foreign-currency quote converted at today's rate so the change is the asset's own price move; other positions compare saved daily snapshots, using one price per asset. Points older than 35 days thin to one per day. The column loads its history with one `position_history` request, started alongside the portfolio and shared by every view for ten minutes: the daily detailed snapshots of the period with only the fields that price a holding (about 0.3 MB for 30 days instead of 2.7 MB), plus market prices.
 
-The DefiLlama terms grant a personal, non-commercial licence and prohibit republishing its data without permission. The owner accepted this for a private app shared with invited users (decision of 2026-11-14).
+The DefiLlama terms grant a personal, non-commercial licence and prohibit republishing its data without permission. Whoever runs an instance uses that data under those terms, for their own portfolio.
 
 ## Entry price, exit commissions and availability
 
@@ -82,7 +82,7 @@ Manual positions of every asset type support **Available**, **Locked until a dat
 
 Overview includes an availability chart and a list of locked holdings, sorted by unlock date with days remaining. Undated locks remain in the list as unknown-date locks. The chart uses independent positive asset balances, excludes liabilities, and labels account totals without lock details as **Unknown availability**. Asset lists show padlock icons and support combined asset-type and availability filters. Every column of the asset table sorts, the asset name too. The gear beside the table chooses which columns show (Asset and Value always do); the choice is saved in the browser and applies to the overview, the Assets page and account dialogs. An outdated market price or DeBank amount shows as a clock beside that figure, with the reason in its tooltip, or beside the value when that column is hidden.
 
-JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted. Apply migrations through `20261027011000_private_instrument_constraints.sql` before deploying the updated API and UI. Local tests do not apply migrations to a hosted database.
+JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted.
 
 ## Track a Bitcoin wallet
 
@@ -92,59 +92,111 @@ The sync checks both receive and change addresses under the account key. It stop
 
 **Sync Bitcoin** checks the wallet now. The existing dispatcher checks due wallets daily, and DefiLlama quotes revalue BTC hourly. Bitcoin contributes one position per account, using the exact confirmed amount within the scanned range. An unsuccessful or incomplete scan keeps the previous balance. Before the first successful scan its balance is unknown.
 
-The account key stays in your portfolio and its JSON backups. The server derives addresses and queries the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress) at Blockstream. An operator can optionally set `BITCOIN_ESPLORA_URL` to the base URL of their own mainnet Esplora instance. Apply the Bitcoin wallet migration before running the updated Edge function and UI.
+The account key stays in your portfolio and its JSON backups. The server derives addresses and queries the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress) at Blockstream. Set `BITCOIN_ESPLORA_URL` to the base URL of your own mainnet Esplora instance to query that instead.
 
-## Connect a fresh Supabase project
+## Self-host with Docker Compose
 
-Create a Free project. Before applying the migration, confirm that the target is the intended new project and contains no valuable existing data. The initial migration is not a reset/repair procedure for an existing database. Do not delete or recreate a database to recover from an error.
+You need a machine with Docker and Compose v2.
 
-1. Apply all `supabase/migrations/*.sql` files in version order using the project SQL editor or an authenticated Supabase CLI linked to that exact new project.
-2. Enable Google OAuth in Supabase Auth. Configure the Google callback using the URI supplied by Supabase. Set the app Site URL and allowed redirect URL to your final Pages domain and `/auth/callback`; allow localhost only for development.
-3. Copy `.env.example` to `.env` and set `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_ANON_KEY` (the public/publishable key). Keep `PUBLIC_DEMO_MODE=false` in deployed builds.
-4. Set Edge secrets: `APP_ORIGIN` to the final HTTPS app origin, `CRON_SECRET` to a cryptographically random server-only value, and, when ready, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_BROWSER_TOKEN`, `DEBANK_IMPORT_VERIFIED`. Hosted functions receive `SUPABASE_URL` and key dictionaries: this function selects the `default` entries from `SUPABASE_PUBLISHABLE_KEYS` and `SUPABASE_SECRET_KEYS`, falling back to `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` when modern defaults are absent. Malformed dictionaries fail initialization without displaying their contents. The frontend's existing `PUBLIC_SUPABASE_ANON_KEY` setting accepts a publishable key or legacy anon key. Never put a secret/service-role key, Cron secret or Cloudflare token into `PUBLIC_*` variables or the frontend. See [Supabase key migration](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys) and [function environment variables](https://supabase.com/docs/guides/functions/secrets).
+```sh
+cp .env.example .env
+# In .env, set PORTFOLIO_PASSWORD (12 characters or more), POSTGRES_PASSWORD and APP_ORIGIN.
+docker compose up -d --build
+```
 
-5. Deploy `supabase/functions/portfolio-api` using its `deno.json` import map. The function performs its own verified user authentication and separate scheduler authentication; `verify_jwt=false` in `supabase/config.toml` is required for the scheduler path, not an authorization bypass.
-6. Sign in once with the operator Google account, then activate that exact Auth user UUID from the protected SQL editor. The bootstrap RPC requires a service claim, which this trusted administrative transaction sets locally and clears on commit:
+Open the address in `APP_ORIGIN` (by default http://localhost:3000) and sign in with the password. Three containers run:
 
-   ```sql
-   begin;
-   set local request.jwt.claims = '{"role":"service_role"}';
-   select public.bootstrap_operator('<auth-user-uuid>'::uuid);
-   commit;
-   ```
+- `db`: PostgreSQL 17, with its data in the `portfolio-db` volume. Only the app connects to it.
+- `app`: the server. It serves the pages, the API and the MCP endpoint, applies new database migrations when it starts, and refreshes prices and wallets on a five-minute schedule.
+- `browser`: a headless Chrome that reads DeBank wallet pages. See [The browser for DeBank](#the-browser-for-debank).
 
-   This only bootstraps the first operator. The normal UI never accepts an operator role from user metadata.
-7. Configure the Vault-backed Cron template supplied in `supabase/cron.sql`. Verify a real scheduled invocation, daily snapshot, bounded retries and a second independent user's isolation before inviting others.
+### Reach it from your other devices
 
-Opaque `sb_secret_*` keys authenticate server RPCs through `apikey` only; legacy service-role JWTs retain their bearer header. User requests always supply their separate session JWT in `Authorization`, verified through Supabase Auth with the public key on `apikey`. An API key alone does not create a user session. See [Supabase authorization headers](https://supabase.com/docs/guides/functions/auth-headers).
+The app is published on `127.0.0.1` only. To open it from a phone or another computer:
 
-Supabase Free can pause inactive projects and does not include automatic database backups/PITR. Export privately and arrange durable independent backup and restore verification appropriate to your data. The application blocks replacement of a nonempty portfolio until that protective workflow exists; it does not silently clear data.
+- Put it behind HTTPS: a reverse proxy on the same machine (Caddy, Traefik, nginx) that forwards your domain to `127.0.0.1:3000`. A platform such as Coolify does this for a Compose project and manages the certificate: give the `app` service your domain and port 3000.
+- Set `APP_ORIGIN` to exactly the address you open, for example `https://portfolio.example.com`, and run `docker compose up -d` again. The server refuses requests from any other origin, and marks its session cookie secure when the address is HTTPS.
+- Or keep it off the public internet and reach it over a private network such as Tailscale or WireGuard.
 
-## Cloudflare Pages
+### The password and sessions
 
-The authorized project is `portfolio-tracker`, with production branch `main` and domain [portfolio-tracker-2mw.pages.dev](https://portfolio-tracker-2mw.pages.dev). It serves only the static `build` directory. Rebuild after changing public Supabase configuration. The generated `index.html` uses Cloudflare Pages' built-in SPA fallback for direct navigation and OAuth callback reloads; do not add a wildcard rewrite to an `.html` file, because Pages canonicalizes those paths. The content security policy is generated with hashes for Svelte's bootstrap script; response headers disallow framing.
+- `PORTFOLIO_PASSWORD` is the only way in from a browser. There are no user accounts, sign-ups or invitations.
+- After sign-in the browser holds a session cookie that scripts cannot read. It lasts 90 days from its last use, so your phone and your computer each sign in once.
+- Five wrong passwords in a row pause sign-in for 30 seconds; each further one doubles the pause, up to 15 minutes.
+- **Settings → Sign out everywhere** ends every session. Changing `PORTFOLIO_PASSWORD` and restarting the app does the same.
+- AI agents do not use the password: see [AI agents (MCP)](#ai-agents-mcp).
 
-Cloudflare account and Browser Run checks are recorded in `docs/cloudflare-report.md`. Credentials are never stored in source. Live HTML captures are temporary private diagnostic files and are not committed as fixtures.
+### Update
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+Back up first. New files in `db/migrations` are applied when the app starts, each in a transaction with its ledger row, so an interrupted update can run again. A migration file that changed after it was applied stops the server instead of leaving the schema in an unknown state.
+
+### Back up and restore
+
+The portfolio is the `portfolio-db` volume; the server keeps nothing else. Take a dump of the whole database, agent tokens and price history included:
+
+```sh
+docker compose exec -T db pg_dump -U portfolio -d portfolio --format=custom > portfolio.dump
+```
+
+Restore it into a new instance before its app starts:
+
+```sh
+docker compose up -d db
+docker compose exec -T db pg_restore -U portfolio -d portfolio --clean --if-exists --single-transaction < portfolio.dump
+docker compose up -d
+```
+
+Keep `.env` with the dump: sessions are tied to the password. Store both somewhere private and off the machine.
+
+**Settings → Backup & import → Download JSON** saves the portfolio and its history as one file, which another instance restores from the same screen. It carries no agent tokens and no market price history; the server loads recent price history again by itself.
+
+### Move a portfolio from the earlier hosted version
+
+1. In the hosted app, open **Settings → Backup & import → Download JSON**.
+2. Start your own instance and sign in. Its portfolio is empty.
+3. Under **Settings → Backup & import**, choose the file, preview it and confirm. A backup is restored only into a portfolio that holds no accounts and never held any.
+4. Create new tokens under **Settings → AI agents** and reconnect your agents to the new address. The old tokens stay with the hosted instance.
+
+## The browser for DeBank
+
+DeBank has no free API for a wallet's holdings, so the server opens the wallet's DeBank page in a real browser and reads what it shows. `DEBANK_RENDERER` chooses the browser:
+
+| `DEBANK_RENDERER` | Browser | Limits |
+|---|---|---|
+| unset or `chrome` | The Chrome that runs next to the app, at `BROWSER_URL` (in Compose: `http://browser:9222`) | None of its own: any number of wallets may sync |
+| `cloudflare` | Cloudflare Browser Rendering, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_BROWSER_TOKEN` | Ten syncing wallets and 420 browser seconds a day, within the free plan's ten minutes |
+| `off` | None | Wallets are confirmed by hand |
+
+When `DEBANK_RENDERER` is unset, the server uses its own Chrome if `BROWSER_URL` is set, then Cloudflare if its credentials are, and otherwise syncs no wallets. **Settings → Server** shows which browser is in use and how much browser time today's syncs took.
+
+- Each wallet is read automatically once a day, one wallet per scheduled run, and at any time with **Sync DeBank**. A read takes about 20 seconds.
+- The app accepts a page only when DeBank reports its data as less than five minutes old. DeBank refreshes a profile when it is opened after a while, so the daily read gets fresh data. A profile opened again within a few minutes still shows its earlier data: the sync then reports stale source data and keeps the previous balances.
+- The server's own Chrome opens each page in a browser context of its own and discards it. Compose limits the container to 1.5 GB of memory. Nothing of it is published outside the Compose network.
+- If DeBank turns away your server's address, switch to Cloudflare with the settings above. Nothing else changes.
+- Without EVM wallets the `browser` service sits idle. Remove it from `compose.yaml`, or set `DEBANK_RENDERER=off`, to do without it.
 
 ## AI agents (MCP)
 
-Each user can connect their own AI agent (Claude, ChatGPT, Cursor, Claude Code or any other MCP client) under **Settings → AI agents**. Creating a token shows, once:
+Connect your AI agent (Claude, ChatGPT, Cursor, Claude Code or any other MCP client) under **Settings → AI agents**. Creating a token shows, once:
 
-- a connector URL with the token in it, `https://<project>.supabase.co/functions/v1/portfolio-api/mcp/ptk_…?forceFunctionRegion=<region>`, for apps that accept only a server URL;
-- the server URL `…/portfolio-api/mcp` and the token, for clients that send `Authorization: Bearer ptk_…` (preferred where supported: a URL can end up in logs), with a ready Claude Code command and JSON config.
+- a connector URL with the token in it, `https://<your address>/mcp/ptk_…`, for apps that accept only a server URL;
+- the server URL `https://<your address>/mcp` and the token, for clients that send `Authorization: Bearer ptk_…` (preferred where supported: a URL can end up in logs), with a ready Claude Code command and JSON config.
 
-A token is **Read and edit** or **Read only**, up to 10 per user. Only its SHA-256 hash is stored; revoking deletes it and the agent loses access at once, as it does when the owner's profile is deactivated. Tokens cannot manage tokens, issue invitations or restore backups.
-
-With `PUBLIC_SUPABASE_REGION` set to the database's region, the web app and these URLs run the function next to the database. Without it the function runs near the caller and each of its database calls crosses to the database's region: from Bangkok to `eu-west-1`, a save took 5–13 s instead of 1–2 s.
+A token is **Read and edit** or **Read only**, up to 10 at a time. Only its SHA-256 hash is stored; revoking deletes it and the agent loses access at once. Tokens cannot manage tokens, end sessions or restore backups. An agent that runs outside your network, such as a chat app's connector, has to be able to reach the address: the MCP endpoint needs the instance to be on the internet, behind HTTPS.
 
 The endpoint speaks MCP over Streamable HTTP, statelessly, in both protocol eras: 2026-07-28 (per-request `_meta`, `server/discover`) and the `initialize` handshake of 2025-03-26 through 2025-11-25. Tools: `get_portfolio`, `get_history`, `find_instruments`, `export_portfolio` (read), and `save_account`, `archive_account`, `save_position`, `close_position`, `confirm_positions`, `refresh_prices`, `update_settings`, `import_positions_csv` (edit). Changes run the same server actions as the web app, with the same validation, snapshots and version checks; tools take only the fields that change. Apply `20261114120000_agent_tokens.sql` before deploying the API that serves it.
 
 ## Operating limits and recovery
 
-Initial caps are 10 activated users, plus up to 10 wallets with DeBank sync enabled and 200 open manual positions per user. Manual, paused and archived wallets do not use a DeBank sync slot. Browser execution is serialized with a daily application budget; this budget does not measure unrelated consumers of the same Cloudflare account. The operator view reports measured database usage and warnings. Unlimited multi-year detailed history is not promised by the free tier.
+A portfolio holds up to 200 open manual positions, 10 active Bitcoin wallets and 10 agent tokens. How many wallets sync with DeBank depends on the browser that reads it: see [The browser for DeBank](#the-browser-for-debank). Manual, paused and archived wallets never count. Browser reads run one at a time. History grows with the database on your own disk, and **Settings → Server** shows its size.
 
-No import changes global quotes. JSON restore remaps ownership/IDs and requires an empty target. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
+No import changes market quotes. JSON restore remaps record IDs and requires an empty target. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
 
 ## Code map
 
-`src/lib/domain` contains calculations, identity, validation and transfer formats; `src/lib/shared/operations.ts` owns pure mutations; `src/lib/server` contains authenticated orchestration and provider adapters; `src/lib/client` owns session state; `supabase/migrations` owns transactional persistence and RLS. `docs/` keeps the original specification and the hosted Supabase, Cloudflare, database and integration reports; completed implementation plans live in Git history.
+`src/lib/domain` contains calculations, identity, validation and transfer formats; `src/lib/shared/operations.ts` owns pure mutations; `src/lib/server` contains the request handler (`api.ts`), the database layer and migration runner (`database.ts`), the process start-up and schedule (`runtime.ts`), the browser that reads DeBank (`renderer.ts`) and the price and wallet sources; `src/lib/client` owns the browser's state; `db/migrations` owns transactional persistence. `docs/` keeps the original specification and reports from the earlier hosted version; completed implementation plans live in Git history.

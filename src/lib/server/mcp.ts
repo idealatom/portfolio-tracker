@@ -5,7 +5,7 @@ import { readBoundedText } from './http.ts';
  *
  * It speaks both eras of the protocol on one endpoint: modern requests (2026-07-28) carry their version in `_meta` and
  * are served statelessly; legacy clients (2025-03-26 through 2025-11-25) open with `initialize`. No sessions are kept
- * in either era, and every response is a single JSON body, so the endpoint fits a stateless Edge function.
+ * in either era, and every response is a single JSON body, so the endpoint keeps no state between requests.
  */
 
 export const MODERN_VERSIONS = ['2026-07-28'];

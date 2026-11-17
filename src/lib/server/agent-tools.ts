@@ -520,7 +520,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'EVM wallets only: "detailed" values each position, "account_total" uses one total.' },
-        sync: { type: 'string', enum: ['manual', 'debank'], description: 'EVM wallets only: "debank" imports holdings automatically, if the operator enabled it.' },
+        sync: { type: 'string', enum: ['manual', 'debank'], description: 'EVM wallets only: "debank" imports holdings automatically, if this server has a browser for it.' },
         syncPaused: { type: 'boolean', description: 'For DeBank wallets: true pauses balance checks and frees a slot, false resumes. Existing holdings stay in the portfolio.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }

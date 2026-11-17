@@ -71,7 +71,7 @@ describe('authenticated portfolio endpoint', () => {
     expect(writes).toHaveLength(0);
   });
 
-  it('rejects automatic DeBank mode before the operator verification gate passes', async () => {
+  it('rejects automatic DeBank mode on a server without a browser for it', async () => {
     const { call, writes } = harness();
     expect((await call({ action: 'save_account', account: { ...account(), kind: 'evm', address: '0x' + '1'.repeat(40), source: 'debank' }, expectedVersion: 0, idempotencyKey: 'gate-1' })).status).toBe(409);
     expect(writes).toHaveLength(0);

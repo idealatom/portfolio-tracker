@@ -1,3 +1,5 @@
+> **Historical.** Written for the hosted, multi-user version that ran on Supabase and Cloudflare until November 2026. The app is now a single-user server (see the README); invitations, the operator, row-level security and the hosted limits described here no longer exist.
+
 # Integration implementation and verification
 
 ## Server boundary

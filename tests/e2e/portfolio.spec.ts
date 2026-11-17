@@ -435,7 +435,7 @@ test('export is downloadable and JSON replacement of a populated portfolio is bl
   expect(filePath).toBeTruthy();
   await page.getByLabel('JSON backup or CSV positions').setInputFiles(filePath!);
   await page.getByRole('button', { name: 'Preview import', exact: true }).click();
-  await expect(page.getByText(/Replacing a nonempty portfolio requires/).first()).toBeVisible();
+  await expect(page.getByText(/A backup can only be restored into an empty portfolio/).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm import', exact: true })).toHaveCount(0);
 });
 

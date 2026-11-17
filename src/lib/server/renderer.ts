@@ -11,11 +11,11 @@ export type Rendered =
 
 /**
  * Something that opens a page in a real browser. DeBank has no API for a wallet's holdings, so its page is read the
- * way a visitor's browser shows it. Which browser does that is the operator's choice.
+ * way a visitor's browser shows it. Which browser does that is chosen by whoever runs the server.
  */
 export interface PageRenderer {
   readonly name: 'chrome' | 'cloudflare';
-  /** Browser seconds a day this renderer may spend, or null when the browser is the operator's own. */
+  /** Browser seconds a day this renderer may spend, or null when the browser is the server's own. */
   readonly dailyLimitSeconds: number | null;
   /** How many wallets may sync through it, or null for as many as wanted. */
   readonly walletLimit: number | null;
@@ -76,7 +76,7 @@ interface ChromeOptions {
 }
 
 /**
- * A headless Chrome of the operator's own, driven over the DevTools protocol: the `browser` service of the Compose
+ * A headless Chrome that runs next to the server, driven over the DevTools protocol: the `browser` service of the Compose
  * file, or any Chrome started with a remote debugging port. Nothing is metered, so no daily allowance applies and any
  * number of wallets may sync. Each page opens in a browser context of its own that is discarded afterwards.
  */
@@ -197,7 +197,7 @@ const withTimeout = <T>(work: Promise<T>, milliseconds: number): Promise<T> => n
 
 /**
  * The renderer the environment asks for. `DEBANK_RENDERER` names one (`chrome`, `cloudflare` or `off`); without it
- * the operator's own Chrome is used when `BROWSER_URL` is set, then Cloudflare when its credentials are.
+ * the server's own Chrome is used when `BROWSER_URL` is set, then Cloudflare when its credentials are.
  */
 export function rendererFromEnv(env: Record<string, string | undefined>): PageRenderer | null {
   const chrome = env.BROWSER_URL ? () => chromeRenderer({ endpoint: env.BROWSER_URL! }) : null;

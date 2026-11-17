@@ -31,7 +31,7 @@ describe('the browser a server reads wallets with', () => {
     // Nine attempts of 45 seconds use 405 of a metered browser's 420 seconds.
     for (let index = 1; index <= 9; index++) expect(await reserve(wallet(index).id, 420)).toMatchObject({ status: 'acquired', remainingSeconds: 420 - 45 * index });
     expect(await reserve(wallet(10).id, 420)).toMatchObject({ status: 'deferred', reason: 'daily_budget' });
-    // The operator's own browser has none: the same wallet is read, and the next ones after it.
+    // The server's own browser has none: the same wallet is read, and the next ones after it.
     for (let index = 10; index <= 14; index++) expect(await reserve(wallet(index).id, null)).toEqual(expect.objectContaining({ status: 'acquired', remainingSeconds: null }));
     const status = (await db.query<{ status: { browser: { chargedSeconds: number; syncs: number } } }>('select get_system_status() status')).rows[0].status;
     expect(status.browser).toMatchObject({ chargedSeconds: 630, syncs: 14 });

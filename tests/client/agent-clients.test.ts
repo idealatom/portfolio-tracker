@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { agentClients } from '../../src/lib/components/agent-clients.ts';
 
 const token = `ptk_${'a'.repeat(64)}`;
-const url = 'https://project.supabase.co/functions/v1/portfolio-api/mcp';
+const url = 'https://portfolio.example/mcp';
 const connection = { url, urlWithToken: `${url}/${token}`, token };
 
 describe('assistant connection instructions', () => {

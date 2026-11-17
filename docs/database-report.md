@@ -1,3 +1,5 @@
+> **Historical.** Written for the hosted, multi-user version that ran on Supabase and Cloudflare until November 2026. The app is now a single-user server (see the README); invitations, the operator, row-level security and the hosted limits described here no longer exist.
+
 # Database implementation and RPC contract
 
 Apply every SQL file in `supabase/migrations` in version order. Initial migration `20261009061126_portfolio_initial.sql` creates application tables and functions; additive migration `20261009085356_bounded_snapshot_items.sql` adds bounded history reads. Both are installed on Supabase project `jbiscjsislapgbunqlfs`, which was verified empty before initialization; no pre-existing user data was replaced or reset. Database tests execute the migrations against fresh, memory-only PGlite PostgreSQL instances with test-only Supabase Auth roles and claims. Hosted evidence is recorded in `docs/supabase-report.md`.
