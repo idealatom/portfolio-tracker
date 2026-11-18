@@ -6,7 +6,7 @@ import { DEBANK_SYNC_LIMIT } from '../domain/accounts.ts';
 import { readBoundedText, retryAfter } from './http.ts';
 
 /** The page as a browser shows it after its scripts ran, or why there is none. */
-export type Rendered =
+type Rendered =
   | { html: string; finalUrl: string | null; browserMs: number | null }
   | { error: { kind: 'rate_limited' | 'timeout' | 'blocked' | 'invalid'; code: string }; retryAfter?: string | null; browserMs: number | null };
 

@@ -7,7 +7,7 @@ export class RequestError extends Error {
 }
 
 /** How wallets sync with DeBank on this server: `walletLimit` is how many may, or null when the browser that reads DeBank is not metered. */
-export interface DeBankSync { walletLimit: number | null }
+interface DeBankSync { walletLimit: number | null }
 const walletLimitMessage = (limit: number) => `Up to ${limit} wallets can sync with DeBank. Pause sync on another wallet to free a slot. Manual, paused and archived wallets do not count.`;
 
 export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), debank: DeBankSync | null = null): { state: PortfolioData; reason: Snapshot['reason'] } {

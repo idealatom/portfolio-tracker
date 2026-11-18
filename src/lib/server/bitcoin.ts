@@ -6,12 +6,12 @@ import { fetchCryptoPrices } from './prices.ts';
 import type { FetchedPrices } from './wallets.ts';
 import { fetchJson, SourceError, sourceProblem, withBudget } from './http.ts';
 
-export const BITCOIN_GAP_LIMIT = 20;
+const BITCOIN_GAP_LIMIT = 20;
 const ADDRESS_LIMIT = 200; // Per format and branch. A scan that reaches this cap without a full gap fails.
 const BATCH_SIZE = 8;
 const MAX_SATOSHIS = 2_100_000_000_000_000n;
 
-export const bitcoinInstrument = newInstrument({
+const bitcoinInstrument = newInstrument({
   id: 'defillama:bitcoin:native', assetType: 'crypto', name: 'Bitcoin', symbol: 'BTC', provider: 'defillama', providerId: 'coingecko:bitcoin'
 });
 
@@ -25,7 +25,7 @@ async function addressStats(base: string, address: string, fetchImpl: typeof fet
   } catch { throw new SourceError('bitcoin_invalid_response'); }
 }
 
-export async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fetchImpl: typeof fetch, timeoutMs: number, apiUrl = 'https://blockstream.info/api') {
+async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fetchImpl: typeof fetch, timeoutMs: number, apiUrl = 'https://blockstream.info/api') {
   const { key, format } = bitcoinAccountKey(xpub);
   const formats = format ? [format] : mode === 'auto' ? BITCOIN_FORMATS : [mode];
   const abort = new AbortController();

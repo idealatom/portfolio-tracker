@@ -4,7 +4,7 @@ import { applyMutation } from '#lib/shared/operations.ts';
 
 /** Where the demo keeps its portfolio: this browser tab's session storage. */
 const STORAGE_KEY = 'portfolio-demo';
-export const DEMO_OWNER = '00000000-0000-4000-8000-000000000001';
+const DEMO_OWNER = '00000000-0000-4000-8000-000000000001';
 const debank = { walletLimit: DEBANK_SYNC_LIMIT };
 
 /** The demo's portfolio, and the last refresh status a test may have left beside it. */

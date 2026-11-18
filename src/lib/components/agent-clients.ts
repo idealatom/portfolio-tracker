@@ -3,7 +3,7 @@
  * steps around it; the formats follow each assistant's documentation.
  */
 
-export interface AgentClient {
+interface AgentClient {
   id: string;
   label: string;
   group: 'Chat apps' | 'Coding agents' | 'Editors' | 'Other';

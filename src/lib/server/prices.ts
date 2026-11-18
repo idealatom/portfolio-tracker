@@ -5,10 +5,10 @@ import type { Instrument, Quote } from '../domain/types.ts';
 import { fetchJson, jsonObject, SourceError } from './http.ts';
 
 /** Crypto market prices come from the free DefiLlama coins API: no key, priced by chain and contract address. */
-export const CRYPTO_PRICE_SOURCE = 'DefiLlama';
+const CRYPTO_PRICE_SOURCE = 'DefiLlama';
 const base = 'https://coins.llama.fi';
 /** DefiLlama marks thinly traded tokens with a lower confidence; such prices are treated as missing. */
-export const MINIMUM_CONFIDENCE = 0.9;
+const MINIMUM_CONFIDENCE = 0.9;
 /**
  * History for the change column: 30 days of four-hour points and the last 7 days hourly. One chart request returns at
  * most 500 points across its coins, so each request asks for two coins. Hourly points of thinly traded tokens need a
@@ -18,7 +18,7 @@ const HISTORY_SERIES = [{ query: 'span=180&period=4h' }, { query: 'span=168&peri
 const HISTORY_COINS_PER_REQUEST = 2;
 const PRICE_COINS_PER_REQUEST = 40;
 
-export interface CryptoToken { chainId: string | null; contractAddress: string | null; native: boolean; symbol: string | null; iconUrl?: string | null }
+interface CryptoToken { chainId: string | null; contractAddress: string | null; native: boolean; symbol: string | null; iconUrl?: string | null }
 export interface PricePoint { at: string; price: string }
 
 /** The shared market instrument of a token on a supported EVM chain, or null when the token cannot be identified. */

@@ -22,7 +22,7 @@ type PendingImport = { version: number; canConfirm: boolean; warning?: string } 
 const POSITION_HISTORY_TTL = 10 * 60_000;
 export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
 /** Whether any snapshot is saved, and whether any of them counted a holding. */
-export type HistoryStatus = { snapshots: boolean; holdings: boolean };
+type HistoryStatus = { snapshots: boolean; holdings: boolean };
 /** A failure before the API answered with its own message: say what to do instead of naming the transport. */
 export function transportFailure(status?: number) {
   if (!status) return { code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' };

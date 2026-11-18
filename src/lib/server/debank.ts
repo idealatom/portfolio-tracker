@@ -13,9 +13,9 @@ import type { PageRenderer } from './renderer.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 import { lockedByLabel, storeWalletPrices, walletInstrument, type FetchedPrices } from './wallets.ts';
 
-export const DEBANK_PARSER_VERSION = 'debank-dom-v5';
+const DEBANK_PARSER_VERSION = 'debank-dom-v5';
 
-export interface DeBankPosition {
+interface DeBankPosition {
   source_id: string;
   name: string;
   symbol: string | null;
@@ -34,7 +34,7 @@ export interface DeBankPosition {
   rounding_error_usd: string;
 }
 
-export interface DeBankResult {
+interface DeBankResult {
   address: string;
   fetched_at: string;
   source_updated_at: string | null;

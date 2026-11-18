@@ -8,8 +8,8 @@ import { readBoundedText } from './http.ts';
  * in either era, and every response is a single JSON body, so the endpoint keeps no state between requests.
  */
 
-export const MODERN_VERSIONS = ['2026-07-28'];
-export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
+const MODERN_VERSIONS = ['2026-07-28'];
+const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -22,7 +22,7 @@ export interface McpTool {
   run: (args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }
 
-export interface McpServer {
+interface McpServer {
   info: { name: string; title?: string; version: string };
   instructions: string;
   tools: McpTool[];

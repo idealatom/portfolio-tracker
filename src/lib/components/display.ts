@@ -71,7 +71,7 @@ export function shortPrice(value: string | null, currency = 'USD') {
  * count; `value` compares the whole holding and is used only when the position has no amount (a manual total, a DeFi net position).
  */
 export interface ValueChange { kind: 'price' | 'value'; from: string; to: string; percent: string | null; since: string }
-export interface PositionTrend { points: { at: string; value: number }[]; change: ValueChange | null }
+interface PositionTrend { points: { at: string; value: number }[]; change: ValueChange | null }
 /** Periods offered for the change column, in days. */
 export const trendPeriods = { '1D': 1, '7D': 7, '30D': 30 } as const;
 export type TrendPeriod = keyof typeof trendPeriods;
@@ -93,10 +93,10 @@ export function saveTrendPeriod(period: TrendPeriod) {
 }
 
 /** The fields of a saved item that price a holding; the change column's history carries only these. */
-export type TrendItem = Pick<ValuedItem, 'positionId' | 'name' | 'assetType' | 'currency'>
+type TrendItem = Pick<ValuedItem, 'positionId' | 'name' | 'assetType' | 'currency'>
   & Partial<Pick<ValuedItem, 'instrumentKey' | 'chainId' | 'valueUsd' | 'quantity' | 'unitPrice' | 'quoteUnitFactor' | 'fxRate'>>;
 /** A daily detailed snapshot as the change column reads it. */
-export type TrendSnapshot = { timestamp: string; detailed?: boolean; items: TrendItem[] };
+type TrendSnapshot = { timestamp: string; detailed?: boolean; items: TrendItem[] };
 /** Everything the change column needs: daily snapshots and market prices since the period start. */
 export type PositionHistory = { snapshots: TrendSnapshot[]; prices: PriceHistory };
 
@@ -119,7 +119,7 @@ function assetKeys(item: TrendItem) {
 }
 
 /** Market price points per instrument as the server sends them, oldest first: [unix seconds, price]. */
-export type PriceHistory = Record<string, [number, DecimalString][]>;
+type PriceHistory = Record<string, [number, DecimalString][]>;
 export type PricePoint = { at: string; time: number; value: InstanceType<typeof Decimal> };
 const SPARKLINE_POINTS = 120;
 

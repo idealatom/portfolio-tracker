@@ -7,7 +7,7 @@ export interface SqlClient {
   query<T = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: T[] }>;
 }
 /** A connection that also runs a whole script of statements at once. */
-export interface SqlSession extends SqlClient {
+interface SqlSession extends SqlClient {
   exec(script: string): Promise<unknown>;
 }
 /** Calls one of the database's functions by name with named arguments. Failures carry PostgreSQL's message and code. */

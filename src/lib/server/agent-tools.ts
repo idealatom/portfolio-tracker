@@ -1,6 +1,6 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -23,7 +23,7 @@ export interface AgentBackend {
 
 /** Why a read-only token cannot change the portfolio; such a token neither lists nor runs the tools that would. */
 export const READ_ONLY_TOKEN = 'This access token is read-only. Create a token with edit access in Settings → AI agents.';
-export const POSITION_TYPES = ['cash', 'deposit', 'stock', 'fund', 'crypto', 'defi', 'private', 'other'] as const;
+const POSITION_TYPES = ['cash', 'deposit', 'stock', 'fund', 'crypto', 'defi', 'private', 'other'] as const;
 type PositionType = typeof POSITION_TYPES[number];
 
 export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks, brokers, exchanges, EVM and Bitcoin wallets, other) hold positions: cash, bank deposits, stocks, funds, crypto, DeFi, private investments and other assets. Values are converted to USD.
@@ -34,7 +34,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
 - If a balance is still correct, confirm_positions records that it was checked now.
 - Wallets sync balances with DeBank when the server has a browser for it; some servers limit how many wallets may sync, and save_account says so when the limit is reached. Set syncPaused: true in save_account to pause balance checks while keeping recorded holdings. Manual, paused and archived wallets do not count towards a limit.
-- A portfolio holds up to 10 active Bitcoin wallets; archived wallets do not count.
+- A portfolio holds up to ${BITCOIN_WALLET_LIMIT} active Bitcoin wallets; archived wallets do not count.
 - close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
@@ -103,7 +103,7 @@ function rangeInstant(value: unknown, field: string, end = false): string | unde
   return new Date(instant as string).toISOString();
 }
 
-export function positionType(position: Pick<Position, 'kind' | 'assetType'>): PositionType {
+function positionType(position: Pick<Position, 'kind' | 'assetType'>): PositionType {
   return position.kind === 'bank_deposit' ? 'deposit' : position.kind === 'defi' ? 'defi' : position.assetType === 'equity' ? 'stock' : position.assetType;
 }
 
@@ -131,7 +131,7 @@ function describeInstrument(position: Position, data: PortfolioData) {
   });
 }
 
-export function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
+function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
   const account = data.accounts.find(row => row.id === position.accountId);
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
   return compact({

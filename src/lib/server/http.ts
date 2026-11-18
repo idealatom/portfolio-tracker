@@ -1,7 +1,7 @@
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
 
 /** A body larger than the reader allows. */
-export class BodyTooLarge extends Error {
+class BodyTooLarge extends Error {
   constructor() { super('body_too_large'); }
 }
 
@@ -39,7 +39,7 @@ export function retryAfter(response: Response, now: Date): string | null {
   return Number.isFinite(timestamp) && timestamp > now.getTime() && timestamp < 8.64e15 ? new Date(timestamp).toISOString() : null;
 }
 
-export interface JsonRequest {
+interface JsonRequest {
   /** Prefix of the error codes: `<source>_unavailable`, `<source>_rate_limited` and `<source>_invalid_response`. */
   source: string;
   maxBytes: number;

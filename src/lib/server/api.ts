@@ -24,7 +24,7 @@ export type PortfolioHandler = ((request: Request, clientAddress?: string) => Pr
 type Action = { access: 'session' | 'read' | 'write'; run(ownerId: string, input: Record<string, unknown>, caller: Caller): Promise<unknown> };
 
 export const MIN_PASSWORD_LENGTH = 12;
-export const SESSION_COOKIE = 'portfolio_session';
+const SESSION_COOKIE = 'portfolio_session';
 const SESSION_SECONDS = 90 * 86_400;
 /** The largest request: a full backup being restored. */
 const MAX_BODY_BYTES = 64 * 1024 * 1024;

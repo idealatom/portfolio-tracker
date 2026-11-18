@@ -1,6 +1,6 @@
-export type ToastKind = 'success' | 'info' | 'warning' | 'error';
-export type ToastAction = { label: string; run: () => unknown };
-export type ToastOptions = {
+type ToastKind = 'success' | 'info' | 'warning' | 'error';
+type ToastAction = { label: string; run: () => unknown };
+type ToastOptions = {
   title?: string;
   /** A toast with a key replaces the shown toast with the same key instead of stacking another one. */
   key?: string;

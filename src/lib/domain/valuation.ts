@@ -29,7 +29,7 @@ const stablecoins: Record<string, string> = Object.fromEntries([
 ]);
 
 /** A known stablecoin symbol whose value is within 3% of its peg; depegged or spoofed tokens stay crypto. */
-export function isStablecoin(symbol: string | null | undefined, unitPriceUsd: string | null, pegUsd: (currency: string) => string | null): boolean {
+function isStablecoin(symbol: string | null | undefined, unitPriceUsd: string | null, pegUsd: (currency: string) => string | null): boolean {
   const peg = symbol ? stablecoins[symbol.toUpperCase().replace('₮', 'T').replace(/\.E$/, '')] : undefined;
   const rate = peg ? pegUsd(peg) : null;
   return rate !== null && unitPriceUsd !== null && new Decimal(unitPriceUsd).div(rate).minus(1).abs().lte('0.03');

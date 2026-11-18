@@ -1,7 +1,7 @@
 import { availabilityLabels, classLabels, savedTrendPeriod, saveTrendPeriod, type TrendPeriod } from './display';
 
 /** Columns after Asset, in table order. Asset and Value always show; the others can be hidden in the table settings. */
-export const columnLabels = { account: 'Account', quantity: 'Amount', price: 'Price (USD)', change: 'Change', valueUsd: 'Value (USD)', share: 'Share' };
+const columnLabels = { account: 'Account', quantity: 'Amount', price: 'Price (USD)', change: 'Change', valueUsd: 'Value (USD)', share: 'Share' };
 export type Column = keyof typeof columnLabels;
 export const allColumns = Object.keys(columnLabels) as Column[];
 export const settingLabels: Record<Column, string> = { account: 'Account', quantity: 'Amount', price: 'Price', change: 'Change', valueUsd: 'Value', share: 'Share' };
