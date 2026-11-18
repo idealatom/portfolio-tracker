@@ -7,6 +7,7 @@
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
+  import CopyButton from './CopyButton.svelte';
   let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account, binanceCredentials?: { apiKey: string; secret: string }) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId, kind: initialKind }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.kind, address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
@@ -31,6 +32,8 @@
     apiKey = apiSecret = '';
   }
   let error = $state('');
+  /** Why an existing wallet's address or key stays as it is, and what to do instead. */
+  const fixedKey = (what: string) => `The ${what} can’t be changed: the wallet’s balances and history belong to it. To track another one, add a new account and archive this one.`;
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
   const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]));
@@ -80,7 +83,7 @@
     <p class="notice warning" role="status">Possible duplicate: {matchingNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. You can keep separate accounts with the same name.</p>
   {/if}
   {#if draft.kind === 'evm'}
-    <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value.trim()} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
+    <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value.trim()} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>{account ? fixedKey('address') : 'Read-only tracking. Never enter a seed phrase or private key.'}</small></label>
     {#if matchingAddress}<p class="form-error" role="status">{duplicateAddressMessage(matchingAddress)}</p>{/if}
     {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
     {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['debank', 'DeBank sync']], draft.source, (value) => {
@@ -115,6 +118,12 @@
       <small>{account?.source === 'binance' ? 'Enter both fields to connect or replace the key. ' : ''}Use a read-only HMAC key with trading and transfer permissions disabled.</small>
       <label class="check-label"><input type="checkbox" checked={!draft.syncPaused} onchange={(event) => draft.syncPaused = !event.currentTarget.checked} /> Check balances with Binance</label>
     {/if}
+  {:else if draft.kind === 'bitcoin' && account}
+    <div class="fixed-field">
+      <span>Bitcoin account public key</span>
+      <p><span class="monospace">{account.bitcoinXpub ?? 'Not available'}</span>{#if account.bitcoinXpub}<CopyButton value={account.bitcoinXpub} label="Copy public key" notice="Public key copied." size={15} />{/if}</p>
+      <small>{account.bitcoinScanMode ? `${account.bitcoinScanMode === 'auto' ? 'Automatic address format' : bitcoinFormatLabels[account.bitcoinScanMode]}. ` : ''}{fixedKey('public key')}</small>
+    </div>
   {:else if draft.kind === 'bitcoin' && !account}
     <label>Bitcoin account public key
       <input bind:value={bitcoinXpub} oninput={() => error = ''} required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
@@ -143,3 +152,12 @@
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || !!matchingAddress || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
 </form>
+
+<style>
+  /* Laid out like the form's labelled fields, with the value shown rather than editable. */
+  .fixed-field { display: grid; gap: 7px; }
+  .fixed-field > span { color: var(--label); font-size: 13px; font-weight: 550; }
+  .fixed-field p { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0; padding: 10px 8px 10px 12px; border: 1px solid var(--control-line); border-radius: var(--radius); background: var(--surface-subtle); font-size: 12px; }
+  .fixed-field p > span { min-width: 0; overflow-wrap: anywhere; }
+  .fixed-field small { color: var(--muted); }
+</style>

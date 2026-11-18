@@ -25,6 +25,9 @@ test('account rows use balance observation times and the account card keeps wall
   await expect(walletRow.locator('time')).toHaveAttribute('title', /Oct 8, 2026.*4:00\s*PM/);
   // A total entered by hand needs no breakdown into positions, so it raises no warning.
   await expect(walletRow).not.toContainText('Partial breakdown');
+  // A wallet's address is in the list, shortened, with a button that copies all of it.
+  await expect(walletRow.locator('.account-key')).toHaveText('0x1111…1111');
+  await expect(walletRow.getByRole('button', { name: `Copy address of ${wallet.name}` })).toBeVisible();
   await expect(page.getByRole('button', { name: /Add wallet|Add Bitcoin wallet/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /DeBank/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -56,9 +59,13 @@ test('a click anywhere on a row opens the account, and its menu acts on the row 
   const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: bank.name, exact: true }) });
   await expect(page.locator('.accounts-total')).toContainText('$400');
   await expect(row.locator('.share-cell')).toHaveText('75.0%');
+  // The asset count has a column of its own, and joins the line under the name on a phone.
+  await expect(row.locator('.assets-cell')).toHaveText('1');
+  await expect(row.locator('.account-meta').first()).toHaveText('Bank · 1 asset');
   await row.locator('.value-cell').click();
   const card = page.getByRole('dialog', { name: bank.name });
-  await expect(card.getByText('Share of portfolio', { exact: true })).toBeVisible();
+  // The card sums the account up in one line, the same for every type.
+  await expect(card.locator('.summary-line > span')).toHaveText(['Bank', 'Entered by hand', '1 asset', '75.0% of portfolio', /^Checked /]);
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: `Actions for ${bank.name}`, exact: true }).click();
@@ -129,7 +136,15 @@ test('adds an xpub wallet in automatic mode and shows when its balance is pendin
   await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Cold storage', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
-  await expect(page.getByText(xpub, { exact: true })).toHaveCount(0);
+  // Editing shows the key the wallet is tied to and says how to track another one.
+  await page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Edit', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  await expect(form.getByText(xpub, { exact: true })).toBeVisible();
+  await expect(form.getByText(/Automatic address format\. The public key can’t be changed.*add a new account and archive this one/)).toBeVisible();
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // The whole key shows in the card, to read and copy.
+  await expect(page.getByRole('dialog', { name: 'Cold storage' }).getByText(xpub, { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Copy public key' })).toBeVisible();
 });
 
 test('adds a Bitcoin wallet from the account form and accepts a converted Rotki ypub', async ({ page }) => {
@@ -317,6 +332,11 @@ test('sorts accounts by each displayed column, largest first by default, keeps u
   await sort('Value');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
   await expect(page).toHaveURL(/\/accounts\?order=asc$/);
+  // A net value entered without a breakdown has no assets to count, so it shows a dash and sorts last.
+  await expect(page.locator('.account-row').filter({ hasText: 'Alpha' }).locator('.assets-cell')).toHaveText('—');
+  await sort('Assets');
+  await expect(names).toHaveText(['Missing', 'Alpha', 'Zebra']);
+  await expect(page).toHaveURL(/\/accounts\?sort=assets$/);
   await sort('Balance');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
   await sort('Balance');

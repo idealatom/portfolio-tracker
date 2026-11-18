@@ -50,7 +50,8 @@ test('keeps investment totals within narrow dialogs and explains wallet and FX s
   await expect(wallet.locator('time')).toHaveAttribute('datetime', time);
   await wallet.getByRole('button', { name: 'Empty wallet', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Empty wallet' });
-  await expect(card.locator('dt', { hasText: 'Last successful sync' }).locator('+ dd')).not.toHaveText('Not available');
+  await expect(card.locator('.account-checked')).toContainText('Synced');
+  await expect(card.locator('.account-checked')).not.toContainText('Not synced yet');
   await page.keyboard.press('Escape');
 
   await page.goto('/settings');

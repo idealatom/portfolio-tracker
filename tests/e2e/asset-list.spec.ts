@@ -62,7 +62,7 @@ test('clears search and filters from an empty result while keeping the small-bal
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
   await page.goto('/accounts');
   const card = page.getByRole('dialog', { name: 'Wallet' });
-  const lastSync = card.locator('dt', { hasText: 'Last successful sync' }).locator('+ dd');
+  const lastSync = card.locator('.account-checked');
   await page.getByRole('button', { name: 'Wallet', exact: true }).click();
   await expect(lastSync).toBeVisible();
   await page.evaluate(() => {
@@ -75,7 +75,7 @@ test('DeBank sync explains a cooldown, preserves its retry time after reload and
   const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet', exact: true }) });
   await expect(row).not.toContainText('frequency');
   await page.getByRole('button', { name: 'Wallet', exact: true }).click();
-  await expect(card).toContainText(/Manual sync has no fixed cooldown/);
+  await expect(card).not.toContainText(/Manual sync has no fixed cooldown/);
   await expect(card).toContainText(/Next automatic sync: Oct 10, 2026(?:,| at) 00:46/);
   // The wallet's own warning stays; the wait adds none of its own.
   await expect(card.locator('.status-badge')).toHaveText('Partial breakdown');

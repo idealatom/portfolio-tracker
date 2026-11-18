@@ -1,4 +1,4 @@
-import { accountsWithSameName, canSyncWallet, Decimal, groupValuation, unitemizedRemainder, walletsOutsideSyncLimit } from '#lib/domain/index.ts';
+import { accountsWithSameName, canSyncWallet, checksumAddress, Decimal, groupValuation, unitemizedRemainder, walletsOutsideSyncLimit } from '#lib/domain/index.ts';
 import type { Account, Observation, PortfolioData, PortfolioValuation, Position, ValuationGroup, ValuedItem } from '#lib/domain/types.ts';
 import { refreshProblemMessage, type RefreshProblem } from '#lib/shared/refresh-errors.ts';
 
@@ -105,6 +105,19 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     if (row.shownValue !== null && total.gt(0) && new Decimal(row.shownValue).gte(0)) row.share = new Decimal(row.shownValue).div(total).times(100).toNumber();
   }
   return rows;
+}
+
+/** What identifies a wallet on its chain: an EVM address or a Bitcoin account public key, in full and shortened for lists. */
+export function accountKey(account: Account): { label: 'Address' | 'Public key'; full: string; short: string; href: string | null } | null {
+  if (account.kind === 'evm' && account.address) {
+    const full = checksumAddress(account.address);
+    return { label: 'Address', full, short: `${full.slice(0, 6)}…${full.slice(-4)}`, href: `https://debank.com/profile/${account.address}` };
+  }
+  if (account.kind === 'bitcoin' && account.bitcoinXpub) {
+    const full = account.bitcoinXpub;
+    return { label: 'Public key', full, short: `${full.slice(0, 8)}…${full.slice(-6)}`, href: null };
+  }
+  return null;
 }
 
 /** A share as the overview's charts write it: one decimal, and "<0.1%" rather than a misleading zero. */

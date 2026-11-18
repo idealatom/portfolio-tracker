@@ -10,7 +10,8 @@
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { accountLabels, compareAmounts, compareKnown, compareNames, knownTime, listMoney } from './display';
-  import { formatShare, type AccountRow } from './account-rows.ts';
+  import { accountKey, formatShare, type AccountRow } from './account-rows.ts';
+  import CopyButton from './CopyButton.svelte';
   let { data, valuation, rows, busy, syncing, onadd, onselect, onedit, onsync, onsyncchange, onarchive, ondelete }: {
     data: PortfolioData; valuation: PortfolioValuation; rows: AccountRow[]; busy: boolean; syncing: string | null;
     onadd: () => void;
@@ -21,8 +22,8 @@
     ondelete: (account: Account) => void;
   } = $props();
   let archived = $state(false);
-  /** Every column but share and actions sorts: names A to Z first, value and balance time largest and newest first. */
-  const sortLabels = { name: 'Account', value: 'Value', updated: 'Balance' };
+  /** Value comes before share, as in the asset list. Every column but share and actions sorts: names A to Z first, asset counts, values and balance times largest and newest first. */
+  const sortLabels = { name: 'Account', assets: 'Assets', value: 'Value', updated: 'Balance' };
   type SortColumn = keyof typeof sortLabels;
   const sortColumns = Object.keys(sortLabels) as SortColumn[];
   const isSortColumn = (value: unknown): value is SortColumn => typeof value === 'string' && Object.hasOwn(sortLabels, value);
@@ -36,9 +37,15 @@
     // Unvalued accounts, archived ones and accounts never observed stay last either way.
     const order = sortColumn === 'name' ? compareNames(a.account.name, b.account.name) * (descending ? -1 : 1)
       : sortColumn === 'value' ? compareAmounts(a.shownValue, b.shownValue, descending)
+      : sortColumn === 'assets' ? compareKnown(assetCount(a), assetCount(b), (left, right) => left - right, descending)
       : compareKnown(knownTime(a.updated), knownTime(b.updated), (left, right) => left - right, descending);
     return order || compareNames(a.account.name, b.account.name) || a.account.id.localeCompare(b.account.id);
   }));
+  /** Open positions in the account; none for a net value entered by hand without a breakdown, which has no assets to count. */
+  function assetCount(row: AccountRow) {
+    return row.account.valuationMode === 'account_total' && row.account.source === 'manual' && !row.positions.length ? null : row.positions.length;
+  }
+  const assetsLabel = (count: number) => `${count} ${count === 1 ? 'asset' : 'assets'}`;
   /** Bars compare against the largest share, so small accounts still show a sliver. */
   let largestShare = $derived(Math.max(1e-9, ...shown.map((row) => row.share ?? 0)));
   let activeCount = $derived(data.accounts.filter((account) => !account.archived).length);
@@ -142,22 +149,25 @@
       <table aria-label="Accounts" class="accounts-table">
         <thead><tr>
           <th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th>
-          <th scope="col" class="share-cell">Share</th>
+          <th scope="col" class="assets-cell" aria-sort={ariaSort('assets')}>{@render sortHeading('assets')}</th>
           <th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th>
+          <th scope="col" class="share-cell">Share</th>
           <th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th>
           <th scope="col" class="actions-cell"><span class="sr-only">Actions</span></th>
         </tr></thead>
         <tbody>
           {#each shown as row (row.account.id)}
             {@const account = row.account}
+            {@const key = accountKey(account)}
             <tr class="account-row" class:archived={account.archived} onclick={(event) => openRow(event, account)}>
               <td class="name-cell">
                 <button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button>
-                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}</small>
+                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}{#if key}{' · '}<span class="account-key monospace" title={key.full}>{key.short}</span><CopyButton value={key.full} label={`Copy ${key.label.toLowerCase()} of ${account.name}`} notice={`${key.label} copied.`} size={13} />{/if}{#if assetCount(row) !== null}<span class="phone-count">{` · ${assetsLabel(assetCount(row)!)}`}</span>{/if}</small>
                 {#if row.sameNames.length}<small class="account-meta warning">Possible duplicate name</small>{/if}
               </td>
-              <td class="share-cell">{#if row.share !== null}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, row.share / largestShare * 100))}%`}></span></span>{formatShare(row.share)}</span>{:else}<span class="muted">—</span>{/if}</td>
+              <td class="assets-cell" title={assetCount(row) === null ? 'One net value, without a breakdown into assets' : assetsLabel(assetCount(row)!)}>{assetCount(row) ?? '—'}</td>
               <td class="value-cell"><strong>{account.archived ? 'Archived' : listMoney(row.shownValue, row.value)}</strong></td>
+              <td class="share-cell">{#if row.share !== null}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, row.share / largestShare * 100))}%`}></span></span>{formatShare(row.share)}</span>{:else}<span class="muted">—</span>{/if}</td>
               <td class="balance-cell" title={row.status.hint}>{@render balance(row)}</td>
               <td class="actions-cell">{@render menu(row)}</td>
             </tr>
@@ -181,9 +191,10 @@
   .accounts-summary small { font-size: 11px; }
   .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .accounts-table { table-layout: fixed; }
-  th:first-child { width: 34%; }
-  th.share-cell { width: 19%; }
-  th.value-cell { width: 16%; }
+  th:first-child { width: 30%; }
+  th.assets-cell { width: 9%; }
+  th.share-cell { width: 17%; }
+  th.value-cell { width: 15%; }
   th.actions-cell { width: 60px; }
   td { padding-block: 10px; }
   .account-row { cursor: pointer; }
@@ -195,6 +206,11 @@
   /* Lines under the name start where the name does, past its icon. */
   .account-meta { display: block; margin: 2px 0 0 25px; color: var(--muted); font-size: 11px; }
   .account-meta.warning { color: var(--warning); }
+  .account-key { font-size: 10.5px; }
+  .account-meta :global(.copy-button) { min-width: 20px; height: 20px; margin: -3px 0 -3px 2px; }
+  .assets-cell { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .account-row .assets-cell { color: var(--ink); font-size: 13px; }
+  .phone-count { display: none; }
   .share-cell { text-align: right; }
   .share { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .share-bar { display: inline-block; width: 56px; height: 4px; border-radius: 999px; background: var(--fill); overflow: hidden; }
@@ -215,8 +231,9 @@
   .archived-toggle { margin-top: 12px; font-size: 12px; color: var(--muted); }
   @media (max-width: 1100px) {
     .accounts-table th, .accounts-table td { padding-inline: 10px; }
-    th:first-child { width: 31%; }
-    th.share-cell { width: 18%; }
+    th:first-child { width: 28%; }
+    th.assets-cell { width: 10%; }
+    th.share-cell { width: 16%; }
     .share-bar { width: 36px; }
   }
   @media (max-width: 700px) {
@@ -230,6 +247,9 @@
     .name-cell { grid-area: name; }
     .value-cell { grid-area: value; }
     .share-cell { grid-area: share; align-self: center; }
+    /* A phone has no room for the column; the count joins the line under the name. */
+    .account-row .assets-cell { display: none; }
+    .phone-count { display: inline; }
     .balance-cell { grid-area: balance; font-size: 12px; }
     .actions-cell { grid-area: actions; align-self: center; }
     .share-bar { width: 32px; }
