@@ -257,7 +257,7 @@ describe('reading the current state', () => {
     expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'tag-1' });
     expect(portfolio.data).toBe(shown);
     expect(portfolio.version).toBe(3);
-    expect(portfolio.refreshRuns[0]).toMatchObject({ status: 'partial', error: 'fx: fx unavailable' });
+    expect(portfolio.lastRefresh).toMatchObject({ status: 'partial', error: 'fx: fx unavailable' });
     const changed = empty(); changed.settings.timezone = 'Asia/Bangkok';
     api.mockResolvedValueOnce({ state: changed, version: 4, profile, history: { snapshots: true, holdings: true }, tag: 'tag-2' });
     await portfolio.load();
@@ -277,7 +277,7 @@ describe('reading the current state', () => {
     api.mockResolvedValueOnce({ state: empty(), version: 3, profile, history: { snapshots: true, holdings: false }, refresh: { status: 'complete', errors: [] }, tag: 'tag-1' });
     await portfolio.refresh(undefined, 'open');
     expect(portfolio.data).toBe(shown);
-    expect(portfolio.refreshRuns[0].status).toBe('complete');
+    expect(portfolio.lastRefresh?.status).toBe('complete');
     // A reply without a tag replaces the state and makes the next poll read it in full.
     api.mockResolvedValueOnce({ state: empty(), version: 4 });
     expect(await portfolio.mutate('save_settings', { settings: empty().settings })).toBe(true);

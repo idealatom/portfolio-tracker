@@ -149,8 +149,9 @@
   <section class="settings-panel">
     <div class="section-heading"><h2>Data sources</h2><button class="button secondary small" disabled={portfolio.busy || !portfolio.online} onclick={() => run(() => portfolio.refresh())}>Refresh prices</button></div>
     <div class="source-list">{#each sources as source}<div><strong>{source.name}</strong><span class="status-badge" class:missing={!source.ready}>{source.status}</span></div>{/each}</div>
-    {#if portfolio.refreshRuns.length}
-      <details class="refresh-log"><summary>Recent background activity</summary>{#each portfolio.refreshRuns as refreshRun}<div class="refresh-entry"><strong>{refreshRun.status.replaceAll('_', ' ')}</strong><span>{dateTime(refreshRun.finishedAt, portfolio.data?.settings)}</span>{#if refreshRun.error}<p class="form-error">{refreshRun.error}</p>{/if}</div>{/each}</details>
+    {#if portfolio.lastRefresh}
+      {@const refreshRun = portfolio.lastRefresh}
+      <details class="refresh-log"><summary>Recent background activity</summary><div class="refresh-entry"><strong>{refreshRun.status.replaceAll('_', ' ')}</strong><span>{dateTime(refreshRun.finishedAt, portfolio.data?.settings)}</span>{#if refreshRun.error}<p class="form-error">{refreshRun.error}</p>{/if}</div></details>
     {/if}
   </section>
 

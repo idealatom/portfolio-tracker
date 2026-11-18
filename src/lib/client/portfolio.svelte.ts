@@ -1,7 +1,6 @@
 import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
-import { DEBANK_SYNC_LIMIT } from '#lib/domain/accounts.ts';
-import { evaluatePortfolio, createSnapshot, mergeQuotes, exportPortfolioJson, positionsToCsv, previewImport, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
+import { evaluatePortfolio, mergeQuotes, type parsePositionCsv, type previewImport } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
@@ -12,7 +11,8 @@ const environment = publicEnv as Record<string, string | undefined>;
 /** The server's API, on the app's own origin: the browser sends the session cookie with every call. */
 const API = '/api';
 const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
-const demoOwner = '00000000-0000-4000-8000-000000000001';
+/** The demo answers the API from this browser tab; its code loads only in demo mode. */
+let demoServer: Promise<(action: string, payload: Record<string, unknown>) => Promise<any>> | null = null;
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
 type PendingImport = { version: number; canConfirm: boolean; warning?: string } & (
   | ({ format: 'csv'; csv: string; timezone?: string } & ReturnType<typeof parsePositionCsv>)
@@ -54,7 +54,8 @@ export const portfolio = new class {
   readonly mcpUrl = browser ? `${location.origin}/mcp` : null;
   /** The MCP endpoint with the token in its path, for apps that accept only a server URL. */
   mcpUrlWithToken(secret: string) { return this.mcpUrl && `${this.mcpUrl}/${secret}`; }
-  refreshRuns = $state<Array<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string }>>([]);
+  /** The latest refresh run the server reported, with its problems joined into one message. */
+  lastRefresh = $state<{ status: string; error?: string; errors?: RefreshError[]; accountErrors?: RefreshError[]; startedAt?: string; finishedAt?: string; nextAvailableAt?: string } | null>(null);
   demo = demo;
   version = 0;
   /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
@@ -72,9 +73,17 @@ export const portfolio = new class {
     if (epoch !== this.epoch) throw new Error('Your session changed. Please try again.');
   }
 
+  /** Sends one API action to the server, or to the demo's server in this tab, and returns its reply. */
   private async request(action: string, payload: Record<string, unknown> = {}) {
-    if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
     const epoch = this.epoch;
+    if (this.demo) {
+      const server = await (demoServer ??= import('./demo.ts').then(module => module.demoServer()));
+      // The request goes as JSON, as it would over the network: no reactive proxies or undefined fields reach it.
+      const reply = await server(action, JSON.parse(JSON.stringify(payload)));
+      this.checkSession(epoch);
+      return reply;
+    }
+    if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
     let response: Response;
     try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }); }
     catch { throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' }); }
@@ -102,8 +111,7 @@ export const portfolio = new class {
     if (response.profile) this.profile = { id: response.profile.id };
     if ('debank' in response) this.debank = response.debank;
     if (typeof response.version === 'number') this.version = response.version;
-    if (response.refresh) this.refreshRuns = [{ ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') }];
-    if (this.demo && this.data) sessionStorage.setItem('portfolio-demo', JSON.stringify({ state: this.data, version: this.version }));
+    if (response.refresh) this.lastRefresh = { ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') };
   }
 
   private async run(task: () => Promise<void>) {
@@ -137,11 +145,7 @@ export const portfolio = new class {
     try {
       if (this.demo) {
         this.signedIn = true;
-        this.profile = { id: demoOwner };
-        this.debank = { walletLimit: DEBANK_SYNC_LIMIT };
-        const saved = sessionStorage.getItem('portfolio-demo');
-        if (saved) this.accept(JSON.parse(saved));
-        else this.data = { accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, observationStartedAt: null } };
+        this.accept(await this.request('read'));
       } else {
         // The session cookie is not readable here, so a session is assumed and the first reply confirms it.
         this.signedIn = true;
@@ -177,7 +181,6 @@ export const portfolio = new class {
   }
 
   async loadHistory(from?: string, to?: string, details = false): Promise<Snapshot[]> {
-    if (this.demo) return this.data?.snapshots ?? [];
     if (!this.signedIn) return [];
     // The first chart takes the range read on start when it asks for about the same one; a range that starts a little
     // earlier only adds points the chart leaves out.
@@ -196,9 +199,9 @@ export const portfolio = new class {
    * minutes; a failed request is not kept, so the next view tries again. The demo keeps its snapshots in memory.
    */
   loadPositionHistory(days: number): Promise<PositionHistory> {
-    if (this.demo) return Promise.resolve({ snapshots: (this.data?.snapshots ?? []).filter(snapshot => snapshot.detailed), prices: {} });
     if (!this.signedIn) return Promise.resolve({ snapshots: [], prices: {} });
-    const cached = this.positionHistory;
+    // The demo's history changes with every edit in this tab, so it is read afresh.
+    const cached = this.demo ? null : this.positionHistory;
     if (cached && cached.epoch === this.epoch && cached.days >= days && Date.now() - cached.loadedAt < POSITION_HISTORY_TTL) return cached.result;
     const from = new Date(Date.now() - days * 86_400_000).toISOString();
     const result: Promise<PositionHistory> = this.request('position_history', { from }).then(response => ({ snapshots: response.snapshots ?? [], prices: response.prices ?? {} }));
@@ -209,18 +212,11 @@ export const portfolio = new class {
   }
 
   async searchStocks(query: string): Promise<StockSearchResult[]> {
-    if (this.demo) return (this.data?.instruments ?? []).filter(item => ['equity', 'fund'].includes(item.assetType) && `${item.symbol} ${item.name}`.toLowerCase().includes(query.toLowerCase())).map(item => ({ symbol: item.providerId ?? item.symbol, name: item.name, exchange: item.exchange, assetType: item.assetType as 'equity' | 'fund' }));
     return (await this.request('search_stocks', { query })).stocks;
   }
 
   async loadStock(symbol: string): Promise<Instrument> {
-    let result: { instrument: Instrument; quote: Quote };
-    if (this.demo) {
-      const instrument = this.data?.instruments.find(item => item.providerId === symbol && ['equity', 'fund'].includes(item.assetType));
-      const quote = this.data?.quotes.find(item => item.instrumentId === instrument?.id && item.kind !== 'fx');
-      if (!instrument || !quote) throw new Error('This demo has no quote for that ticker.');
-      result = { instrument, quote };
-    } else result = await this.request('stock_quote', { symbol });
+    const result: { instrument: Instrument; quote: Quote } = await this.request('stock_quote', { symbol });
     if (!this.data) throw new Error('Sign in to continue.');
     this.data = { ...this.data, instruments: [...this.data.instruments.filter(item => item.id !== result.instrument.id), result.instrument], quotes: mergeQuotes(this.data.quotes, [result.quote]) };
     return result.instrument;
@@ -281,7 +277,7 @@ export const portfolio = new class {
     this.lastExportAt = null;
     this.systemStatus = null;
     this.agentTokens = null;
-    this.refreshRuns = [];
+    this.lastRefresh = null;
     this.version = 0;
     this.tag = null;
     this.startHistory = null;
@@ -300,19 +296,7 @@ export const portfolio = new class {
   }
 
   private async applyEdit(action: string, payload: Record<string, unknown>) {
-    const idempotencyKey = crypto.randomUUID();
-    if (!this.demo) {
-      this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey }));
-      return;
-    }
-    const epoch = this.epoch;
-    const { applyMutation } = await import('#lib/shared/operations.ts');
-    this.checkSession(epoch);
-    if (!this.data) throw new Error('Sign in to continue.');
-    const now = new Date().toISOString();
-    const { state, reason } = applyMutation($state.snapshot(this.data), action, payload, demoOwner, now, this.debank);
-    state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey, previous: state.snapshots.at(-1) }));
-    this.accept({ state, version: this.version + 1 });
+    this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
   }
 
   async mutate(action: string, payload: Record<string, unknown> = {}) {
@@ -353,8 +337,7 @@ export const portfolio = new class {
   exportJson() {
     return this.run(async () => {
       if (!this.data) throw new Error('No portfolio to export.');
-      const value = this.demo ? exportPortfolioJson(this.data, demoOwner) : (await this.request('export_json')).backup;
-      this.download(typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'json');
+      this.download((await this.request('export_json')).backup, 'json');
       this.lastExportAt = new Date().toISOString();
       toasts.success('Keep it in private, durable storage.', { title: 'Backup downloaded' });
     });
@@ -363,14 +346,9 @@ export const portfolio = new class {
   exportCsv() {
     return this.run(async () => {
       if (!this.data) throw new Error('No portfolio to export.');
-      const value = this.demo ? positionsToCsv(this.data) : (await this.request('export_csv')).csv;
-      this.download(value, 'csv');
+      this.download((await this.request('export_csv')).csv, 'csv');
       toasts.success('CSV downloaded.');
     });
-  }
-
-  private get demoCanRestore() {
-    return !!this.data && !this.data.accounts.length && !this.data.positions.length && !this.history.snapshots;
   }
 
   previewImport(file: File, timezone?: string) {
@@ -385,13 +363,12 @@ export const portfolio = new class {
       let pending: PendingImport;
       if (file.name.toLowerCase().endsWith('.csv')) {
         if (!this.data) throw new Error('Load your portfolio before importing.');
-        const result: ReturnType<typeof parsePositionCsv> = this.demo ? parsePositionCsv(text, this.data, timezone) : (await this.request('preview_csv', { csv: text, timezone })).preview;
+        const result: ReturnType<typeof parsePositionCsv> = (await this.request('preview_csv', { csv: text, timezone })).preview;
         pending = { ...result, format: 'csv', csv: text, timezone, version, canConfirm: !result.issues.length && result.positions.length > 0, warning: result.duplicates.length ? 'Some rows may duplicate existing positions. Select only the rows you want to add.' : undefined };
       } else {
         let backup: unknown;
         try { backup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
-        const { issues, accounts, positions, snapshots, valid, canRestore } = this.demo ? { ...previewImport(backup), canRestore: this.demoCanRestore }
-          : (await this.request('preview_import', { backup })).preview;
+        const { issues, accounts, positions, snapshots, valid, canRestore }: ReturnType<typeof previewImport> & { canRestore: boolean } = (await this.request('preview_import', { backup })).preview;
         pending = { format: 'json', backup, version, issues, counts: { accounts, positions, snapshots }, canConfirm: valid && canRestore, warning: canRestore ? undefined : 'A backup can only be restored into an empty portfolio. This one holds accounts or history.' };
       }
       if (this.pendingImport === file) this.pendingImport = pending;
@@ -403,15 +380,8 @@ export const portfolio = new class {
       const pending = this.importPreview;
       if (!pending?.canConfirm) throw new Error('Preview and validate an import first.');
       if (pending.version !== this.version) throw new Error('Your portfolio changed. Preview the import again.');
-      if (pending.format === 'csv') {
-        await this.applyEdit('import_csv', { csv: pending.csv, timezone: pending.timezone, selectedRows: selectedRows ?? [] });
-      } else if (this.demo) {
-        if (!this.demoCanRestore) throw new Error('Restore is available only for an empty portfolio.');
-        const result = validateImport(pending.backup);
-        if (!result.data || result.issues.length) throw new Error('The backup is not valid.');
-        const state = remapImport(result.data, demoOwner, () => crypto.randomUUID());
-        this.accept({ state, version: this.version + 1 });
-      } else this.accept(await this.request('import_json', { backup: pending.backup, expectedVersion: pending.version, idempotencyKey: crypto.randomUUID() }));
+      if (pending.format === 'csv') await this.applyEdit('import_csv', { csv: pending.csv, timezone: pending.timezone, selectedRows: selectedRows ?? [] });
+      else this.accept(await this.request('import_json', { backup: pending.backup, expectedVersion: pending.version, idempotencyKey: crypto.randomUUID() }));
       this.resetImport();
       toasts.success('Import completed.');
     });
