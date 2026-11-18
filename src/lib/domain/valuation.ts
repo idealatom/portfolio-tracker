@@ -1,7 +1,7 @@
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity } from './validation.ts';
 import { fingerprint, quoteIndex, type QuoteIndex } from './records.ts';
-import type { AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
+import type { Account, AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
 
 function olderThan(date: string | null | undefined, now: string, days: number): boolean {
   return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
@@ -173,13 +173,20 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
  * page did not show ("Not itemized"). It keeps DeBank's value until the next sync, so the wallet adds up to DeBank's total
  * at sync time and then moves with market prices.
  */
-function walletRemainder(data: PortfolioData, account: PortfolioData['accounts'][number], now: string): ValuedItem | null {
+/** What every item that stands for a whole account, or for the part of it no position explains, has in common: USD, no position or instrument. */
+function accountItem(account: Account) {
+  return { accountId: account.id, accountName: account.name, accountKind: account.kind, positionId: null, instrumentId: null, instrumentKey: null,
+    chainId: null, protocol: null, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD' } as const;
+}
+
+/** The unexplained crypto part of a wallet: counted in its total and its allocation. */
+const cryptoRemainder = (account: Account) => ({ ...accountItem(account), key: `unallocated:${account.id}`, assetType: 'crypto', category: 'crypto',
+  assetClass: 'crypto', kind: 'unallocated', includedInTotal: true, includedInAllocation: true } as const);
+
+function walletRemainder(data: PortfolioData, account: Account, now: string): ValuedItem | null {
   if (account.source !== 'debank') return null;
   const observation = data.observations.find(row => row.id === account.observationId);
-  const base = { key: `unallocated:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
-    positionId: null, instrumentId: null, instrumentKey: null, assetType: 'crypto', category: 'crypto', assetClass: 'crypto', kind: 'unallocated',
-    chainId: null, protocol: null, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD', includedInTotal: true,
-    includedInAllocation: true, observedAt: observation?.observedAt ?? null, priceObservedAt: account.totalObservedAt, priceKind: 'delayed', source: 'debank',
+  const base = { ...cryptoRemainder(account), observedAt: observation?.observedAt ?? null, priceObservedAt: account.totalObservedAt, priceKind: 'delayed', source: 'debank',
     stale: account.stale || debankObservationStale(observation, now) } as const;
   // Until the first sync the wallet's value is unknown, not zero.
   if (account.totalValueUsd === null || !account.observationId) return { ...base, name: 'Not itemized', direction: 'asset', availability: 'unknown', valueUsd: null };
@@ -240,23 +247,15 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     const pendingSync = account.source === 'bitcoin' ? 'Bitcoin'
       : account.source === 'binance' && account.totalObservedAt === null ? 'Binance' : null;
     if (pendingSync && !accountItems.length) {
-      accountItems.push({
-        key: `unallocated:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
-        positionId: null, instrumentId: null, instrumentKey: null, name: `Awaiting ${pendingSync} sync`, assetType: 'crypto',
-        category: 'crypto', assetClass: 'crypto', kind: 'unallocated', direction: 'asset', availability: 'unknown',
-        chainId: null, protocol: null, valueUsd: null, quantity: null, unitPrice: null, quoteUnitFactor: '1',
-        fxRate: '1', currency: 'USD', includedInTotal: true, includedInAllocation: true,
-        observedAt: null, priceObservedAt: null, priceKind: 'missing', source: 'market', stale: true
-      });
+      accountItems.push({ ...cryptoRemainder(account), name: `Awaiting ${pendingSync} sync`, direction: 'asset', availability: 'unknown',
+        valueUsd: null, observedAt: null, priceObservedAt: null, priceKind: 'missing', source: 'market', stale: true });
     }
     if (account.valuationMode === 'account_total' && (account.source === 'manual' || account.source === 'debank')) {
       const observation = data.observations.find(observation => observation.id === account.observationId);
+      const assetClass = account.kind === 'evm' ? 'crypto' : 'other';
       const total: ValuedItem = {
-        key: `account:${account.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
-        positionId: null, instrumentId: null, instrumentKey: null, name: account.name, assetType: account.kind === 'evm' ? 'crypto' : 'other',
-        category: account.kind === 'evm' ? 'crypto' : 'other', assetClass: account.kind === 'evm' ? 'crypto' : 'other', kind: 'account_total', direction: 'asset', availability: 'unknown', chainId: null, protocol: null,
-        valueUsd: account.totalValueUsd, quantity: null, unitPrice: null, quoteUnitFactor: '1', fxRate: '1', currency: 'USD',
-        includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
+        ...accountItem(account), key: `account:${account.id}`, name: account.name, assetType: assetClass, category: assetClass, assetClass,
+        kind: 'account_total', direction: 'asset', availability: 'unknown', valueUsd: account.totalValueUsd, includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
         priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source,
         ...(observation?.precision ? { precision: observation.precision, roundingErrorUsd: observation.roundingErrorUsd } : {}),
         stale: account.stale || (account.source === 'debank' && account.totalObservedAt === null ? debankObservationStale(observation, now) : olderThan(account.totalObservedAt, now, account.source === 'manual' ? 7 : 1)),

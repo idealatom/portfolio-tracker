@@ -3,6 +3,7 @@ import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity, isDecimal, isIsoDate, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
+import { newInstrument, newPosition } from './records.ts';
 import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
 import type { Instrument, PortfolioData, PortfolioExport, Position, ValidationIssue } from './types.ts';
 
@@ -368,27 +369,27 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     if (!selected && !item.asset_id && (item.contract_address || item.exchange)) {
       if (item.asset_type === 'crypto' && (!item.chain_id || !/^0x[\da-fA-F]{40}$/.test(item.contract_address))) issues.push({ path: `${path}.contract_address`, message: 'A token requires a chain and valid contract address.' });
       else if (item.asset_type === 'crypto' || ['equity', 'fund'].includes(item.asset_type)) {
-        privateInstrument = { id: `csv:${item.chain_id || item.exchange}:${item.contract_address || item.symbol}`, assetType: item.asset_type as Instrument['assetType'], name: item.symbol || item.contract_address, symbol: item.symbol, currency: item.currency, quoteUnitFactor: '1', provider: null, providerId: null, exchange: item.exchange || null, isin: null, chainId: item.chain_id || null, contractAddress: item.contract_address || null, native: false, iconUrl: null };
+        privateInstrument = newInstrument({ id: `csv:${item.chain_id || item.exchange}:${item.contract_address || item.symbol}`, assetType: item.asset_type as Instrument['assetType'], name: item.symbol || item.contract_address, symbol: item.symbol, currency: item.currency, exchange: item.exchange || null, chainId: item.chain_id || null, contractAddress: item.contract_address || null });
       }
     }
     if (selected?.assetType === 'crypto' && selected.contractAddress && (!item.chain_id || !item.contract_address || item.chain_id !== selected.chainId || item.contract_address.toLowerCase() !== selected.contractAddress.toLowerCase())) issues.push({ path: `${path}.contract_address`, message: 'Chain and contract must match the selected token.' });
     if (selected && ((item.symbol && item.symbol !== selected.symbol) || (item.exchange && item.exchange !== selected.exchange))) issues.push({ path: `${path}.asset_id`, message: 'Instrument metadata does not match the selected identifier.' });
     if (!isCurrencyCode(item.currency)) issues.push({ path: `${path}.currency`, message: 'Unknown ISO currency.' });
     if (item.locked && !['true', 'false'].includes(item.locked)) issues.push({ path: `${path}.locked`, message: 'Locked must be true or false.' });
-    const position: Position = {
+    const position = newPosition({
       id: `csv-row-${index + 2}`, ownerId: account[0].ownerId, accountId: account[0].id, instrumentId: selected?.id ?? null,
       name: item.asset_name || selected?.name || item.symbol || (item.asset_type === 'cash' ? item.currency : 'Imported holding'), assetType: item.asset_type as Position['assetType'],
       kind: item.protocol ? 'defi' : 'standard', direction: item.direction as Position['direction'], quantity: item.quantity || null,
       valuationMode: item.valuation_mode as Position['valuationMode'], currency: item.currency, manualUnitPrice: item.unit_price || null,
-      manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null, pool: null,
-      observedAt, priceObservedAt: item.unit_price ? observedAt : null, observationId: null, source: 'manual', stale: false,
-      note: item.note, unlockAt: item.unlock_at || null, withdrawalRestriction: item.withdrawal_restriction || '', closed: false, version: 1,
+      manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null,
+      observedAt, priceObservedAt: item.unit_price ? observedAt : null, note: item.note, unlockAt: item.unlock_at || null,
+      withdrawalRestriction: item.withdrawal_restriction || '',
       ...(item.locked ? { locked: item.locked === 'true' } : {}),
       ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
       ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),
       ...(item.profit_fee_percent ? { profitFeePercent: item.profit_fee_percent } : {}),
       ...(privateInstrument ? { privateInstrument } : {})
-    };
+    });
     issues.push(...validatePosition(position, data.instruments).map((issue) => ({ ...issue, path: `${path}.${issue.path}` })));
     if (issues.length !== start) return;
     if ([...data.positions, ...positions].some((existing) => !existing.closed && existing.accountId === position.accountId && existing.instrumentId === position.instrumentId && existing.assetType === position.assetType && existing.currency === position.currency && existing.direction === position.direction && existing.protocol === position.protocol && existing.chainId === position.chainId && existing.privateInstrument?.contractAddress?.toLowerCase() === position.privateInstrument?.contractAddress?.toLowerCase())) duplicates.push(position.id);
