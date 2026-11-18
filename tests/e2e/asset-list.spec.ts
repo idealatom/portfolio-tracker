@@ -39,6 +39,40 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
 });
 
+test('summarizes collapsed filters and removes one selection without changing the rest', async ({ page }) => {
+  await page.goto('/assets?class=crypto&country=CY&country=unspecified&group=account&sort=name&order=asc');
+  const summary = page.getByRole('group', { name: 'Active filters and sorting' });
+  const chip = (label: string) => summary.getByRole('button', { name: 'Remove ' + label, exact: true });
+  await expect(chip('Country · Cyprus').locator('.fi-cy')).toBeVisible();
+  await expect(chip('Country · Unspecified')).toBeVisible();
+  await expect(chip('Group by · Account')).toBeVisible();
+  await expect(chip('Sort · Asset ↑')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Assign country', exact: true })).toBeHidden();
+
+  await openAssetFilters(page);
+  await expect(summary).toBeHidden();
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('Instrument');
+  await page.getByRole('option', { name: 'Instrument', exact: true }).click();
+  await page.getByRole('button', { name: /^Filters & sorting/ }).click();
+  await expect(chip('Group by · Instrument')).toBeVisible();
+
+  await chip('Country · Cyprus').click();
+  await expect(page).toHaveURL(/country=unspecified&group=instrument&sort=name&order=asc$/);
+  await expect(chip('Country · Unspecified')).toBeVisible();
+  await chip('Group by · Instrument').focus();
+  await page.keyboard.press('Enter');
+  await expect(page).not.toHaveURL(/group=/);
+  await page.reload();
+  await expect(chip('Country · Cyprus')).toHaveCount(0);
+  await chip('Sort · Asset ↑').click();
+  await expect(page).toHaveURL(/class=crypto&country=unspecified$/);
+  await chip('Country · Unspecified').click();
+  await chip('Include values below $1').click();
+  await expect(summary).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Crypto', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
 test('clears search and filters from an empty result while keeping the small-balance preference after reload', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toHaveCount(0);
   await openAssetFilters(page);

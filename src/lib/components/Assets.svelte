@@ -9,6 +9,7 @@
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
   import ActionIcon from './ActionIcon.svelte';
+  import CountryFlag from './CountryFlag.svelte';
   import AssignCountryButton from './AssignCountryButton.svelte';
   import { countries, countryName } from '#lib/domain/countries.ts';
   import AssetIcon from './AssetIcon.svelte';
@@ -186,8 +187,48 @@
   let protocols = $derived([...new Set(scopedRows.map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
   /** Asset class choices; class keys are also asset type keys, so each keeps its type icon. */
   const typeOptions = Object.entries(classLabels).map(([value, label]) => ({ value, label, type: value }));
+  const availabilityOptions = [{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }];
+  const qualityOptions = [{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }];
+  const groupOptions = [{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }];
+  let accountOptions = $derived(data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null })));
+  const countryChoices = [{ value: 'unspecified', label: 'Unspecified' }, ...countries];
+
+  type Chip = { key: string; label: string; countryCode?: string; remove: () => void };
+  type Choice = { value: string; label: string; countryCode?: string };
+  function selections(label: string, values: string[], options: Choice[], change: (next: string[]) => void): Chip[] {
+    return values.map(value => {
+      const option = options.find(item => item.value === value);
+      return {
+        key: label + '/' + value, label: label + ' · ' + (option?.label ?? value),
+        countryCode: option?.countryCode, remove: () => change(values.filter(item => item !== value))
+      };
+    });
+  }
+
+  let chips = $derived.by(() => {
+    const result = [
+      ...selections('Country', view.jurisdictions, countryChoices, next => view.jurisdictions = next),
+      ...selections('Account', view.accounts, accountOptions, next => view.accounts = next),
+      ...selections('Network', view.selectedNetworks, networks, next => view.selectedNetworks = next),
+      ...selections('Protocol', view.selectedProtocols, protocols, next => view.selectedProtocols = next),
+      ...selections('Availability', view.availabilities, availabilityOptions, next => view.availabilities = next),
+      ...selections('view.aluation', view.qualities, qualityOptions, next => view.qualities = next)
+    ];
+    if (accountId || view.types.length > 1) result.push(...selections('Class', view.types, typeOptions, next => view.types = next));
+    if (view.grouping !== 'none') {
+      const label = groupOptions.find(option => option.value === view.grouping)?.label ?? view.grouping;
+      result.push({ key: 'group', label: 'Group by · ' + label, remove: () => view.grouping = 'none' });
+    }
+    if (sortKey !== 'valueUsd' || !sortDescending) {
+      result.push({ key: 'sort', label: `Sort · ${sortLabels[sortKey]} ${sortDescending ? '↓' : '↑'}`,
+        remove: () => { view.sortColumn = 'valueUsd'; view.descending = true; } });
+    }
+    if (view.showClosed) result.push({ key: 'closed', label: 'Include closed positions', remove: () => view.showClosed = false });
+    if (!view.hideSmall) result.push({ key: 'small', label: 'Include values below $1', remove: () => view.setHideSmall(true) });
+    return result;
+  });
+  let canAssignCountry = $derived(syncsUrl && !view.types.length && view.jurisdictions.length === 1 && view.jurisdictions[0] === 'unspecified');
   let activeFilters = $derived(view.filterCount - (accountId ? 0 : view.types.length));
-  let advancedCount = $derived(activeFilters + Number(view.grouping !== 'none') + Number(view.showClosed) + Number(!view.hideSmall) + Number(sortKey !== 'valueUsd' || !sortDescending));
   let canClear = $derived(!!view.search.trim() || activeFilters > 0);
 
   function setSort(column: SortColumn) {
@@ -342,23 +383,35 @@
   <div class="asset-controls">
     <div class="asset-search-row">
       <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
-      <button class="button secondary filter-toggle" aria-controls={panelId} aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters &amp; sorting{advancedCount ? ` · ${advancedCount}` : ''}<span aria-hidden="true">{view.filtersOpen ? '▴' : '▾'}</span></button>
+      <button class="button secondary filter-toggle" aria-controls={panelId} aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters &amp; sorting{chips.length ? ` · ${chips.length}` : ''}<span aria-hidden="true">{view.filtersOpen ? '▴' : '▾'}</span></button>
     </div>
-    {#if syncsUrl && !view.types.length && view.jurisdictions.length === 1 && view.jurisdictions[0] === 'unspecified'}
-      <div class="country-context"><span>Country · <strong>Unspecified</strong></span><AssignCountryButton {data} /></div>
+    {#if (!view.filtersOpen && chips.length) || canAssignCountry}
+      <div class="filter-summary">
+        {#if !view.filtersOpen && chips.length}
+          <div class="filter-chips" role="group" aria-label="Active filters and sorting">
+            {#each chips as chip (chip.key)}
+              <button class="filter-chip" type="button" aria-label={`Remove ${chip.label}`} onclick={chip.remove}>
+                {#if chip.countryCode}<CountryFlag code={chip.countryCode} />{/if}
+                <span>{chip.label}</span><span aria-hidden="true">×</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if canAssignCountry}<AssignCountryButton {data} />{/if}
+      </div>
     {/if}
     <div id={panelId} hidden={!view.filtersOpen} class="advanced-controls">
       <div class="control-grid">
         {#if accountId}<SearchSelect label="Asset class" bind:value={view.types} placeholder="All classes" options={typeOptions} />{/if}
-        {#if !accountId}<SearchSelect label="Account" bind:value={view.accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
+        {#if !accountId}<SearchSelect label="Account" bind:value={view.accounts} placeholder="All accounts" options={accountOptions} />{/if}
         <SearchSelect label="Country / jurisdiction" bind:value={view.jurisdictions} placeholder="All countries" options={countryOptions} />
-        <SearchSelect label="Availability" bind:value={view.availabilities} sort={false} placeholder="Any availability" options={[{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }]} />
-        <SearchSelect label="Valuation quality" bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
+        <SearchSelect label="Availability" bind:value={view.availabilities} sort={false} placeholder="Any availability" options={availabilityOptions} />
+        <SearchSelect label="Valuation quality" bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={qualityOptions} />
         {#if networks.length}<SearchSelect label="Networks" bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}
         {#if protocols.length}<SearchSelect label="DeFi protocols" bind:value={view.selectedProtocols} options={protocols} placeholder="All DeFi protocols" />{/if}
       </div>
       <div class="control-grid view-controls">
-        <SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }]} />
+        <SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={groupOptions} />
         <SearchSelect label="Sort by" value={sortKey} onchange={(key) => setSort(key as SortColumn)} sort={false} options={sortableColumns.map(key => ({ value: key, label: sortLabels[key] }))} />
         <SearchSelect label="Order" value={sortDescending ? 'desc' : 'asc'} onchange={(order) => { view.sortColumn = sortKey; view.descending = order === 'desc'; }} sort={false} options={[{ value: 'desc', label: 'Descending' }, { value: 'asc', label: 'Ascending' }]} />
       </div>
