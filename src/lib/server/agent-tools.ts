@@ -1,6 +1,6 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -21,11 +21,10 @@ export interface AgentBackend {
   call(input: Record<string, unknown>): Promise<any>;
 }
 
-/** Tools that change the portfolio; a read-only token neither lists nor runs them. */
-export const WRITE_TOOLS = ['save_account', 'archive_account', 'delete_account', 'save_position', 'close_position', 'confirm_positions', 'refresh_prices', 'update_settings', 'import_positions_csv'];
+/** Why a read-only token cannot change the portfolio; such a token neither lists nor runs the tools that would. */
+export const READ_ONLY_TOKEN = 'This access token is read-only. Create a token with edit access in Settings → AI agents.';
 export const POSITION_TYPES = ['cash', 'deposit', 'stock', 'fund', 'crypto', 'defi', 'private', 'other'] as const;
 type PositionType = typeof POSITION_TYPES[number];
-const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks, brokers, exchanges, EVM and Bitcoin wallets, other) hold positions: cash, bank deposits, stocks, funds, crypto, DeFi, private investments and other assets. Values are converted to USD.
 - Start with get_portfolio: it lists every account and position with its id and current USD value.
@@ -57,7 +56,7 @@ function optionalText(args: Record<string, unknown>, field: string, max = 200): 
 function id(args: Record<string, unknown>, field: string): string | undefined {
   const value = args[field];
   if (value === undefined) return undefined;
-  if (typeof value !== 'string' || !UUID.test(value)) fail(`${field} must be an id from get_portfolio.`);
+  if (typeof value !== 'string' || !isUuid(value)) fail(`${field} must be an id from get_portfolio.`);
   return value as string;
 }
 
@@ -639,7 +638,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
       description: 'Records that the balances of these manual positions were checked now and are unchanged, which clears their stale warning. To change a balance use save_position instead.',
       inputSchema: { type: 'object', additionalProperties: false, required: ['ids'], properties: { ids: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', format: 'uuid' }, description: 'Positions to confirm.' } } },
       run: async args => {
-        const ids = Array.isArray(args.ids) && args.ids.length && args.ids.length <= 50 && args.ids.every(value => typeof value === 'string' && UUID.test(value)) ? [...new Set(args.ids as string[])] : fail('ids must list 1 to 50 position ids.');
+        const ids = Array.isArray(args.ids) && args.ids.length && args.ids.length <= 50 && args.ids.every(value => typeof value === 'string' && isUuid(value)) ? [...new Set(args.ids as string[])] : fail('ids must list 1 to 50 position ids.');
         const confirmed: string[] = [], failed: { id: string; error: string }[] = [];
         let state: PortfolioData | undefined;
         for (const positionId of ids) {
@@ -719,5 +718,5 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
       }
     }
   ];
-  return tools.filter(tool => access === 'write' || !WRITE_TOOLS.includes(tool.name));
+  return tools.filter(tool => access === 'write' || tool.annotations.readOnlyHint);
 }
