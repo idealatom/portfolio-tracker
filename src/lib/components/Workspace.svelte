@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { ASSET_CLASSES, type AssetClass } from '#lib/domain/types.ts';
+  import { classLabels } from './display';
   import { goto } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
@@ -38,6 +41,8 @@
   let selectedPosition = $state<Position | undefined>();
   let offline = $derived(!portfolio.online);
   let active = $derived(navigation.find((item) => item.id === (section === 'other-assets' ? 'assets' : section)) ?? navigation[0]);
+  let linkedClasses = $derived(page.url.searchParams.getAll('class').filter(code => ASSET_CLASSES.includes(code as AssetClass)));
+  let currentClass = $derived(section === 'other-assets' ? 'other' : section === 'assets' && linkedClasses.length === 1 ? linkedClasses[0] as AssetClass : undefined);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
   /** The account a delete confirmation asks about; it opens over the list or over the account's card. */
@@ -148,8 +153,10 @@
         </div>
         {#if active.id === 'assets'}
           <nav class="asset-tabs" aria-label="Asset views">
-            <a href="/assets" aria-current={section === 'assets' ? 'page' : undefined}>All assets</a>
-            <a href="/other-assets" aria-current={section === 'other-assets' ? 'page' : undefined}>Property &amp; other assets</a>
+            <a href="/assets?class=all" aria-current={section === 'assets' && !linkedClasses.length ? 'page' : undefined}>All assets</a>
+            {#each ASSET_CLASSES as key}
+              <a href={key === 'other' ? '/other-assets' : `/assets?class=${key}`} aria-current={currentClass === key ? 'page' : undefined}>{key === 'other' ? 'Property & other assets' : classLabels[key]}</a>
+            {/each}
           </nav>
         {/if}
         {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Run the server with a database to keep a portfolio.</div>{/if}
@@ -186,7 +193,7 @@
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
-      {#snippet children(close)}<AssetForm startWithOther={section === 'other-assets' && !selectedAccount} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}<AssetForm initialClass={!selectedAccount ? currentClass : undefined} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}

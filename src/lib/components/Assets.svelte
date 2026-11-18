@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Popover, Tooltip } from 'bits-ui';
   import { page } from '$app/state';
-  import { replaceState } from '$app/navigation';
+  import { afterNavigate, replaceState } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, formatMoney, formatQuantity, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
@@ -38,6 +38,12 @@
   let viewKey = $state('');
   /** Only the Assets page mirrors its view in the address bar; the overview list and an account's dialog do not. */
   let syncsUrl = $derived(!compact && !accountId);
+  // Class tabs navigate between query strings on the same mounted Assets page.
+  afterNavigate(({ from, to }) => {
+    if (syncsUrl && from && to && from.url.pathname === to.url.pathname && from.url.search !== to.url.search) {
+      view.applyParams(to.url.searchParams);
+    }
+  });
   onMount(() => {
     view.loadPreferences();
     // The full list restores its filters, sorting and grouping within the browser session; the compact overview list does not.

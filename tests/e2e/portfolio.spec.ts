@@ -62,6 +62,39 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
 
+test('overview country balances lead to filtered holdings and class tabs switch the list and form', async ({ page }) => {
+  await addAccount(page, 'Savings', 'Cyprus');
+  await addCash(page, 'Reserve', '75', 'USD', 'Savings');
+  await addAccount(page, 'Cash box');
+  await addCash(page, 'Pocket cash', '25', 'USD', 'Cash box');
+  await page.goto('/');
+  const table = page.getByRole('table', { name: 'Portfolio by jurisdiction' });
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$75.00');
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('75.0%');
+  await expect(table.getByRole('row', { name: /Unspecified/ })).toContainText('25.0%');
+  await table.getByRole('link', { name: 'Unspecified' }).click();
+  await expect(page.getByRole('button', { name: /Pocket cash/ }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Reserve/ })).toHaveCount(0);
+  const tabs = page.getByRole('navigation', { name: 'Asset views' });
+  await expect(tabs.getByRole('link')).toHaveCount(6);
+  for (const [label, code, radio] of [['Stocks', 'equity', 'Stocks'], ['Private investments', 'private', 'Private'], ['Crypto', 'crypto', 'Crypto']]) {
+    await tabs.getByRole('link', { name: label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp('class=' + code));
+    await expect(tabs.getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('button', { name: /Pocket cash/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add asset', exact: true }).first().click();
+    await expect(page.getByRole('radio', { name: radio, exact: true })).toBeChecked();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  }
+  await tabs.getByRole('link', { name: 'Cash & equivalents' }).click();
+  await expect(page.getByRole('button', { name: /Reserve/ }).filter({ visible: true })).toBeVisible();
+  await tabs.getByRole('link', { name: 'Property & other assets' }).click();
+  await expect(page.getByText('No other assets yet')).toBeVisible();
+  await tabs.getByRole('link', { name: 'All assets' }).click();
+  await expect(tabs.getByRole('link', { name: 'All assets' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: /Pocket cash/ }).filter({ visible: true })).toBeVisible();
+});
+
 test('other assets keep their location and original valuation when created and edited', async ({ page }) => {
   await addAccount(page, 'Household', 'France');
   await addCash(page, 'Daily spending', '300');

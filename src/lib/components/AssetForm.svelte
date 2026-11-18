@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { AssetClass } from '#lib/domain/types.ts';
   import { onDestroy, untrack } from 'svelte';
   import { checkDates, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
   import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
@@ -12,14 +13,15 @@
   import TypeIcon from './TypeIcon.svelte';
   import CountryField from './CountryField.svelte';
   import DecimalInput from './DecimalInput.svelte';
-  let { position, accountId, startWithOther = false, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; startWithOther?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
-  const initial = untrack(() => ({ position, ownerId, startWithOther, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
+  let { position, accountId, initialClass = 'cash', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; initialClass?: AssetClass; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  const initial = untrack(() => ({ position, ownerId, initialClass, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
+  const initialModes = { cash: 'fx', equity: 'market', private: 'manual_total', crypto: 'manual_price', other: 'manual_price' } as const;
   let draft = $state<Position>(initial.position
     ? structuredClone($state.snapshot(initial.position))
     : newPosition({
         id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId,
-        name: '', quantity: '', observedAt: new Date().toISOString(), version: 0,
-        ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_price', quantity: '1' } : {})
+        name: '', quantity: initial.initialClass === 'other' ? '1' : '', observedAt: new Date().toISOString(), version: 0,
+        assetType: initial.initialClass, valuationMode: initialModes[initial.initialClass]
       }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
