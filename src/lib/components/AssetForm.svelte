@@ -11,9 +11,9 @@
   import WebsiteIconField from './WebsiteIconField.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
-  let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
-  const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
-  let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : newPosition({ id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, name: '', quantity: '', observedAt: new Date().toISOString(), version: 0 }));
+  let { position, accountId, startWithOther = false, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; startWithOther?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  const initial = untrack(() => ({ position, ownerId, startWithOther, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
+  let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : newPosition({ id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, name: '', quantity: '', ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_total' } : {}), observedAt: new Date().toISOString(), version: 0 }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
@@ -66,7 +66,7 @@
   let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
   let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
   let showsTerms = $derived(!cash || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent);
-  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || (!!started.note && started.assetType !== 'other') || !!started.withdrawalRestriction || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -294,6 +294,10 @@
     {/if}
   {/if}
 
+  {#if draft.assetType === 'other'}
+    <label>Location or note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="City, country or other details"></textarea></label>
+  {/if}
+
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
   <details class="form-details more-options" bind:open={moreOpen}>
@@ -322,7 +326,7 @@
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
       {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>{/if}
       {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
-      <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>
+      {#if draft.assetType !== 'other'}<label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>{/if}
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
     </div>
   </details>
