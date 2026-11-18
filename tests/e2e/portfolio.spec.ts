@@ -122,41 +122,41 @@ for (const quoteDate of ['2020-01-01T01:02:03.456Z', null]) test(`changing quant
   expect(Date.parse(priceUpdate.priceObservedAt)).toBeGreaterThan(Date.now() - 60_000);
 });
 
-test('changed account and asset forms protect drafts on dismissal and navigation', async ({ page }) => {
+test('changed account and asset forms ask in the app before dropping a draft, on dismissal and navigation', async ({ page }) => {
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  // Picking a type alone is not a draft, so the form closes at once.
+  await page.getByRole('dialog').getByRole('radio', { name: 'Exchange' }).check();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // A browser may suppress its own confirm, which would leave the form impossible to close, so the app asks itself.
+  page.on('dialog', dialog => { throw new Error(`Unexpected native dialog: ${dialog.message()}`); });
+  const ask = page.getByRole('dialog', { name: 'Discard changes?' });
   await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
   await page.getByLabel('Account name', { exact: true }).fill('Draft account');
-  const accountPrompt = page.waitForEvent('dialog');
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByLabel('Account name', { exact: true }).press('Escape');
-  const accountConfirmation = await accountPrompt;
-  expect(accountConfirmation.message()).toContain('Unsaved changes');
+  await expect(ask.getByText('Unsaved changes will be lost.')).toBeVisible();
+  await ask.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  await expect(ask).toBeHidden();
   await expect(page.getByLabel('Account name', { exact: true })).toHaveValue('Draft account');
-  await page.getByRole('dialog').getByRole('button', { name: 'Add account', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add account' }).getByRole('button', { name: 'Add account', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('link', { name: 'Assets', exact: true }).click();
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   await page.getByLabel('Asset name', { exact: true }).fill('Unfinished reserve');
   await page.getByLabel('Balance', { exact: false }).fill('125');
-  const assetPrompt = page.waitForEvent('dialog');
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
-  await assetPrompt;
+  await ask.getByRole('button', { name: 'Keep editing', exact: true }).click();
   await expect(page.getByLabel('Asset name', { exact: true })).toHaveValue('Unfinished reserve');
   await expect(page.getByLabel('Balance', { exact: false })).toHaveValue('125');
-  const navigationPrompt = page.waitForEvent('dialog');
-  page.once('dialog', dialog => dialog.dismiss());
-  const back = page.goBack();
-  await navigationPrompt;
-  await back;
+  // Going back waits for the answer too.
+  await page.goBack();
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'Keep editing', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Add asset', exact: true })).toBeVisible();
-  const discardPrompt = page.waitForEvent('dialog');
-  page.once('dialog', dialog => dialog.accept());
+  await expect(page).toHaveURL(/\/assets$/);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await discardPrompt;
+  await ask.getByRole('button', { name: 'Discard', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   await expect(page.getByLabel('Asset name', { exact: true })).toHaveValue('');
@@ -552,8 +552,8 @@ test('canceling a DeFi breakdown edit does not alter the saved position', async 
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
   await dialog.getByText('Optional USD breakdown', { exact: true }).click();
   await dialog.getByLabel('Supply (USD)', { exact: true }).fill('999');
-  page.once('dialog', confirmation => confirmation.accept());
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Lending position', exact: true })).toBeVisible();
   await expect(dialog.getByText('$100.00', { exact: true })).toBeVisible();
   await expect(dialog.getByText('$999.00', { exact: true })).toHaveCount(0);

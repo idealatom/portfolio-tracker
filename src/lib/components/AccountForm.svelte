@@ -34,7 +34,9 @@
     apiKey = apiSecret = '';
   }
   /** The sync this type of account can use. The demo has no Binance keys to read, so its exchanges stay manual. */
-  let sync = $derived.by(() => { const source = syncSourceFor(draft.kind); return source === 'binance' && portfolio.demo && draft.source !== 'binance' ? null : source; });
+  let sync = $derived(syncSourceFor(draft.kind));
+  /** The demo has no server to read Binance with, so it shows the choice without offering it. */
+  let syncOffered = $derived(!(sync === 'binance' && portfolio.demo));
   /** Every account with a sync chooses its balance source the same way: by hand, or from that sync. */
   function chooseSource(value: string) {
     draft.source = value as Account['source'];
@@ -52,7 +54,11 @@
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
   const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]));
-  $effect(() => { dirty = JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields; });
+  // A new account counts as a draft once something is typed into it; picking its type alone is not worth asking about.
+  $effect(() => {
+    dirty = initial.account ? JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields
+      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || draft.websiteUrl || draft.totalValueUsd);
+  });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
   /** The portfolio after saving, by the same rule the server applies when the balance source changes. */
@@ -90,11 +96,11 @@
   }
 </script>
 
-{#snippet choice(name: string, legend: string, options: [string, string][], value: string, onpick: (value: string) => void, disabled = false)}
+{#snippet choice(name: string, legend: string, options: ([string, string] | [string, string, boolean])[], value: string, onpick: (value: string) => void, disabled = false)}
   <fieldset class="segmented-field" {disabled}>
     <legend>{legend}</legend>
     <div class="segmented" role="radiogroup" aria-label={legend}>
-      {#each options as [optionValue, label]}<label><input type="radio" {name} value={optionValue} checked={value === optionValue} onchange={() => onpick(optionValue)} /><span>{label}</span></label>{/each}
+      {#each options as [optionValue, label, unavailable]}<label><input type="radio" {name} value={optionValue} checked={value === optionValue} disabled={unavailable} onchange={() => onpick(optionValue)} /><span>{label}</span></label>{/each}
     </div>
   </fieldset>
 {/snippet}
@@ -138,7 +144,8 @@
     {/if}
   {/if}
   {#if sync}
-    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [sync, `${SYNC_SOURCES[sync].provider} sync`]], draft.source, chooseSource)}
+    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [sync, `${SYNC_SOURCES[sync].provider} sync`, !syncOffered]], draft.source, chooseSource)}
+    {#if !syncOffered}<small class="source-note">Binance sync connects on your own server, where you enter a read-only API key. The demo keeps exchanges manual.</small>{/if}
     {#if draft.source === 'binance' && !portfolio.demo}
       <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
       <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>

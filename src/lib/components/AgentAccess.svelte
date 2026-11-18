@@ -117,7 +117,7 @@
 {/if}
 
 {#if secret && client}
-  <Modal title="Connect your assistant" wide dirty={!kept} discardMessage="Close without copying the token? It is shown only once; you would need to create a new one." onclose={() => { secret = null; copied = ''; }}>
+  <Modal title="Connect your assistant" wide dirty={!kept} discard={{ title: 'Close without copying the token?', message: 'It is shown only once; you would need to create a new one.', action: 'Close anyway' }} onclose={() => { secret = null; copied = ''; }}>
     {#snippet children(close)}
       <div class="agent-secret">
         <p class="agent-created"><strong>{createdName}</strong> is ready. Copy it now: the token is shown only once.</p>

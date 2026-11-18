@@ -280,6 +280,17 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await expect(wallet.locator('.value-cell')).toContainText('$125');
 });
 
+test('shows where Binance keys go, and why the demo keeps exchanges manual', async ({ page }) => {
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add account' });
+  await form.getByRole('radio', { name: 'Exchange' }).check();
+  // The choice is there, as on a server, but the demo has no server to read Binance with.
+  await expect(form.getByRole('radio', { name: 'Binance sync' })).toBeDisabled();
+  await expect(form.getByText(/Binance sync connects on your own server, where you enter a read-only API key/)).toBeVisible();
+  await expect(form.getByRole('radio', { name: 'Manual', exact: true })).toBeChecked();
+});
+
 test('can save a manual account after switching away from a synced account type', async ({ page }) => {
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Add account', exact: true }).click();
