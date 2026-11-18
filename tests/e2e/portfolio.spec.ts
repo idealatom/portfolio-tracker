@@ -58,6 +58,36 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
 
+test('other assets keep their location and original valuation when created and edited', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Daily spending', '300');
+  await page.getByRole('link', { name: 'Other assets', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'No other assets yet' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add asset' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: 'Other', exact: true })).toBeChecked();
+  await dialog.getByLabel('Asset name', { exact: true }).fill('Studio');
+  await dialog.getByLabel('Location or note').fill('Porto');
+  await dialog.getByRole('combobox', { name: 'Currency', exact: true }).fill('EUR');
+  await page.getByRole('option', { name: /^EUR ·/ }).click();
+  await dialog.getByLabel('Total value (EUR)', { exact: true }).fill('120000');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  const studio = page.getByRole('list', { name: 'Other assets' }).getByRole('button', { name: /Studio/ });
+  await expect(studio).toContainText('120,000.00 EUR');
+  await expect(studio).toContainText('Porto');
+  await expect(page.getByText('Daily spending')).toHaveCount(0);
+  await studio.click();
+  await dialog.getByRole('button', { name: 'Edit position' }).click();
+  await dialog.getByLabel('Total value (EUR)', { exact: true }).fill('125000');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(studio).toContainText('125,000.00 EUR');
+  await expect(studio).toContainText('Porto');
+  await page.getByRole('link', { name: 'Assets', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Studio/ }).filter({ visible: true })).toHaveCount(1);
+});
+
 test('metadata edits preserve balance freshness while amount changes and explicit confirmation update it', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'Old reserve', '100');
