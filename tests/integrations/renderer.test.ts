@@ -5,7 +5,7 @@ import type { Duplex } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { chromeRenderer, rendererFromEnv, type DevToolsSocket, type PageRenderer } from '../../src/lib/server/renderer.ts';
-import { fetchDeBank } from '../../src/lib/server/sources.ts';
+import { fetchDeBank } from '../../src/lib/server/debank.ts';
 
 type Command = { id: number; method: string; params: Record<string, unknown>; sessionId?: string };
 

@@ -2,6 +2,8 @@ import { Decimal } from '../domain/decimal.ts';
 import { quoteIndex } from '../domain/records.ts';
 import type { Instrument, PortfolioData, Position, Quote } from '../domain/types.ts';
 import { cryptoInstrument, pricesAgree } from './prices.ts';
+import type { Database } from './database.ts';
+import type { StoredPortfolio } from './types.ts';
 
 export type FetchedPrices = Map<string, { quote: Quote; symbol: string | null }>;
 
@@ -62,6 +64,15 @@ export function priceWalletHoldings(state: PortfolioData, prices: FetchedPrices,
     converted++;
   }
   return { instruments, quotes, mismatches, converted };
+}
+
+/** Prices wallet holdings with `prices` and stores the shared instruments and quotes, before the portfolio commit. */
+export async function storeWalletPrices(state: StoredPortfolio, prices: FetchedPrices, scope: { accountId?: string; bump: boolean }, rpc: Database) {
+  const priced = priceWalletHoldings(state, prices, scope);
+  const known = new Set(state.instruments.map(instrument => instrument.id));
+  const quotes = priced.quotes.filter(quote => quote.instrumentId && known.has(quote.instrumentId));
+  if (quotes.length || priced.instruments.length) await rpc('store_quotes', { p_quotes: quotes, p_instruments: priced.instruments });
+  return { ...priced, changed: priced.converted > 0 || quotes.length > 0 };
 }
 
 /** Market instruments of open DeBank holdings and the DeBank-valued tokens that could move to a market price. */

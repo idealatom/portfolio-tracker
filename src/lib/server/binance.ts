@@ -4,9 +4,9 @@ import { isDecimal } from '../domain/validation.ts';
 import { mergeQuotes, newInstrument, newObservation, newPosition } from '../domain/records.ts';
 import type { Account, Instrument, Quote } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
-import type { StoredPortfolio } from './types.ts';
+import type { StoredPortfolio, SyncContext, SyncOutcome } from './types.ts';
 import type { Database } from './database.ts';
-import { fetchJson, SourceError } from './http.ts';
+import { fetchJson, SourceError, withBudget } from './http.ts';
 import { fetchCryptoPrices } from './prices.ts';
 
 interface BinanceCredentials { apiKey: string; secret: string }
@@ -243,11 +243,14 @@ function applyBalances(state: StoredPortfolio, account: Account, balances: Balan
   return { observation, instruments: [...instruments.values()] };
 }
 
-export async function refreshBinanceAccount(account: Account, state: StoredPortfolio, rpc: Database, transport: typeof fetch, manual: boolean, errors: RefreshProblem[]) {
+/** Reads a connected Binance account's balances, unless Binance or the account's own cooldown holds it back. */
+export async function refreshBinanceAccount(account: Account, context: SyncContext): Promise<SyncOutcome> {
+  const { state, rpc, errors, manual } = context;
+  const transport = withBudget(context.transport, 25_000);
   const current = state.accounts.find(row => row.id === account.id && row.version === account.version);
   if (!current) {
     errors.push({ source: 'binance', accountId: account.id, code: 'binance_account_changed' });
-    return;
+    return {};
   }
   const claim = await rpc<{ status: 'missing' | 'cooldown' | 'backoff'; retryAfter?: string } | { status: 'ready'; uid: string; apiKey: string; secret: string }>(
     'claim_binance_refresh', { p_owner_id: account.ownerId, p_account_id: account.id, p_manual: manual }
@@ -256,14 +259,14 @@ export async function refreshBinanceAccount(account: Account, state: StoredPortf
     if (claim.status === 'missing' || manual) errors.push({ source: 'binance', accountId: account.id,
       code: claim.status === 'missing' ? 'binance_not_configured' : claim.status === 'backoff' ? 'binance_rate_limited' : 'binance_cooldown',
       retryAfter: claim.retryAfter });
-    return;
+    return {};
   }
   let balances: Balance[];
   try { balances = await withBinanceBackoff(rpc, () => fetchBinanceBalances(claim, claim.uid, transport)); }
   catch (error) {
     if (!(error instanceof SourceError)) throw error;
     errors.push({ source: 'binance', accountId: account.id, code: error.code, retryAfter: error.retryAfter });
-    return;
+    return {};
   }
 
   const { observation, instruments } = applyBalances(state, current, balances, new Date().toISOString());
@@ -271,5 +274,5 @@ export async function refreshBinanceAccount(account: Account, state: StoredPortf
   const existing = new Set(state.instruments.map(row => row.id));
   state.instruments.push(...instruments.filter(row => !existing.has(row.id)));
   state.quotes = mergeQuotes(state.quotes, quotes);
-  return observation;
+  return { observation };
 }

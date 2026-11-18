@@ -19,10 +19,6 @@ const debank: Record<string, string> = {
   sync_paused: 'DeBank sync is paused for this wallet. Resume sync from Accounts to update its balances.',
   manual_confirmation_required: 'This wallet is valued by hand: confirm or edit its value instead of syncing it.',
   older_source_observation: 'DeBank returned data older than the last sync, so the newer values were kept.',
-  bitcoin_unavailable: 'Bitcoin address lookup failed. The last confirmed balance was kept.',
-  bitcoin_rate_limited: 'The Bitcoin explorer limited requests. The last confirmed balance was kept.',
-  bitcoin_invalid_response: 'The Bitcoin explorer returned invalid address data. The last confirmed balance was kept.',
-  bitcoin_scan_limit: 'The scan reached 200 addresses in one branch before finding a full unused gap. The last confirmed balance was kept.',
   account_changed: 'The wallet was edited while it synced, so this sync was discarded. Sync it again.',
   source_blocked: 'DeBank refused the automatic read, for example with a captcha. Previous values were kept; try again later.',
   source_not_ready: 'DeBank was still loading the wallet. Previous values were kept; try again in a few minutes.',
@@ -44,6 +40,13 @@ const debank: Record<string, string> = {
   source_redirect: 'DeBank redirected the wallet page elsewhere, so it was not read. Previous values were kept; try again later.'
 };
 
+const bitcoin: Record<string, string> = {
+  bitcoin_unavailable: 'Bitcoin address lookup failed. The last confirmed balance was kept.',
+  bitcoin_rate_limited: 'The Bitcoin explorer limited requests. The last confirmed balance was kept.',
+  bitcoin_invalid_response: 'The Bitcoin explorer returned invalid address data. The last confirmed balance was kept.',
+  bitcoin_scan_limit: 'The scan reached 200 addresses in one branch before finding a full unused gap. The last confirmed balance was kept.'
+};
+
 const binance: Record<string, string> = {
   binance_not_configured: 'Edit this exchange account and enter its Binance API key and secret to sync balances.',
   binance_auth: 'Binance declined this key. Check both values and the API key’s IP restrictions.',
@@ -63,6 +66,7 @@ const prices: Record<string, string> = {
   fx_rate_limited: 'The exchange rate provider is busy; the last rates are used until the next refresh.',
   fx_invalid_response: 'The exchange rate provider sent an unreadable reply; the last rates are used.',
   crypto_unavailable: 'Crypto prices could not be updated right now; the last prices are used.',
+  crypto_rate_limited: 'The crypto price provider is busy; the last prices are used until the next refresh.',
   crypto_invalid_response: 'The crypto price provider sent an unreadable reply; the last prices are used.',
   crypto_history_unavailable: 'Crypto price history could not be filled in; it is retried on the next refresh.',
   stock_history_unavailable: 'Stock price history could not be filled in; it is retried on the next refresh.',
@@ -81,9 +85,8 @@ const stocks: Record<string, string> = {
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
-  if (problem.code in debank) return debank[problem.code];
-  if (problem.code in binance) return binance[problem.code];
-  if (problem.code in prices) return prices[problem.code];
+  const known = [debank, bitcoin, binance, prices].find(messages => problem.code in messages);
+  if (known) return known[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
   if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';
   if (problem.source === 'debank') return `The DeBank sync did not complete (${problem.code.replaceAll('_', ' ')}). Previous values were kept; try again later.`;

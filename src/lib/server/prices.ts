@@ -2,7 +2,7 @@ import { chains } from '../catalog.ts';
 import { Decimal } from '../domain/decimal.ts';
 import { newInstrument } from '../domain/records.ts';
 import type { Instrument, Quote } from '../domain/types.ts';
-import { fetchJson, jsonObject } from './http.ts';
+import { fetchJson, jsonObject, SourceError } from './http.ts';
 
 /** Crypto market prices come from the free DefiLlama coins API: no key, priced by chain and contract address. */
 export const CRYPTO_PRICE_SOURCE = 'DefiLlama';
@@ -117,4 +117,35 @@ export function pricesAgree(sourceValueUsd: string, marketValueUsd: string): boo
   const source = new Decimal(sourceValueUsd).abs();
   if (source.lt(25)) return true;
   return new Decimal(marketValueUsd).abs().minus(source).abs().div(source).lte('0.2');
+}
+
+/** USD exchange rates of the given currencies from Frankfurter, as quotes of USD per unit. USD itself needs no request. */
+export async function fetchFx(currencies: string[], fetchImpl: typeof fetch = fetch, now = new Date()): Promise<Quote[]> {
+  const requested = new Set(currencies.map((code) => code.trim().toUpperCase()).filter((code) => /^[A-Z]{3}$/.test(code)));
+  const fetchedAt = now.toISOString();
+  const quotes: Quote[] = [];
+  if (requested.delete('USD')) {
+    quotes.push({ id: 'fx:USD', instrumentId: null, currency: 'USD', price: '1', kind: 'fx', source: 'USD identity', observedAt: fetchedAt, fetchedAt, dataDate: fetchedAt.slice(0, 10), stale: false });
+  }
+  if (!requested.size) return quotes;
+  // Fetch the supported set once: an unsupported requested currency cannot reject the whole batch.
+  const rows = await fetchJson(fetchImpl, 'https://api.frankfurter.dev/v2/rates?base=USD&expand=providers', {
+    source: 'fx', maxBytes: 256_000, retries: 2, now, init: { headers: { accept: 'application/json' } }
+  });
+  if (!Array.isArray(rows)) throw new SourceError('fx_invalid_response');
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || row.base !== 'USD' || !requested.has(row.quote) || seen.has(row.quote)) continue;
+    const date = typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? new Date(`${row.date}T00:00:00.000Z`) : null;
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== row.date || date > now) continue;
+    if (!['string', 'number'].includes(typeof row.rate) || !/^\d+(?:\.\d+)?$/.test(String(row.rate))) continue;
+    const rate = new Decimal(row.rate);
+    if (!rate.isFinite() || !rate.gt(0)) continue;
+    seen.add(row.quote);
+    const providers = Array.isArray(row.providers) ? row.providers.flatMap((provider: unknown) =>
+      provider && typeof provider === 'object' && 'key' in provider && typeof provider.key === 'string'
+        && /^[a-z\d_-]{1,32}$/i.test(provider.key) && !('excluded' in provider && provider.excluded === true) ? [provider.key] : []).join(', ') : '';
+    quotes.push({ id: `fx:${row.quote}`, instrumentId: null, currency: row.quote, price: new Decimal(1).div(rate).toFixed(), kind: 'fx', source: `Frankfurter v2${providers ? ` (${providers})` : ' (reference)'}`, observedAt: date.toISOString(), fetchedAt, dataDate: row.date, stale: false });
+  }
+  return quotes;
 }

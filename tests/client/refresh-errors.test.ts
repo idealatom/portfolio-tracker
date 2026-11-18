@@ -4,8 +4,12 @@ import { refreshProblemMessage, refreshStatusMessage } from '../../src/lib/share
 
 describe('refresh problem explanations', () => {
   it('explains every problem code the refresh and its sources can report', () => {
-    const sources = ['refresh.ts', 'sources.ts', 'stocks.ts', 'prices.ts'].map(file => readFileSync(`src/lib/server/${file}`, 'utf8')).join('\n');
+    const sources = ['refresh.ts', 'debank.ts', 'stocks.ts', 'prices.ts', 'bitcoin.ts', 'binance.ts'].map(file => readFileSync(`src/lib/server/${file}`, 'utf8')).join('\n');
+    // fetchJson names its failures after the source it reads.
+    const fetched = [...sources.matchAll(/source: '([a-z]+)', maxBytes/g)].map(match => match[1]);
+    expect(fetched).toEqual(expect.arrayContaining(['fx', 'crypto', 'stock', 'bitcoin', 'binance']));
     const codes = new Set([
+      ...fetched.flatMap(source => ['unavailable', 'rate_limited', 'invalid_response'].map(kind => `${source}_${kind}`)),
       ...[...sources.matchAll(/code: '([a-z_]+)'/g)].map(match => match[1]),
       ...[...sources.matchAll(/error_code: '([a-z_]+)'/g)].map(match => match[1]),
       ...[...sources.matchAll(/SourceError\('([a-z_]+)'/g)].map(match => match[1]),

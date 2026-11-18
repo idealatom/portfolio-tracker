@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchDeBank, fetchFx, parseDeBank } from '../../src/lib/server/sources.ts';
+import { fetchDeBank, parseDeBank } from '../../src/lib/server/debank.ts';
+import { fetchFx } from '../../src/lib/server/prices.ts';
 import { readBoundedText } from '../../src/lib/server/http.ts';
 import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 

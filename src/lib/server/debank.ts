@@ -1,11 +1,17 @@
 import { Decimal } from '../domain/decimal.ts';
-import { debankSourceAgeMs, reconciliationTolerance } from '../domain/valuation.ts';
+import { canSyncWallet } from '../domain/accounts.ts';
+import { newInstrument, newObservation, newPosition } from '../domain/records.ts';
+import type { Account } from '../domain/types.ts';
+import { debankObservationStale, debankSourceAgeMs, reconciliationTolerance } from '../domain/valuation.ts';
 import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
-import type { Quote } from '../domain/types.ts';
-import { fetchJson, SourceError } from './http.ts';
-import type { PageRenderer } from './renderer.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
+import { stableUuid } from './hash.ts';
+import { sourceProblem, withBudget } from './http.ts';
+import { fetchCryptoPrices } from './prices.ts';
+import type { PageRenderer } from './renderer.ts';
+import type { SyncContext, SyncOutcome } from './types.ts';
+import { lockedByLabel, storeWalletPrices, walletInstrument, type FetchedPrices } from './wallets.ts';
 
 export const DEBANK_PARSER_VERSION = 'debank-dom-v5';
 
@@ -60,36 +66,6 @@ function emptyDeBank(address: string, fetchedAt: string): DeBankResult {
     reconciliation_warning: false, duration_ms: 0, browser_ms_used: null,
     quota_uncertain: true, retry_after: null, error_code: null
   };
-}
-
-export async function fetchFx(currencies: string[], fetchImpl: typeof fetch = fetch, now = new Date()): Promise<Quote[]> {
-  const requested = new Set(currencies.map((code) => code.trim().toUpperCase()).filter((code) => /^[A-Z]{3}$/.test(code)));
-  const fetchedAt = now.toISOString();
-  const quotes: Quote[] = [];
-  if (requested.delete('USD')) {
-    quotes.push({ id: 'fx:USD', instrumentId: null, currency: 'USD', price: '1', kind: 'fx', source: 'USD identity', observedAt: fetchedAt, fetchedAt, dataDate: fetchedAt.slice(0, 10), stale: false });
-  }
-  if (!requested.size) return quotes;
-  // Fetch the supported set once: an unsupported requested currency cannot reject the whole batch.
-  const rows = await fetchJson(fetchImpl, 'https://api.frankfurter.dev/v2/rates?base=USD&expand=providers', {
-    source: 'fx', maxBytes: 256_000, retries: 2, now, init: { headers: { accept: 'application/json' } }
-  });
-  if (!Array.isArray(rows)) throw new SourceError('fx_invalid_response');
-  const seen = new Set<string>();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object' || row.base !== 'USD' || !requested.has(row.quote) || seen.has(row.quote)) continue;
-    const date = typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? new Date(`${row.date}T00:00:00.000Z`) : null;
-    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== row.date || date > now) continue;
-    if (!['string', 'number'].includes(typeof row.rate) || !/^\d+(?:\.\d+)?$/.test(String(row.rate))) continue;
-    const rate = new Decimal(row.rate);
-    if (!rate.isFinite() || !rate.gt(0)) continue;
-    seen.add(row.quote);
-    const providers = Array.isArray(row.providers) ? row.providers.flatMap((provider: unknown) =>
-      provider && typeof provider === 'object' && 'key' in provider && typeof provider.key === 'string'
-        && /^[a-z\d_-]{1,32}$/i.test(provider.key) && !('excluded' in provider && provider.excluded === true) ? [provider.key] : []).join(', ') : '';
-    quotes.push({ id: `fx:${row.quote}`, instrumentId: null, currency: row.quote, price: new Decimal(1).div(rate).toFixed(), kind: 'fx', source: `Frankfurter v2${providers ? ` (${providers})` : ' (reference)'}`, observedAt: date.toISOString(), fetchedAt, dataDate: row.date, stale: false });
-  }
-  return quotes;
 }
 
 export function parseDeBank(html: string, address: string, fetchedAt: string): DeBankResult {
@@ -283,4 +259,67 @@ export async function fetchDeBank(address: string, config: { renderer: PageRende
   }
   if (rendered.finalUrl && rendered.finalUrl !== url && rendered.finalUrl !== `${url}/`) return { ...result, ...usage, status: 'blocked', error_code: 'source_redirect' };
   return { ...parseDeBank(rendered.html, result.address, now().toISOString()), ...usage };
+}
+
+/**
+ * Reads a DeBank wallet in the server's browser and records what it holds: amounts and DeBank's values from the page,
+ * then market prices for the tokens, checked against DeBank's own value of each holding.
+ */
+export async function refreshDeBankWallet(account: Account, context: SyncContext): Promise<SyncOutcome> {
+  const { state, rpc, config: { renderer }, transport, errors, lease } = context;
+  const problem = (code: string) => errors.push({ source: 'debank', accountId: account.id, code });
+  if (!renderer) { problem('source_unverified'); return {}; }
+  if (context.outsideSyncLimit.has(account.id)) { problem('wallet_limit'); return { deferred: { keepTurn: false } }; }
+  const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id, p_daily_limit_seconds: renderer.dailyLimitSeconds });
+  if (attempt.status !== 'acquired') {
+    errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
+    // A wallet held back by a browser allowance keeps its turn; one held back by its own schedule or pause does not.
+    return { deferred: { nextAvailableAt: attempt.nextAvailableAt, keepTurn: attempt.reason !== 'frequency' && attempt.reason !== 'sync_paused' } };
+  }
+  const result = await fetchDeBank(account.address!, { renderer, fetchImpl: transport });
+  const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;
+  await rpc('finish_browser_attempt', { p_attempt_id: attempt.attemptId, p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_measured_seconds: result.browser_ms_used === null ? null : result.browser_ms_used / 1000, p_outcome: result.quota_uncertain ? 'unknown' : valid ? 'success' : 'error', p_error: result.error_code, p_retry_after: result.retry_after });
+  const current = state.accounts.find((row) => row.id === account.id);
+  const olderSource = result.source_updated_at !== null && current?.totalObservedAt != null && Date.parse(result.source_updated_at) < Date.parse(current.totalObservedAt);
+  if (!valid || olderSource || !current || !canSyncWallet(current) || current.version !== account.version) {
+    problem(olderSource ? 'older_source_observation' : valid ? 'account_changed' : result.error_code ?? result.status);
+    return {};
+  }
+  const { ownerId } = current;
+  const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId: account.id, source: 'debank', observedAt: result.fetched_at, fetchedAt: result.fetched_at, sourceAge: result.source_age, parserVersion: result.parser_version, totalValueUsd: result.total_usd, detailComplete: result.detail_complete, precision: result.precision ?? undefined, roundingErrorUsd: result.total_rounding_error_usd });
+  const stale = debankObservationStale(observation, result.fetched_at);
+  state.observations.push(observation);
+  // Positions are valued by amount and market price; the DeBank total stays as the reference the remainder is measured against.
+  Object.assign(current, { valuationMode: 'detailed', totalValueUsd: result.total_usd, totalObservedAt: result.source_updated_at, observationId: observation.id, detailComplete: result.detail_complete, stale, version: current.version + 1 });
+  const ids = new Set<string>();
+  for (const detail of result.positions) {
+    // The same row of the same wallet keeps its position, and with it its history, from one sync to the next.
+    const id = stableUuid(`${ownerId}:${account.id}:${detail.source_id}`);
+    ids.add(id);
+    const index = state.positions.findIndex((position) => position.id === id);
+    const value = new Decimal(detail.value_usd);
+    const identified = detail.chain_id && (detail.contract_address || detail.native);
+    const position = newPosition({ id, ownerId, accountId: account.id, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool), version: index < 0 ? 1 : state.positions[index].version + 1, iconUrl: detail.icon_url, protocolIconUrl: detail.protocol_icon_url });
+    if (identified) position.privateInstrument = newInstrument({ id: detail.source_id, assetType: 'crypto', name: detail.name, symbol: detail.symbol ?? '', provider: 'DeBank', providerId: detail.source_id, chainId: detail.chain_id, contractAddress: detail.contract_address, native: detail.native, iconUrl: detail.icon_url });
+    if (index < 0) state.positions.push(position); else state.positions[index] = position;
+  }
+  for (const position of state.positions) {
+    if (position.accountId !== account.id || position.source !== 'debank' || ids.has(position.id)) continue;
+    // A position missing from the page is gone; whatever DeBank still counts without a row stays in the wallet remainder.
+    if (!position.stale || !position.closed) Object.assign(position, { stale: true, closed: true, version: position.version + 1 });
+  }
+  // Amounts come from this sync; prices from the market, checked against DeBank's own value of each holding.
+  const remaining = context.deadline - Date.now();
+  const tokens = [...new Map(state.positions.filter(position => position.accountId === account.id && !position.closed && position.observationId === observation.id)
+    .flatMap(position => { const instrument = walletInstrument(position, state.instruments); return instrument?.provider === 'defillama' ? [[instrument.id, instrument] as const] : []; })).values()];
+  let prices: FetchedPrices = new Map();
+  if (tokens.length && remaining > 3_000) {
+    try { prices = await fetchCryptoPrices(tokens, withBudget(transport, Math.min(15_000, remaining))); }
+    catch (error) { errors.push(sourceProblem('crypto', error, 'crypto_unavailable')); }
+  }
+  const priced = await storeWalletPrices(state, prices, { accountId: account.id, bump: false }, rpc);
+  for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', accountId: account.id, symbol: mismatch.symbol, code: 'price_mismatch' });
+  // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
+  if (result.reconciliation_warning) problem('details_incomplete');
+  return { observation };
 }

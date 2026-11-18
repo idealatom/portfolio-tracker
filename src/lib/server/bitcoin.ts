@@ -1,12 +1,10 @@
-import { bitcoinAccountKey, bitcoinAddress, BITCOIN_FORMATS, type BitcoinFormat, type BitcoinScanMode } from '../domain/bitcoin.ts';
+import { bitcoinAccountKey, bitcoinAddress, BITCOIN_FORMATS, BITCOIN_SYNC_INTERVAL_MS, type BitcoinFormat, type BitcoinScanMode } from '../domain/bitcoin.ts';
 import { newInstrument, newObservation, newPosition } from '../domain/records.ts';
-import type { Account, Observation, Quote } from '../domain/types.ts';
-import type { RefreshProblem } from '../shared/refresh-errors.ts';
-import type { StoredPortfolio } from './types.ts';
-import type { Database } from './database.ts';
+import type { Account, Quote } from '../domain/types.ts';
+import type { SyncContext, SyncOutcome } from './types.ts';
 import { fetchCryptoPrices } from './prices.ts';
 import type { FetchedPrices } from './wallets.ts';
-import { fetchJson, SourceError, sourceProblem } from './http.ts';
+import { fetchJson, SourceError, sourceProblem, withBudget } from './http.ts';
 
 export const BITCOIN_GAP_LIMIT = 20;
 const ADDRESS_LIMIT = 200; // Per format and branch. A scan that reaches this cap without a full gap fails.
@@ -77,21 +75,25 @@ export async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fe
   }
 }
 
-/** Refresh one wallet and prepare its observation for the same commit as the position and snapshot. */
-export async function refreshBitcoinWallet(account: Account, state: StoredPortfolio, rpc: Database, transport: typeof fetch,
-  priceTransport: typeof fetch, apiUrl: string | undefined, errors: RefreshProblem[]): Promise<Observation | null> {
+/**
+ * Scans one wallet once a day, or when asked for by name, and prepares its observation for the same commit as the
+ * position and snapshot.
+ */
+export async function refreshBitcoinWallet(account: Account, { state, rpc, transport, config, errors, requested }: SyncContext): Promise<SyncOutcome> {
+  const due = !account.totalObservedAt || Date.now() - Date.parse(account.totalObservedAt) >= BITCOIN_SYNC_INTERVAL_MS;
+  if (!requested && !(due && await rpc<boolean>('claim_quote_refresh', { p_source: `bitcoin:${account.id}` }))) return {};
   const ownerId = account.ownerId;
   const [balance, prices] = await Promise.all([
-    scanBitcoinAccount(account.bitcoinXpub!, account.bitcoinScanMode ?? 'auto', transport, 48_000, apiUrl)
+    scanBitcoinAccount(account.bitcoinXpub!, account.bitcoinScanMode ?? 'auto', transport, 48_000, config.bitcoinEsploraUrl)
       .catch(error => { errors.push(sourceProblem('bitcoin', error, 'bitcoin_unavailable', { accountId: account.id })); return null; }),
     // A balance remains valid when the price source fails. Hourly quotes can value it later.
-    fetchCryptoPrices([bitcoinInstrument], priceTransport).catch((): FetchedPrices => new Map())
+    fetchCryptoPrices([bitcoinInstrument], withBudget(transport, 10_000)).catch((): FetchedPrices => new Map())
   ]);
-  if (!balance) return null;
+  if (!balance) return {};
   const current = state.accounts.find(row => row.id === account.id);
   if (!current || current.archived || current.version !== account.version) {
     errors.push({ source: 'bitcoin', accountId: account.id, code: 'account_changed' });
-    return null;
+    return {};
   }
   const price = prices.get(bitcoinInstrument.id)?.quote;
   await rpc('store_quotes', { p_instruments: [bitcoinInstrument], p_quotes: price ? [price] : [] });
@@ -115,5 +117,5 @@ export async function refreshBitcoinWallet(account: Account, state: StoredPortfo
   else state.positions.push(position);
   state.observations.push(observation);
   Object.assign(current, { observationId: observation.id, totalObservedAt: now, detailComplete: true, stale: false, version: current.version + 1 });
-  return observation;
+  return { observation };
 }

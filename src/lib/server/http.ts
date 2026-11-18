@@ -89,6 +89,13 @@ export async function fetchJson(fetchImpl: typeof fetch, url: string, request: J
   }
 }
 
+/** `transport` with all its requests together limited to `milliseconds`; `signal` says when that time is up. */
+export function withBudget(transport: typeof fetch, milliseconds: number): typeof fetch & { signal: AbortSignal } {
+  const budget = AbortSignal.timeout(milliseconds);
+  const limited: typeof fetch = (input, init) => transport(input, { ...init, signal: AbortSignal.any(init?.signal ? [budget, init.signal] : [budget]) });
+  return Object.assign(limited, { signal: budget });
+}
+
 /** The refresh problem a failed source call leaves: the source's own code and retry time, or `fallback` for any other failure. */
 export function sourceProblem(source: string, error: unknown, fallback: string, details: Pick<RefreshProblem, 'accountId' | 'symbol'> = {}): RefreshProblem {
   const known = error instanceof SourceError;
