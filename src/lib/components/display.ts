@@ -326,6 +326,12 @@ export function estimateMoney(value: string | null, evidence?: Pick<ValuedItem, 
   return `${evidence.precision === 'less_than' ? 'Less than ' : ''}${formatMoney(value, 'USD', decimals)}`;
 }
 
+/** Money in a column read top to bottom: whole dollars, with cents only below $10 where they still matter. */
+export function listMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
+  if (value === null || new Decimal(value).abs().lt(10)) return estimateMoney(value, evidence);
+  return `${evidence?.precision === 'less_than' ? 'Less than ' : ''}${formatMoney(value, 'USD', 0)}`;
+}
+
 /** Money with an explicit sign for changes: +$1.00, -$1.00, $0.00. */
 export function signedMoney(value: string, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
   const formatted = estimateMoney(value, evidence);

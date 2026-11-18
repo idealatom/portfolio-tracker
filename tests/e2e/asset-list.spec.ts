@@ -61,29 +61,33 @@ test('clears search and filters from an empty result while keeping the small-bal
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
   await page.goto('/accounts');
-  const card = page.locator('.accounts-table tbody');
-  await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
-  await expect(card.getByText('Last successful sync:')).toBeVisible();
+  const card = page.getByRole('dialog', { name: 'Wallet' });
+  const lastSync = card.locator('dt', { hasText: 'Last successful sync' }).locator('+ dd');
+  await page.getByRole('button', { name: 'Wallet', exact: true }).click();
+  await expect(lastSync).toBeVisible();
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     saved.refresh = { status: 'success', errors: [], accountErrors: [{ source: 'debank', accountId: saved.state.accounts[0].id, code: 'frequency', retryAfter: '2026-10-10T00:46:00Z' }], nextAvailableAt: '2026-10-09T19:32:00Z' };
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
+  // A scheduled wait is explained, not flagged, and the code itself never shows.
+  const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet', exact: true }) });
+  await expect(row).not.toContainText('frequency');
+  await page.getByRole('button', { name: 'Wallet', exact: true }).click();
   await expect(card).toContainText(/Manual sync has no fixed cooldown/);
-  await expect(card).toContainText(/Last attempt deferred until: Oct 10, 2026(?:,| at) 00:46/);
-  const lastSync = await card.getByText('Last successful sync:').innerText();
-  await page.getByRole('button', { name: 'Sync DeBank', exact: true }).click();
+  await expect(card).toContainText(/Next automatic sync: Oct 10, 2026(?:,| at) 00:46/);
+  // The wallet's own warning stays; the wait adds none of its own.
+  await expect(card.locator('.status-badge')).toHaveText('Partial breakdown');
+  const before = await lastSync.innerText();
+  await card.getByRole('button', { name: 'Sync DeBank', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Demo mode uses manual values' })).toBeVisible();
-  await expect(card.getByText('Last successful sync:')).toHaveText(lastSync);
+  await expect(lastSync).toHaveText(before);
 });
 
 test('DeBank distinguishes a current cooldown from retained wallet warnings', async ({ page }) => {
   await page.goto('/accounts');
-  const card = page.locator('.accounts-table tbody');
-  await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
-  await expect(card.getByText('Last successful sync:')).toBeVisible();
+  const card = page.getByRole('dialog', { name: 'Wallet' });
   for (const globalCooldown of [true, false]) {
     await page.evaluate((globalCooldown) => {
       const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
@@ -95,10 +99,11 @@ test('DeBank distinguishes a current cooldown from retained wallet warnings', as
       sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
     }, globalCooldown);
     await page.reload();
-    await page.getByRole('button', { name: 'Details for Wallet', exact: true }).click();
-    await expect(card.locator('.sync-status .status-badge')).toHaveText(globalCooldown ? 'Sync deferred' : 'source stale');
+    await page.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await expect(card.locator('.status-badge')).toHaveText(globalCooldown ? 'Sync deferred' : 'Sync failed');
+    await expect(card.locator('.status-badge')).toHaveClass(/warning/);
     await expect(card).toContainText(/DeBank returned data older than 5 minutes/);
-    await expect(card).toContainText(globalCooldown ? /Last attempt deferred until:.*00:47/ : /Last attempt deferred until:.*00:46/);
+    await expect(card).toContainText(globalCooldown ? /Next attempt after:.*00:47/ : /Retry after:.*00:46/);
   }
 });
 
@@ -592,7 +597,8 @@ test('persists an account website and displays its favicon using only the hostna
   const requests: string[] = [];
   await page.route('https://icons.duckduckgo.com/**', route => { requests.push(route.request().url()); return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="teal"/></svg>' }); });
   await page.goto('/accounts');
-  await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Wallet', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Website for icon', { exact: true }).fill('https://wio.io/private/path?secret=123');
   await page.getByRole('button', { name: 'Save account', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -609,7 +615,8 @@ test('persists an account website and displays its favicon using only the hostna
   await page.keyboard.press('Tab');
   await expect(page.getByRole('tooltip').locator('.account-name img')).toHaveAttribute('src', 'https://icons.duckduckgo.com/ip3/wio.io.ico');
   await page.goto('/accounts');
-  await page.getByRole('button', { name: 'Edit Wallet', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Wallet', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   await expect(page.getByLabel('Website for icon', { exact: true })).toHaveValue('https://wio.io/private/path?secret=123');
   await page.getByLabel('Website for icon', { exact: true }).fill('');
   await page.getByRole('button', { name: 'Save account', exact: true }).click();

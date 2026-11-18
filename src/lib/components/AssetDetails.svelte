@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
   import { Decimal, evaluatePosition, formatMoney, formatQuantity, quoteIndex } from '#lib/domain/index.ts';
+  import ActionIcon from './ActionIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
+  import Modal from './Modal.svelte';
   import AccountName from './AccountName.svelte';
   import ExactNumber from './ExactNumber.svelte';
   import { chainById } from '#lib/catalog.ts';
@@ -164,8 +166,15 @@
 </details>
 
 {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-{#if closing}<div class="notice warning"><strong>Close this position?</strong><p>Its current quantity and value will become zero. Saved history stays available.</p><div class="inline-actions"><button class="button secondary" onclick={() => closing = false}>Keep position</button><button class="button danger" disabled={busy} onclick={() => run(onclose)}>Confirm close</button></div></div>{/if}
-{#if !position.closed && position.source === 'manual'}<div class="form-actions split"><button class="button danger-text" disabled={busy} onclick={() => closing = true}>Close position</button><div class="inline-actions"><button class="button secondary" disabled={busy} onclick={() => run(onconfirm)}>Confirm unchanged</button><button class="button primary" onclick={onedit}>Edit position</button></div></div>{/if}
+{#if closing}
+  <Modal title="Close this position?" onclose={() => closing = false}>
+    {#snippet children(close)}
+      <p style:margin-top="0">Its current quantity and value become zero. Saved history stays available.</p>
+      <div class="form-actions"><button class="button secondary" onclick={close}>Keep position</button><button class="button danger" disabled={busy} onclick={async () => { await run(onclose); closing = false; }}>Confirm close</button></div>
+    {/snippet}
+  </Modal>
+{/if}
+{#if !position.closed && position.source === 'manual'}<div class="form-actions split"><button class="button danger-text" disabled={busy} onclick={() => closing = true}><ActionIcon name="close" />Close position</button><div class="inline-actions"><button class="button secondary" disabled={busy} onclick={() => run(onconfirm)}><ActionIcon name="confirm" />Confirm unchanged</button><button class="button primary" onclick={onedit}><ActionIcon name="edit" />Edit position</button></div></div>{/if}
 
 <style>
   .asset-hero :global(.chart-panel) { margin: 0 0 14px; }

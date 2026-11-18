@@ -3,7 +3,7 @@ import { HDKey } from '@scure/bip32';
 import { test, expect } from '@playwright/test';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
-test('account rows use balance observation times and keep wallet details and confirmation accessible', async ({ page }, testInfo) => {
+test('account rows use balance observation times and the account card keeps wallet details and confirmation accessible', async ({ page }, testInfo) => {
   const ownerId = '00000000-0000-4000-8000-000000000001';
   const bank: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Everyday bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: '2026-10-09T16:00:00Z', observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
   const wallet: Account = { ...bank, id: '00000000-0000-4000-8000-000000000003', name: 'Public wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'account_total', totalValueUsd: '125', totalObservedAt: '2026-10-08T07:00:00Z', detailComplete: false, observationId: 'wallet-observation' };
@@ -23,25 +23,54 @@ test('account rows use balance observation times and keep wallet details and con
   await expect(walletRow.locator('time')).toHaveAttribute('datetime', '2026-10-08T12:00:00Z');
   await expect(bankRow.locator('time')).toHaveAttribute('title', /Oct 9, 2026.*12:00\s*PM/);
   await expect(walletRow.locator('time')).toHaveAttribute('title', /Oct 8, 2026.*4:00\s*PM/);
-  await expect(walletRow).toContainText('Partial breakdown');
-  await expect(page.getByRole('button', { name: /Add wallet/ })).toHaveCount(0);
+  // A total entered by hand needs no breakdown into positions, so it raises no warning.
+  await expect(walletRow).not.toContainText('Partial breakdown');
+  await expect(page.getByRole('button', { name: /Add wallet|Add Bitcoin wallet/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /DeBank/ })).toHaveCount(0);
-  const details = page.getByRole('button', { name: `Details for ${wallet.name}`, exact: true });
-  await expect(details).toHaveAttribute('aria-expanded', 'false');
-  await details.focus();
-  await details.press('Enter');
-  await expect(details).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('link', { name: /DeBank/ })).toHaveAttribute('href', `https://debank.com/profile/${wallet.address}`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('accounts-list.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Confirm value manually', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Account name', { exact: true })).toHaveValue(wallet.name);
-  await expect(dialog.getByLabel('Net value (USD)', { exact: false })).toHaveValue('125');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // The name opens the account's card from the keyboard too.
+  await page.getByRole('button', { name: wallet.name, exact: true }).press('Enter');
+  const card = page.getByRole('dialog', { name: wallet.name });
+  await expect(card.getByRole('link', { name: /DeBank/ })).toHaveAttribute('href', `https://debank.com/profile/${wallet.address}`);
+  await card.getByRole('button', { name: 'Confirm value manually', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  await expect(form.getByLabel('Account name', { exact: true })).toHaveValue(wallet.name);
+  await expect(form.getByLabel('Net value (USD)', { exact: false })).toHaveValue('125');
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Leaving the form returns to the card it was opened from.
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card).toBeHidden();
   await expect(walletRow.locator('time')).toHaveAttribute('datetime', '2026-10-08T12:00:00Z');
-  await details.click();
-  await expect(page.getByRole('link', { name: /DeBank/ })).toHaveCount(0);
+});
+
+test('a click anywhere on a row opens the account, and its menu acts on the row without opening it', async ({ page }) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const bank: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Everyday bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
+  const cash: Position = { id: '00000000-0000-4000-8000-000000000004', ownerId, accountId: bank.id, instrumentId: null, name: 'Current balance', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '300', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const savings: Account = { ...bank, id: '00000000-0000-4000-8000-000000000003', name: 'Savings bank' };
+  const data: PortfolioData = { accounts: [bank, savings], positions: [cash, { ...cash, id: '00000000-0000-4000-8000-000000000005', accountId: savings.id, quantity: '100' }], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
+  await page.addInitScript(state => { if (!sessionStorage.getItem('portfolio-demo')) sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })); }, data);
+  await page.goto('/accounts');
+  const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: bank.name, exact: true }) });
+  await expect(page.locator('.accounts-total')).toContainText('$400');
+  await expect(row.locator('.share-cell')).toHaveText('75.0%');
+  await row.locator('.value-cell').click();
+  const card = page.getByRole('dialog', { name: bank.name });
+  await expect(card.getByText('Share of portfolio', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: `Actions for ${bank.name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  await expect(card).toBeHidden();
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('.accounts-total')).toContainText('$100');
+  // Archiving needs no confirmation because the notice offers the way back.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByText('Account restored.')).toBeVisible();
+  await expect(row).toHaveCount(1);
+  await expect(page.locator('.accounts-total')).toContainText('$400');
 });
 
 test('deletes an archived wallet for good after confirmation and keeps the other accounts', async ({ page }, testInfo) => {
@@ -54,15 +83,26 @@ test('deletes an archived wallet for good after confirmation and keeps the other
   await page.evaluate((state) => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
   await page.getByLabel('Show archived accounts').check();
-  await page.getByRole('button', { name: `Details for ${wallet.name}`, exact: true }).click();
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText(/Delete Old wallet for good\? Its position and recorded balances are deleted too\./)).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const remove = async () => {
+    await page.getByRole('button', { name: `Actions for ${wallet.name}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
+  };
+  await remove();
+  const confirm = page.getByRole('dialog', { name: 'Delete account?' });
+  await expect(confirm.getByText(/Delete Old wallet for good\? Its position and recorded balances are deleted too\./)).toBeVisible();
+  // An archived account is already out of the portfolio, so there is nothing to archive instead.
+  await expect(confirm.getByRole('button', { name: 'Archive instead' })).toHaveCount(0);
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(confirm).toBeHidden();
   await expect(page.getByRole('button', { name: wallet.name, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  // The card's Delete asks the same question over the card.
+  await page.getByRole('button', { name: wallet.name, exact: true }).click();
+  await page.getByRole('dialog', { name: wallet.name }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(confirm).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('delete-account.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Delete account', exact: true }).click();
+  await confirm.getByRole('button', { name: 'Delete account', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('Account deleted.')).toBeVisible();
   await expect(page.getByRole('button', { name: wallet.name, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: bank.name, exact: true })).toBeVisible();
@@ -74,7 +114,7 @@ test('deletes an archived wallet for good after confirmation and keeps the other
 test('adds an xpub wallet in automatic mode and shows when its balance is pending', async ({ page }) => {
   const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(1)).derive("m/84'/0'/0'").publicExtendedKey;
   await page.goto('/accounts');
-  await page.getByRole('button', { name: '+ Add account' }).click();
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('radio', { name: 'Bitcoin wallet' }).check();
   await dialog.getByLabel('Account name').fill('Cold storage');
@@ -87,25 +127,27 @@ test('adds an xpub wallet in automatic mode and shows when its balance is pendin
   const icon = row.locator('.account-name img');
   await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
   await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Details for Cold storage' }).click();
-  await expect(page.getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cold storage', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
   await expect(page.getByText(xpub, { exact: true })).toHaveCount(0);
 });
 
-test('opens the Bitcoin form directly and accepts a converted Rotki ypub', async ({ page }) => {
+test('adds a Bitcoin wallet from the account form and accepts a converted Rotki ypub', async ({ page }) => {
   const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(2)).derive("m/49'/0'/0'").publicExtendedKey;
   const converted = base58.decode(xpub);
   new DataView(converted.buffer).setUint32(0, 0x049d7cb2);
   await page.goto('/accounts');
-  await page.getByRole('button', { name: 'Add Bitcoin wallet', exact: true }).click();
+  // Bitcoin wallets are one of the account types; there is no separate button for them.
+  await expect(page.getByRole('button', { name: 'Add Bitcoin wallet' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('radio', { name: 'Bitcoin wallet' })).toBeChecked();
+  await dialog.getByRole('radio', { name: 'Bitcoin wallet' }).check();
   await dialog.getByLabel('Account name').fill('Old savings');
   await dialog.getByLabel('Bitcoin account public key').fill(base58.encode(converted));
   await expect(dialog.getByText(/Nested SegWit.*Original xpub checksum verified/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
-  await page.getByRole('button', { name: 'Details for Old savings' }).click();
-  await expect(page.getByText('Nested SegWit', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Old savings', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Old savings' }).getByText('Nested SegWit', { exact: true })).toBeVisible();
 });
 
 function debankPortfolio(count: number): PortfolioData {
@@ -124,7 +166,7 @@ test('adds a wallet with sync paused at capacity, then switches the slot without
   await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
   await expect(page.getByText('10 of 10 DeBank sync slots in use')).toBeVisible();
-  await page.getByRole('button', { name: '+ Add account', exact: true }).click();
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
   const form = page.getByRole('dialog');
   await form.getByRole('radio', { name: 'EVM wallet' }).check();
   await form.getByLabel('Account name', { exact: true }).fill('Backup wallet');
@@ -135,18 +177,25 @@ test('adds a wallet with sync paused at capacity, then switches the slot without
   const row = (name: string) => page.locator('.account-row').filter({ has: page.getByRole('button', { name, exact: true }) });
   await expect(row('Backup wallet')).toContainText('DeBank sync paused');
 
-  await page.getByRole('button', { name: 'Details for Wallet 1', exact: true }).click();
-  await page.getByRole('button', { name: 'Pause sync', exact: true }).click();
+  const menu = async (name: string, item: string) => {
+    await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+  };
+  await menu('Wallet 1', 'Pause sync');
   await expect(page.getByText('9 of 10 DeBank sync slots in use')).toBeVisible();
   await expect(row('Wallet 1')).toContainText('$125');
-  await expect(page.getByRole('button', { name: 'Sync DeBank', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Wallet 1', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Wallet 1' });
+  await expect(card.getByRole('button', { name: 'Resume sync', exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Sync DeBank', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
-  await page.getByRole('button', { name: 'Details for Backup wallet', exact: true }).click();
-  await row('Backup wallet').locator('..').getByRole('button', { name: 'Resume sync', exact: true }).click();
+  await menu('Backup wallet', 'Resume sync');
   await expect(page.getByText('10 of 10 DeBank sync slots in use')).toBeVisible();
   await page.reload();
   await expect(row('Wallet 1')).toContainText('DeBank sync paused');
-  await expect(row('Backup wallet')).toContainText('DeBank sync on');
+  await expect(row('Backup wallet')).not.toContainText('sync paused');
+  await expect(row('Backup wallet')).toContainText('EVM wallet · DeBank');
 });
 
 test('shows why wallets exceed the DeBank cap and promotes the next wallet when a slot opens', async ({ page }) => {
@@ -156,24 +205,29 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 2 deferred')).toBeVisible();
-  const wallet = page.locator('tbody').filter({ has: page.getByRole('button', { name: 'Wallet 11', exact: true }) });
-  await wallet.getByRole('button', { name: 'Details for Wallet 11' }).click();
-  await expect(wallet.getByText(/Pause sync on a wallet that has a slot/)).toBeVisible();
-  await expect(wallet.getByRole('button', { name: 'Sync DeBank' })).toBeDisabled();
+  const wallet = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet 11', exact: true }) });
+  await expect(wallet).toContainText('No sync slot');
   await expect(wallet.locator('.value-cell')).toContainText('$125');
+  await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Wallet 11' });
+  await expect(card.getByText(/Pause sync on a wallet that has a slot/)).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Sync DeBank' })).toBeDisabled();
+  await page.keyboard.press('Escape');
 
-  const first = page.locator('tbody').filter({ has: page.getByRole('button', { name: 'Wallet 1', exact: true }) });
-  await first.getByRole('button', { name: 'Details for Wallet 1' }).click();
-  await first.getByRole('button', { name: 'Pause sync' }).click();
+  const first = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet 1', exact: true }) });
+  await page.getByRole('button', { name: 'Actions for Wallet 1', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Pause sync', exact: true }).click();
   await expect(first.getByText('DeBank sync paused', { exact: true })).toBeVisible();
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 1 deferred')).toBeVisible();
-  await expect(wallet.getByRole('button', { name: 'Sync DeBank' })).toBeEnabled();
+  await expect(wallet).not.toContainText('No sync slot');
+  await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Sync DeBank' })).toBeEnabled();
   await expect(wallet.locator('.value-cell')).toContainText('$125');
 });
 
 test('can save a manual account after switching away from a synced account type', async ({ page }) => {
   await page.goto('/accounts');
-  await page.getByRole('button', { name: '+ Add account', exact: true }).click();
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
   const form = page.getByRole('dialog');
   await form.getByRole('radio', { name: 'EVM wallet' }).check();
   await form.getByRole('radio', { name: 'DeBank sync' }).check();
@@ -209,7 +263,7 @@ test('warns on matching names and blocks a differently named copy of an archived
   await page.goto('/accounts');
   await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
-  await page.getByRole('button', { name: '+ Add account', exact: true }).click();
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
   const form = page.getByRole('dialog');
   await form.getByRole('radio', { name: 'EVM wallet' }).check();
   const name = form.getByLabel('Account name', { exact: true });
@@ -230,7 +284,7 @@ test('warns on matching names and blocks a differently named copy of an archived
   await expect(page.getByText('Possible duplicate name', { exact: true })).toHaveCount(2);
 });
 
-test('sorts accounts by each displayed column, keeps unavailable values last and remembers the sort', async ({ page, isMobile }) => {
+test('sorts accounts by each displayed column, largest first by default, keeps unavailable values last and remembers the sort', async ({ page, isMobile }) => {
   await page.goto('/accounts');
   await page.evaluate(() => {
     const base = { ownerId: 'owner', address: null, observationId: null, detailComplete: false, stale: false, version: 1 };
@@ -247,36 +301,71 @@ test('sorts accounts by each displayed column, keeps unavailable values last and
   const names = page.locator('.account-row .name-cell .account-name > span:last-child');
   const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
   if (isMobile) await expect(page.getByRole('group', { name: 'Sort accounts' })).toBeVisible();
-  // Names A to Z is the default and keeps the address clean.
-  await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  // Largest value first is the default and keeps the address clean.
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
   await expect(page).toHaveURL(/\/accounts$/);
-  await sort('Name');
+  await sort('Account');
+  await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await expect(page).toHaveURL(/\/accounts\?sort=name$/);
+  await sort('Account');
   await expect(names).toHaveText(['Zebra', 'Missing', 'Alpha']);
-  await expect(page).toHaveURL(/\/accounts\?order=desc$/);
-  await sort('Type');
-  await expect(names).toHaveText(['Missing', 'Zebra', 'Alpha']);
-  await expect(page).toHaveURL(/\/accounts\?sort=type$/);
-  // Value and update time start largest and newest first; the address names the order only when it is reversed.
-  await sort('Value (USD)');
+  await expect(page).toHaveURL(/\/accounts\?sort=name&order=desc$/);
+  // Value and balance time start largest and newest first; the address names the order only when it is reversed.
+  await sort('Value');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
-  await expect(page).toHaveURL(/\/accounts\?sort=value$/);
-  await sort('Value (USD)');
+  await expect(page).toHaveURL(/\/accounts$/);
+  await sort('Value');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
-  await expect(page).toHaveURL(/\/accounts\?sort=value&order=asc$/);
-  await sort('Updated');
+  await expect(page).toHaveURL(/\/accounts\?order=asc$/);
+  await sort('Balance');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
-  await sort('Updated');
+  await sort('Balance');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
   await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
   // The sort stays for the session, also when the page opens without it in the address.
   await page.goto('/accounts');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
   await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
-  await expect(page.getByRole('button', { name: 'Updated', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
-  // A copied address wins over the remembered sort; an unknown column falls back to names.
-  await page.goto('/accounts?sort=value');
-  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
-  await page.goto('/accounts?sort=toString');
+  await expect(page.getByRole('button', { name: 'Balance', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
+  // A copied address wins over the remembered sort; an unknown column falls back to the largest value first.
+  await page.goto('/accounts?sort=name');
   await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
+  await page.goto('/accounts?sort=toString');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
   await expect(page).toHaveURL(/\/accounts$/);
+});
+
+test('flags a balance checked by hand more than a month ago and explains a scheduled DeBank wait without a warning', async ({ page }) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const day = 86_400_000, now = Date.now();
+  const bank: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Old bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
+  const cash: Position = { id: '00000000-0000-4000-8000-000000000004', ownerId, accountId: bank.id, instrumentId: null, name: 'Current balance', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '50', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date(now - 40 * day).toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const fresh: Account = { ...bank, id: '00000000-0000-4000-8000-000000000003', name: 'Fresh bank' };
+  const synced = new Date(now - 3_600_000).toISOString();
+  const wallet: Account = { ...bank, id: '00000000-0000-4000-8000-000000000005', name: 'Synced wallet', kind: 'evm', address: `0x${'5'.repeat(40)}`, source: 'debank', totalValueUsd: '80', totalObservedAt: synced, observationId: 'sync' };
+  const token: Position = { ...cash, id: '00000000-0000-4000-8000-000000000007', accountId: wallet.id, name: 'ETH', assetType: 'crypto', quantity: '0.03', valuationMode: 'manual_total', manualTotalValue: '80', chainId: '1', observedAt: synced, priceObservedAt: synced, observationId: 'sync', source: 'debank' };
+  const data: PortfolioData = {
+    accounts: [bank, fresh, wallet],
+    positions: [cash, { ...cash, id: '00000000-0000-4000-8000-000000000006', accountId: fresh.id, observedAt: new Date(now - 2 * day).toISOString() }, token],
+    observations: [{ id: 'sync', ownerId, accountId: wallet.id, positionId: null, source: 'debank', observedAt: synced, fetchedAt: synced, sourceAge: 'just now', parserVersion: 'fixture', totalValueUsd: '80', detailComplete: true }],
+    instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }
+  };
+  await page.addInitScript(state => {
+    if (sessionStorage.getItem('portfolio-demo')) return;
+    sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1, refresh: { status: 'success', errors: [], accountErrors: [{ source: 'debank', accountId: state.accounts[2].id, code: 'frequency', retryAfter: '2026-12-01T10:00:00Z' }] } }));
+  }, data);
+  await page.goto('/accounts');
+  const row = (name: string) => page.locator('.account-row').filter({ has: page.getByRole('button', { name, exact: true }) });
+  await expect(row('Old bank').locator('.balance-line')).toHaveClass(/overdue/);
+  await expect(row('Old bank')).toContainText('Check balance');
+  await expect(row('Fresh bank').locator('.balance-line')).not.toHaveClass(/overdue/);
+  await expect(row('Fresh bank')).not.toContainText('Check balance');
+  // The scheduled wait is not a problem: no raw code and no warning in the list.
+  await expect(row('Synced wallet')).toContainText('Synced 1 hour ago');
+  await expect(row('Synced wallet')).not.toContainText('frequency');
+  await expect(row('Synced wallet').locator('.status-dot')).toHaveClass(/ok/);
+  await row('Synced wallet').getByRole('button', { name: 'Synced wallet', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Synced wallet' });
+  await expect(card.locator('.status-badge')).toHaveText('Last sync successful');
+  await expect(card).toContainText(/Next automatic sync: Dec 1, 2026/);
 });

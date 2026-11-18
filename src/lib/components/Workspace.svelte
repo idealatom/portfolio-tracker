@@ -4,6 +4,7 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import type { Account, Position } from '#lib/domain/types.ts';
+  import ActionIcon from './ActionIcon.svelte';
   import Modal from './Modal.svelte';
   import AccountForm from './AccountForm.svelte';
   import AssetForm from './AssetForm.svelte';
@@ -11,11 +12,14 @@
   import AssetDetails from './AssetDetails.svelte';
   import AssetIcon from './AssetIcon.svelte';
   import Accounts from './Accounts.svelte';
+  import AccountActions from './AccountActions.svelte';
+  import AccountDetails from './AccountDetails.svelte';
+  import { describeAccounts } from './account-rows.ts';
   import Overview from './Overview.svelte';
   import Settings from './Settings.svelte';
   import SignIn from './SignIn.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
-  import HistoryChart from './HistoryChart.svelte';
+  import AccountIcon from './AccountIcon.svelte';
   import { positionName } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [
@@ -35,6 +39,13 @@
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
+  /** The account a delete confirmation asks about; it opens over the list or over the account's card. */
+  let deletingAccount = $state<Account | undefined>();
+  let deletingOwned = $derived(deletingAccount ? portfolio.data?.positions.filter((position) => position.accountId === deletingAccount!.id).length ?? 0 : 0);
+  let syncingAccount = $state<string | null>(null);
+  // The list and the open card describe accounts the same way, from one pass.
+  let accountRows = $derived(portfolio.data && portfolio.valuation ? describeAccounts(portfolio.data, portfolio.valuation, { refresh: portfolio.lastRefresh, walletLimit: portfolio.debank?.walletLimit ?? null, syncing: syncingAccount }) : []);
+  let currentAccountRow = $derived(accountRows.find((row) => row.account.id === currentAccount?.id));
   /** Nothing held now or ever: the overview offers a first account or asset instead of a chart. */
   let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.history.holdings);
 
@@ -63,6 +74,33 @@
   }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
   function showAccount(account: Account) { selectedAccount = account; modal = 'account_detail'; }
+  function closeAccount() { modal = null; selectedAccount = undefined; }
+  // Editing from an account's card returns to it; editing from the list returns to the list.
+  function closeAccountForm() { modal = currentAccount ? 'account_detail' : null; }
+  async function archiveAccount(account: Account) {
+    if (account.archived) { await mutate('save_account', { account: { ...account, archived: false } }); toasts.success('Account restored.'); return; }
+    await mutate('archive_account', { id: account.id, version: account.version });
+    // Archiving is reversible, so it needs no confirmation: the notice offers the way back.
+    toasts.success('Account archived. Its history stays.', { duration: 10_000, action: { label: 'Undo', run: () => run(async () => {
+      const archived = portfolio.data?.accounts.find((item) => item.id === account.id);
+      if (archived?.archived) { await mutate('save_account', { account: { ...archived, archived: false } }); toasts.success('Account restored.'); }
+    }) } });
+  }
+  async function toggleAccountSync(account: Account) {
+    const syncPaused = !account.syncPaused;
+    await mutate('save_account', { account: { ...account, syncPaused } });
+    toasts.success(syncPaused ? 'Balance sync paused.' : 'Balance sync resumed.');
+  }
+  async function syncAccount(account: Account) {
+    syncingAccount = account.id;
+    try { if (!await portfolio.refresh(account.id)) throw new Error(portfolio.error); } finally { syncingAccount = null; }
+  }
+  async function deleteAccount(account: Account) {
+    await mutate('delete_account', { id: account.id, version: account.version });
+    deletingAccount = undefined;
+    toasts.success('Account deleted.');
+    if (selectedAccount?.id === account.id) closeAccount();
+  }
   // Leaving an asset returns to the account it was opened from; canceling an edit returns to the asset.
   function closePosition() { selectedPosition = undefined; modal = currentAccount ? 'account_detail' : null; }
   function cancelAsset() { modal = editingPosition ? 'detail' : currentAccount ? 'account_detail' : null; }
@@ -105,11 +143,11 @@
           <h1>{active.label}</h1>
           {#if active.id === 'overview' && !starting}
             <div class="inline-actions">
-              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class:rotating={portfolio.busy} aria-hidden="true">↻</span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
-              <button class="button primary" onclick={addAsset}>+ Add asset</button>
+              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+              <button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button>
             </div>
           {:else if active.id === 'assets'}
-            <div class="inline-actions"><button class="button primary" onclick={addAsset}>+ Add asset</button></div>
+            <div class="inline-actions"><button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button></div>
           {/if}
         </div>
         {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Run the server with a database to keep a portfolio.</div>{/if}
@@ -121,19 +159,12 @@
           {:else if active.id === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} />
           {:else if active.id === 'accounts'}
-            <Accounts refresh={portfolio.lastRefresh} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy} onadd={addAccount} onedit={editAccount}
-              onselect={showAccount}
-              onarchive={async (account) => {
-                if (account.archived) { await mutate('save_account', { account: { ...account, archived: false } }); toasts.success('Account restored.'); }
-                else { await mutate('archive_account', { id: account.id, version: account.version }); toasts.success('Account archived.'); }
-              }}
-              onsyncchange={async (account) => {
-                const syncPaused = !account.syncPaused;
-                await mutate('save_account', { account: { ...account, syncPaused } });
-                toasts.success(syncPaused ? 'Balance sync paused.' : 'Balance sync resumed.');
-              }}
-              ondelete={async (account) => { await mutate('delete_account', { id: account.id, version: account.version }); toasts.success('Account deleted.'); }}
-              onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
+            <Accounts data={portfolio.data} valuation={portfolio.valuation} rows={accountRows} busy={portfolio.busy || offline} syncing={syncingAccount}
+              onadd={() => addAccount()} onselect={showAccount} onedit={editAccount}
+              onsync={(account) => run(() => syncAccount(account))}
+              onsyncchange={(account) => run(() => toggleAccountSync(account))}
+              onarchive={(account) => run(() => archiveAccount(account))}
+              ondelete={(account) => deletingAccount = account} />
           {:else}
             <Settings />
           {/if}
@@ -147,8 +178,8 @@
 
 {#if portfolio.data && portfolio.valuation}
   {#if modal === 'account'}
-    <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={() => modal = null}>
-      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, binanceCredentials) => done('save_account', { account, binanceCredentials }, 'Account saved.')} oncancel={close} bind:dirty={formDirty} />{/snippet}
+    <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={closeAccountForm}>
+      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, binanceCredentials) => done('save_account', { account, binanceCredentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
@@ -165,10 +196,34 @@
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.', closePosition)}
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed.', closePosition)} />
     </Modal>
-  {:else if modal === 'account_detail' && currentAccount}
-    <Modal title={currentAccount.name} website={currentAccount.websiteUrl ?? null} wide onclose={() => { modal = null; selectedAccount = undefined; }}>
-      <HistoryChart title="Account value" snapshots={portfolio.data.snapshots} onrange={loadHistory} historyStartedAt={portfolio.data.settings.observationStartedAt} settings={portfolio.data.settings} accountId={currentAccount.id} />
+  {:else if modal === 'account_detail' && currentAccount && currentAccountRow}
+    <Modal title={currentAccount.name} wide onclose={closeAccount}>
+      {#snippet icon()}<AccountIcon account={currentAccount} />{/snippet}
+      {#snippet actions()}<AccountActions row={currentAccountRow} busy={portfolio.busy || offline} syncing={syncingAccount}
+        onedit={editAccount}
+        onsync={(account) => run(() => syncAccount(account))}
+        onsyncchange={(account) => run(() => toggleAccountSync(account))}
+        onarchive={(account) => run(() => archiveAccount(account))}
+        ondelete={(account) => deletingAccount = account} />{/snippet}
+      <AccountDetails row={currentAccountRow} data={portfolio.data} onrange={loadHistory} />
       <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} />
+    </Modal>
+  {/if}
+  <!-- Opened last, so it stacks over an account's card. -->
+  {#if deletingAccount}
+    {@const account = deletingAccount}
+    <Modal title="Delete account?" onclose={() => deletingAccount = undefined}>
+      {#snippet children(close)}
+        <div class="confirm-dialog">
+          <p style:margin-top="0">Delete <strong>{account.name}</strong> for good? {deletingOwned ? `Its ${deletingOwned === 1 ? 'position' : `${deletingOwned} positions`} and recorded balances are deleted too.` : 'It has no positions. Any recorded balances are deleted too.'} Past totals in history keep its value.</p>
+          <p class="muted">This cannot be undone.{account.archived ? '' : ' To take it out of the portfolio and keep it restorable, archive it instead.'}</p>
+          <div class="form-actions">
+            {#if !account.archived}<button class="button text" style:margin-right="auto" onclick={() => { close(); void run(() => archiveAccount(account)); }}>Archive instead</button>{/if}
+            <button class="button secondary" onclick={close}>Cancel</button>
+            <button class="button danger" disabled={portfolio.busy || offline} onclick={() => run(() => deleteAccount(account))}>Delete account</button>
+          </div>
+        </div>
+      {/snippet}
     </Modal>
   {/if}
 {/if}

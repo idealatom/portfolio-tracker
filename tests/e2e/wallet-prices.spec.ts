@@ -31,12 +31,17 @@ test('prices the same token in two wallets at one market price and keeps DeBankâ
   await expect(page.getByText('$72.90', { exact: true }).filter({ visible: true })).toHaveCount(2);
   await page.goto('/accounts');
   // 572.0123 Ã— 72.9 = 41,699.70 plus $594.89 DeBank counted beyond its listed rows at the sync.
-  await expect(page.locator('.accounts-table tbody').filter({ hasText: 'Main wallet' }).locator('.value-cell strong')).toHaveText('$42,294.59');
-  await page.getByRole('button', { name: 'Details for Main wallet', exact: true }).click();
-  await expect(page.getByText('$594.89 of the account total is not broken down into positions.', { exact: true })).toBeVisible();
+  // The list reads in whole dollars; the card keeps the cents.
+  await expect(page.locator('.account-row').filter({ hasText: 'Main wallet' }).locator('.value-cell strong')).toHaveText('$42,295');
+  await page.getByRole('button', { name: 'Main wallet', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Main wallet' });
+  await expect(card.getByText('$42,294.59', { exact: true }).first()).toBeVisible();
+  await expect(card.getByText('$594.89 of the account total is not broken down into positions.', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   // A small rest is hidden dust and needs no warning.
-  await page.getByRole('button', { name: 'Details for Second wallet', exact: true }).click();
-  await expect(page.getByText('of the account total is not broken down into positions.', { exact: false })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Second wallet', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Second wallet' })).toBeVisible();
+  await expect(page.getByText('of the account total is not broken down into positions.', { exact: false })).toHaveCount(0);
 });
 
 test('names the market price source in the asset details and Settings', async ({ page }) => {

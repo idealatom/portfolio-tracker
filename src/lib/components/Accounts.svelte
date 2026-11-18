@@ -1,67 +1,59 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
-  import { BITCOIN_SYNC_INTERVAL_MS, bitcoinFormatLabels } from '#lib/domain/bitcoin.ts';
+  import { DropdownMenu } from 'bits-ui';
   import AccountName from './AccountName.svelte';
+  import ActionIcon from './ActionIcon.svelte';
   import RelativeTime from './RelativeTime.svelte';
-  import { accountsWithSameName, canSyncWallet, checksumAddress, groupValuation, unitemizedRemainder, walletsOutsideSyncLimit } from '#lib/domain/index.ts';
+  import { canSyncWallet, walletsOutsideSyncLimit } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  import { toasts } from '#lib/client/toasts.svelte.ts';
-  import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
-  import { accountLabels, compareAmounts, compareKnown, compareNames, dateTime, estimateMoney, knownTime } from './display';
-  let { data, valuation, busy, refresh, onadd, onedit, onselect, onarchive, ondelete, onsyncchange, onrefresh }: { data: PortfolioData; valuation: PortfolioValuation; busy: boolean; refresh: typeof portfolio.lastRefresh; onadd: (kind?: Account['kind']) => void; onedit: (account: Account) => void; onselect: (account: Account) => void; onarchive: (account: Account) => Promise<void>; ondelete: (account: Account) => Promise<void>; onsyncchange: (account: Account) => Promise<void>; onrefresh: (id: string) => Promise<void> } = $props();
+  import { accountLabels, compareAmounts, compareKnown, compareNames, knownTime, listMoney } from './display';
+  import { formatShare, type AccountRow } from './account-rows.ts';
+  let { data, valuation, rows, busy, syncing, onadd, onselect, onedit, onsync, onsyncchange, onarchive, ondelete }: {
+    data: PortfolioData; valuation: PortfolioValuation; rows: AccountRow[]; busy: boolean; syncing: string | null;
+    onadd: () => void;
+    /** Opens the account's card. */
+    onselect: (account: Account) => void;
+    onedit: (account: Account) => void; onsync: (account: Account) => void; onsyncchange: (account: Account) => void; onarchive: (account: Account) => void;
+    /** Asks to confirm deleting the account. */
+    ondelete: (account: Account) => void;
+  } = $props();
   let archived = $state(false);
-  let confirming = $state<{ id: string; action: 'archive' | 'delete' } | null>(null);
-  let syncing = $state<string | null>(null);
-  let expanded = $state<string[]>([]);
-  // A link from Overview opens that account's details. The sort rewrites the address by shallow routing, which leaves page.url as it was.
-  $effect(() => {
-    const linked = page.url.searchParams.get('review');
-    if (!linked) return;
-    expanded = [linked];
-    void tick().then(() => document.getElementById(`account-details-${linked}`)?.scrollIntoView({ block: 'nearest' }));
-  });
-  let accountValues = $derived(groupValuation(valuation, 'account'));
-  /** Every column but the actions sorts: names and types A to Z first, value and update time largest and newest first. */
-  const sortLabels = { name: 'Name', type: 'Type', value: 'Value (USD)', updated: 'Updated' };
+  /** Every column but share and actions sorts: names A to Z first, value and balance time largest and newest first. */
+  const sortLabels = { name: 'Account', value: 'Value', updated: 'Balance' };
   type SortColumn = keyof typeof sortLabels;
   const sortColumns = Object.keys(sortLabels) as SortColumn[];
   const isSortColumn = (value: unknown): value is SortColumn => typeof value === 'string' && Object.hasOwn(sortLabels, value);
-  const startsDescending = (column: SortColumn) => column === 'value' || column === 'updated';
-  let sortColumn = $state<SortColumn>('name');
-  let descending = $state(false);
+  const startsDescending = (column: SortColumn) => column !== 'name';
+  // Largest first: the list answers where the money is before which account is which.
+  let sortColumn = $state<SortColumn>('value');
+  let descending = $state(true);
   let viewKey = $state('');
   let viewPath = '';
-  let accounts = $derived(data.accounts.filter((account) => archived || !account.archived).map((account) => {
-    const value = accountValues.find((item) => item.key === account.id);
-    const positions = data.positions.filter((position) => position.accountId === account.id && !position.closed);
-    const observations = data.observations.filter((item) => item.accountId === account.id).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
-    // A DeBank sync records the wallet as a whole; a Bitcoin sync records each address it scanned.
-    const lastSync = account.source === 'manual' ? undefined : observations.find((item) => item.source === account.source && (account.source !== 'debank' || !item.positionId));
-    // A wallet with nothing left in it was still observed at its last sync.
-    const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt
-      : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? lastSync?.observedAt;
-    const shownValue = account.archived || ((account.source === 'bitcoin' || account.source === 'binance') && value?.missingCount)
-      ? null : value?.valueUsd ?? (account.source === 'binance' && account.totalObservedAt ? '0' : null);
-    return { account, value, shownValue, positions, lastSync, updated };
-  }).sort((a, b) => {
-    // Unvalued accounts, archived ones (shown as "Archived") and accounts never observed stay last either way.
+  let shown = $derived(rows.filter((row) => archived || !row.account.archived).sort((a, b) => {
+    // Unvalued accounts, archived ones and accounts never observed stay last either way.
     const order = sortColumn === 'name' ? compareNames(a.account.name, b.account.name) * (descending ? -1 : 1)
-      : sortColumn === 'type' ? compareNames(accountLabels[a.account.kind], accountLabels[b.account.kind]) * (descending ? -1 : 1)
       : sortColumn === 'value' ? compareAmounts(a.shownValue, b.shownValue, descending)
       : compareKnown(knownTime(a.updated), knownTime(b.updated), (left, right) => left - right, descending);
     return order || compareNames(a.account.name, b.account.name) || a.account.id.localeCompare(b.account.id);
   }));
+  /** Bars compare against the largest share, so small accounts still show a sliver. */
+  let largestShare = $derived(Math.max(1e-9, ...shown.map((row) => row.share ?? 0)));
+  let activeCount = $derived(data.accounts.filter((account) => !account.archived).length);
+  let archivedCount = $derived(data.accounts.filter((account) => account.archived).length);
+  let outsideSyncLimit = $derived(walletsOutsideSyncLimit(data.accounts, portfolio.debank?.walletLimit ?? null));
+  let syncingCount = $derived(data.accounts.filter(canSyncWallet).length - outsideSyncLimit.size);
+  let hasDeBank = $derived(data.accounts.some((account) => account.source === 'debank'));
   function sortBy(column: SortColumn) {
     descending = sortColumn === column ? !descending : startsDescending(column);
     sortColumn = column;
   }
   const ariaSort = (column: SortColumn) => sortColumn === column ? descending ? 'descending' : 'ascending' : 'none';
 
-  // The sort stays for the browser session, as on the Assets page; a link with a sort in the address wins.
   onMount(() => {
+    // The sort stays for the browser session, as on the Assets page; a link with a sort in the address wins.
     const key = `portfolio-account-view:${portfolio.profile?.id}`;
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) ?? '{}');
@@ -70,9 +62,12 @@
     const linked = new URLSearchParams(window.location.search);
     if (linked.has('sort') || linked.has('order')) {
       const sort = linked.get('sort'), order = linked.get('order');
-      sortColumn = isSortColumn(sort) ? sort : 'name';
+      sortColumn = isSortColumn(sort) ? sort : 'value';
       descending = order === 'desc' || (order !== 'asc' && startsDescending(sortColumn));
     }
+    // An older link to an account's sync opens its card once.
+    const review = data.accounts.find((account) => account.id === page.url.searchParams.get('review'));
+    if (review) onselect(review);
     viewPath = window.location.pathname;
     viewKey = key;
   });
@@ -80,195 +75,163 @@
     const view = { sortColumn, descending };
     if (viewKey) { try { sessionStorage.setItem(viewKey, JSON.stringify(view)); } catch {} }
   });
-  /** The address carries a sort other than names A to Z, and the order only when it is not the column's usual one. */
+  /** The address carries a sort other than largest value first, and the order only when it is not the column's usual one. */
   $effect(() => {
     const column = sortColumn, reversed = descending !== startsDescending(sortColumn);
     // Other query parameters stay; nothing is written once the page is leaving for another section.
     if (!viewKey || window.location.pathname !== viewPath) return;
     const params = new URLSearchParams(window.location.search);
-    params.delete('sort');
-    params.delete('order');
-    if (column !== 'name') params.set('sort', column);
+    for (const name of ['sort', 'order', 'review']) params.delete(name);
+    if (column !== 'value') params.set('sort', column);
     if (reversed) params.set('order', descending ? 'desc' : 'asc');
     const query = params.toString();
     const next = `${window.location.pathname}${query ? `?${query}` : ''}`;
     if (next !== `${window.location.pathname}${window.location.search}`) replaceState(next, page.state);
   });
-  let outsideSyncLimit = $derived(walletsOutsideSyncLimit(data.accounts, portfolio.debank?.walletLimit ?? null));
-  let syncingCount = $derived(data.accounts.filter(canSyncWallet).length - outsideSyncLimit.size);
-  let hasDeBank = $derived(data.accounts.some((account) => account.source === 'debank'));
-  let archivedCount = $derived(data.accounts.filter((account) => account.archived).length);
-  async function run(action: () => Promise<void>) { try { await action(); } catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'The action could not be completed.', { title: 'Something needs attention' }); } }
-  async function sync(id: string) { syncing = id; await run(() => onrefresh(id)); syncing = null; }
+  const sourceLabel = (account: Account) => account.source === 'debank' ? ' · DeBank' : account.source === 'binance' ? ' · Binance' : '';
+  /** A click anywhere on a row opens the account, except on its own controls. */
+  function openRow(event: MouseEvent, account: Account) {
+    if (!(event.target as HTMLElement).closest('button, a')) onselect(account);
+  }
 </script>
 
 {#snippet sortHeading(column: SortColumn)}
   <button class="table-sort" aria-pressed={sortColumn === column} title={sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : startsDescending(column) ? 'Sort descending.' : 'Sort A to Z.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
 {/snippet}
 
+{#snippet balance(row: AccountRow)}
+  {@const synced = row.account.source !== 'manual'}
+  <span class="balance-line" class:overdue={row.overdue}>
+    <span class={`status-dot ${row.tone}`} aria-hidden="true"></span>
+    <span>{#if row.updated}{synced ? 'Synced' : 'Checked'} <RelativeTime value={row.updated} settings={data.settings} capitalize={false} />{:else}{row.syncs ? 'Awaiting first sync' : 'Not checked yet'}{/if}</span>
+  </span>
+  {#if row.status.label && row.status.tone !== 'ok' && !row.account.archived && !(row.status.label === 'Awaiting first sync' && !row.updated)}
+    <small class="balance-note" class:warning={row.status.tone === 'warning'} role={row.status.tone === 'warning' ? 'status' : undefined}>{row.status.label}</small>
+  {/if}
+{/snippet}
+
+{#snippet menu(row: AccountRow)}
+  {@const account = row.account}
+  <DropdownMenu.Root>
+    <DropdownMenu.Trigger class="icon-button row-menu-trigger" aria-label={`Actions for ${account.name}`} title="Actions"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
+        <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
+        <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />Edit</DropdownMenu.Item>
+        {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={busy || syncing !== null || row.withoutSlot} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
+        {#if (account.source === 'debank' || account.source === 'binance') && !account.archived}<DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onsyncchange(account)}><ActionIcon name={account.syncPaused ? 'resume' : 'pause'} />{account.syncPaused ? 'Resume sync' : 'Pause sync'}</DropdownMenu.Item>{/if}
+        <DropdownMenu.Separator class="row-menu-separator" />
+        <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
+        <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+{/snippet}
+
 <section aria-label="Accounts">
   <div class="accounts-toolbar">
-    <div class="account-filters">
-      <label class="check-label"><input type="checkbox" bind:checked={archived} />Show archived accounts{archivedCount ? ` (${archivedCount})` : ''}</label>
+    <div class="accounts-summary">
+      <p class="accounts-total"><strong>{listMoney(valuation.valueUsd, valuation)}</strong><span>{activeCount} {activeCount === 1 ? 'account' : 'accounts'}{valuation.valuedCount < valuation.totalCount ? ` · ${valuation.totalCount - valuation.valuedCount} unvalued` : ''}</span></p>
       {#if hasDeBank}<small aria-live="polite">{!portfolio.debank ? 'DeBank sync is not set up on this server' : portfolio.debank.walletLimit === null ? `${syncingCount} ${syncingCount === 1 ? 'wallet syncs' : 'wallets sync'} with DeBank` : `${syncingCount} of ${portfolio.debank.walletLimit} DeBank sync slots in use`}{outsideSyncLimit.size ? ` · ${outsideSyncLimit.size} deferred` : ''}</small>{/if}
     </div>
-    <div class="inline-actions account-add-actions">
-      <button class="button secondary" onclick={() => onadd('bitcoin')}>Add Bitcoin wallet</button>
-      <button class="button primary" onclick={() => onadd()}>+ Add account</button>
-    </div>
+    <button class="button primary" onclick={() => onadd()}><ActionIcon name="add" />Add account</button>
   </div>
-  {#if accounts.length}
+  {#if shown.length}
     <div class="accounts-list">
       <div class="mobile-list-heading mobile-account-sort" role="group" aria-label="Sort accounts">{#each sortColumns as column}{@render sortHeading(column)}{/each}</div>
       <table aria-label="Accounts" class="accounts-table">
-        <thead><tr><th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th><th scope="col" aria-sort={ariaSort('type')}>{@render sortHeading('type')}</th><th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th><th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th><th scope="col" class="actions-cell">Actions</th></tr></thead>
-        {#each accounts as { account, value, shownValue, positions, lastSync, updated } (account.id)}
-          {@const currentError = refresh?.errors?.find((error) => error.accountId === account.id)}
-          {@const lastError = currentError ?? refresh?.accountErrors?.find((error) => error.accountId === account.id)}
-          {@const sourceError = lastError?.code === 'wallet_limit' ? undefined : lastError}
-          {@const withoutSlot = outsideSyncLimit.has(account.id)}
-          {@const deferred = withoutSlot || (refresh?.status === 'deferred' && ((currentError && currentError.code !== 'wallet_limit') || !refresh.errors?.length))}
-          {@const retryAfter = withoutSlot ? null : deferred && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter}
-          {@const unitemized = unitemizedRemainder(valuation, account.id)}
-          {@const syncEnabled = canSyncWallet(account)}
-          {@const syncsBalances = syncEnabled || ((account.source === 'bitcoin' || account.source === 'binance') && !account.archived && !account.syncPaused)}
-          {@const syncProvider = account.source === 'bitcoin' ? 'Bitcoin' : account.source === 'binance' ? 'Binance' : 'DeBank'}
-          {@const sameNames = accountsWithSameName(account, data.accounts)}
-          {@const syncStatus = account.archived ? 'Archived' : account.syncPaused ? 'Sync paused' : syncing === account.id ? 'Syncing…' : deferred ? 'Sync deferred' : sourceError ? sourceError.code.replaceAll('_', ' ') : refresh?.status === 'running' ? 'Refresh in progress' : lastSync ? unitemized ? 'Partial breakdown' : 'Last sync successful' : 'Awaiting first sync'}
-          {@const detailsOpen = expanded.includes(account.id)}
-          <tbody class:archived={account.archived}>
-            <tr class="account-row">
-              <td class="name-cell"><button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button></td>
-              <td class="type-cell">{accountLabels[account.kind]}
-                {#if sameNames.length}<small class="account-warning">Possible duplicate name</small>{/if}
-                {#if withoutSlot}<small class="account-warning">DeBank sync deferred</small>
-                {:else if syncEnabled}<small class="sync-enabled">DeBank sync on</small>
-                {:else if account.syncPaused && !account.archived}<small class="account-warning">{syncProvider} sync paused</small>
-                {:else if account.source === 'binance' && syncsBalances}<small class="sync-enabled">Binance sync on</small>{/if}
+        <thead><tr>
+          <th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th>
+          <th scope="col" class="share-cell">Share</th>
+          <th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th>
+          <th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th>
+          <th scope="col" class="actions-cell"><span class="sr-only">Actions</span></th>
+        </tr></thead>
+        <tbody>
+          {#each shown as row (row.account.id)}
+            {@const account = row.account}
+            <tr class="account-row" class:archived={account.archived} onclick={(event) => openRow(event, account)}>
+              <td class="name-cell">
+                <button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button>
+                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}</small>
+                {#if row.sameNames.length}<small class="account-meta warning">Possible duplicate name</small>{/if}
               </td>
-              <td class="value-cell">
-                <strong>{account.archived ? 'Archived' : estimateMoney(shownValue, value)}</strong>
-                {#if value?.missingCount}<small class="account-warning">{value.missingCount} unvalued</small>{/if}
-                {#if account.stale || (account.kind === 'bitcoin' && !!account.totalObservedAt && Date.now() - Date.parse(account.totalObservedAt) > BITCOIN_SYNC_INTERVAL_MS)}<small class="account-warning">Stale value</small>{/if}
-                {#if syncsBalances && !withoutSlot && (syncing === account.id || deferred || sourceError || refresh?.status === 'running' || !lastSync || unitemized)}<small class="account-warning" role="status">{syncStatus}</small>
-                {:else if !account.archived && unitemized}<small class="account-warning">Partial breakdown</small>{/if}
-              </td>
-              <td class="updated-cell">{#if updated}<RelativeTime value={updated} settings={data.settings} />{:else}<span class="muted">Not available</span>{/if}</td>
-              <td class="actions-cell"><div class="inline-actions">
-                <button class="button text small" aria-label={`Edit ${account.name}`} onclick={() => onedit(account)}>Edit</button>
-                <button class="button text small" aria-label={`Details for ${account.name}`} aria-expanded={detailsOpen} aria-controls={`account-details-${account.id}`} onclick={() => expanded = detailsOpen ? expanded.filter((id) => id !== account.id) : [...expanded, account.id]}>Details <span aria-hidden="true">{detailsOpen ? '−' : '+'}</span></button>
-              </div></td>
+              <td class="share-cell">{#if row.share !== null}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, row.share / largestShare * 100))}%`}></span></span>{formatShare(row.share)}</span>{:else}<span class="muted">—</span>{/if}</td>
+              <td class="value-cell"><strong>{account.archived ? 'Archived' : listMoney(row.shownValue, row.value)}</strong></td>
+              <td class="balance-cell" title={row.status.hint}>{@render balance(row)}</td>
+              <td class="actions-cell">{@render menu(row)}</td>
             </tr>
-            {#if detailsOpen}
-              <tr class="account-details-row" id={`account-details-${account.id}`}><td colspan="5">
-                <div class="account-details">
-                  <div class="account-metadata">
-                    <p>{positions.length} active positions · {account.valuationMode === 'account_total' ? 'Single net valuation' : 'Individual positions'}</p>
-                    {#if account.kind === 'evm' && account.address}
-                      <a class="wallet-address monospace" href={`https://debank.com/profile/${account.address}`} target="_blank" rel="noopener noreferrer" title={checksumAddress(account.address)}>{checksumAddress(account.address)}<span>DeBank ↗</span></a>
-                      <p>{account.source === 'debank' ? 'DeBank browser sync' : 'Manual confirmation'}</p>
-                      {#if account.syncPaused && !account.archived}<p>Last recorded balances stay in the portfolio. Market prices can still update.</p>{/if}
-                    {/if}
-                    {#if sameNames.length}<p>Same name as {sameNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. Compare the account details before deleting anything.</p>{/if}
-                    <p>Last observation: {dateTime(updated, data.settings)}</p>
-                    {#if account.source === 'binance'}<p>Binance · Spot, Funding, Simple Earn</p>{/if}
-                    {#if account.source === 'bitcoin'}
-                      <p>Confirmed BTC on Bitcoin mainnet · scans receive and change addresses</p>
-                      {#if account.bitcoinScanMode === 'auto' && lastSync}
-                        <p>{lastSync.bitcoinFormats?.length ? `Activity found: ${lastSync.bitcoinFormats.map(format => bitcoinFormatLabels[format]).join(', ')}` : 'No confirmed activity found within the scan gap'}</p>
-                      {:else if account.bitcoinScanMode && account.bitcoinScanMode !== 'auto'}
-                        <p>{bitcoinFormatLabels[account.bitcoinScanMode]}</p>
-                      {/if}
-                    {/if}
-                    {#if account.source !== 'manual'}
-                      <div class="sync-status" aria-live="polite">
-                        <span class="status-badge" class:warning={syncsBalances && (!!sourceError || !!deferred)}>{syncStatus}</span>
-                        {#if withoutSlot}<small>{refreshProblemMessage({ source: 'debank', code: 'wallet_limit' })}</small>
-                        {:else if syncsBalances && syncing !== account.id && sourceError}<small>{refreshProblemMessage({ source: account.source, code: sourceError.code })}</small>{/if}
-                        <small>Last successful sync: {dateTime(lastSync?.fetchedAt, data.settings)}</small>
-                        {#if lastSync?.sourceAge}<small>Source age: {lastSync.sourceAge}</small>{/if}
-                        {#if syncsBalances && retryAfter}<small>Last attempt deferred until: {dateTime(retryAfter, data.settings)}</small>{/if}
-                      </div>
-                    {/if}
-                    {#if unitemized}<p>{estimateMoney(unitemized.valueUsd, unitemized)} of the account total is not broken down into positions.</p>{/if}
-                  </div>
-                  <div class="inline-actions account-detail-actions">
-                    <button class="button secondary small" onclick={() => onselect(account)}>View positions</button>
-                    {#if syncsBalances}<button class="button secondary small" disabled={busy || syncing !== null || withoutSlot} onclick={() => sync(account.id)}>{syncing === account.id ? 'Syncing…' : `Sync ${syncProvider}`}</button>
-                    {:else if account.kind === 'evm' && account.source === 'manual' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}>Confirm value manually</button>{/if}
-                    {#if (account.source === 'debank' || account.source === 'binance') && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => run(() => onsyncchange(account))}>{account.syncPaused ? 'Resume sync' : 'Pause sync'}</button>{/if}
-                    <button class="button text small" onclick={() => confirming = { id: account.id, action: 'archive' }}>{account.archived ? 'Restore' : 'Archive'}</button>
-                    <button class="button danger-text small" onclick={() => confirming = { id: account.id, action: 'delete' }}>Delete</button>
-                  </div>
-                </div>
-                {#if confirming?.id === account.id && confirming.action === 'archive'}<div class="notice warning"><p>{account.archived ? 'Restore this account to the current portfolio?' : 'Archive this account? It will leave the current portfolio; saved history stays available. Use “Show archived accounts” to restore or delete it.'}</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button secondary small" disabled={busy} onclick={() => run(async () => { await onarchive(account); confirming = null; })}>Confirm {account.archived ? 'restore' : 'archive'}</button></div></div>
-                {:else if confirming?.id === account.id}
-                  {@const owned = data.positions.filter((position) => position.accountId === account.id).length}
-                  <div class="notice warning"><p>Delete <strong>{account.name}</strong> for good? {owned ? `Its ${owned === 1 ? 'position' : `${owned} positions`} and recorded balances are deleted too.` : 'It has no positions. Any recorded balances are deleted too.'} Past totals in history keep its value. This cannot be undone{account.archived ? '' : '; archive it instead to keep it restorable'}.</p><div class="inline-actions"><button class="button secondary small" onclick={() => confirming = null}>Cancel</button><button class="button danger small" disabled={busy} onclick={() => run(async () => { await ondelete(account); confirming = null; })}>Delete account</button></div></div>{/if}
-              </td></tr>
-            {/if}
-          </tbody>
-        {/each}
+          {/each}
+        </tbody>
       </table>
     </div>
   {:else}
     <div class="empty-state"><h3>{data.accounts.length ? 'No active accounts' : 'No accounts yet'}</h3></div>
   {/if}
+  {#if archivedCount}<label class="check-label archived-toggle"><input type="checkbox" bind:checked={archived} />Show archived accounts ({archivedCount})</label>{/if}
 </section>
 
 <style>
   .mobile-account-sort { display: none; }
-  .accounts-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-  .account-filters { display: grid; gap: 6px; color: var(--muted); }
-  .account-filters .check-label { font-size: 11px; }
+  .accounts-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .accounts-summary { display: grid; gap: 4px; min-width: 0; color: var(--muted); }
+  .accounts-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 0; }
+  .accounts-total strong { color: var(--ink); font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
+  .accounts-total span { font-size: 13px; }
+  .accounts-summary small { font-size: 11px; }
   .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .accounts-table { table-layout: fixed; }
-  th:first-child { width: 29%; }
-  th:nth-child(2) { width: 13%; }
-  th:nth-child(3) { width: 19%; }
-  th:nth-child(4) { width: 17%; }
-  td { padding-block: 8px; }
-  .archived .account-row { color: var(--muted); }
-  .account-name-button { display: flex; align-items: center; min-height: 44px; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; color: inherit; font-size: 13px; font-weight: 550; }
+  th:first-child { width: 34%; }
+  th.share-cell { width: 19%; }
+  th.value-cell { width: 16%; }
+  th.actions-cell { width: 60px; }
+  td { padding-block: 10px; }
+  .account-row { cursor: pointer; }
+  .account-row:hover { background: var(--row-hover); }
+  .archived { color: var(--muted); }
+  .account-name-button { display: flex; align-items: center; min-height: 24px; max-width: 100%; padding: 0; border: 0; background: transparent; text-align: left; color: inherit; font-size: 13px; font-weight: 550; }
   .account-name-button :global(.account-name) { min-width: 0; }
   .account-name-button :global(.account-name > span:last-child) { overflow-wrap: anywhere; }
-  .type-cell, .updated-cell { color: var(--muted); }
+  /* Lines under the name start where the name does, past its icon. */
+  .account-meta { display: block; margin: 2px 0 0 25px; color: var(--muted); font-size: 11px; }
+  .account-meta.warning { color: var(--warning); }
+  .share-cell { text-align: right; }
+  .share { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .share-bar { display: inline-block; width: 56px; height: 4px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+  .share-bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
   .value-cell { text-align: right; }
-  .value-cell strong { display: block; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; }
-  .sync-enabled { display: block; font-size: 10px; margin-top: 3px; }
-  .account-warning { display: block; color: var(--warning); font-size: 10px; margin-top: 3px; }
+  .value-cell strong { display: block; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; }
+  .archived .value-cell strong { font-weight: 450; }
+  .balance-cell { color: var(--muted); }
+  .balance-line { display: inline-flex; align-items: center; gap: 7px; }
+  .balance-line.overdue { color: var(--warning); }
+  .status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--icon); opacity: .55; }
+  .status-dot.ok { background: var(--success-ink); opacity: 1; }
+  .status-dot.warning { background: var(--warning); opacity: 1; }
+  .balance-note { display: block; margin: 2px 0 0 14px; font-size: 11px; }
+  .balance-note.warning { color: var(--warning); }
   .actions-cell { text-align: right; }
-  .actions-cell .inline-actions { gap: 0; justify-content: flex-end; flex-wrap: nowrap; }
-  .actions-cell .button { padding-inline: 8px; }
-  .account-details-row > td { padding: 16px; background: var(--surface-subtle); }
-  .account-details { display: flex; justify-content: space-between; gap: 24px; }
-  .account-metadata { min-width: 0; color: var(--muted); }
-  .account-metadata p { margin: 0 0 8px; }
-  .wallet-address { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; overflow-wrap: anywhere; font-size: 11px; }
-  .sync-status { margin: 8px 0; }
-  .account-detail-actions { align-content: flex-start; align-items: flex-start; justify-content: flex-end; flex-shrink: 0; }
+  .actions-cell :global(.row-menu-trigger) { width: 36px; min-width: 36px; height: 36px; color: var(--icon); fill: currentColor; }
+  .archived-toggle { margin-top: 12px; font-size: 12px; color: var(--muted); }
   @media (max-width: 1100px) {
     .accounts-table th, .accounts-table td { padding-inline: 10px; }
-    .account-details { flex-direction: column; gap: 12px; }
-    .account-detail-actions { justify-content: flex-start; }
+    th:first-child { width: 31%; }
+    th.share-cell { width: 18%; }
+    .share-bar { width: 36px; }
   }
   @media (max-width: 700px) {
     .mobile-account-sort { display: flex; }
-    .accounts-toolbar { gap: 10px; flex-wrap: wrap; }
-    .account-add-actions { flex-wrap: wrap; }
-    .accounts-toolbar .check-label { max-width: 150px; }
+    .accounts-toolbar { align-items: flex-start; flex-direction: column; gap: 12px; }
     .accounts-table, tbody { display: block; }
     thead { display: none; }
-    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: 'name value' 'type updated' 'actions actions'; padding: 8px 12px; border-bottom: 1px solid var(--line); column-gap: 12px; }
+    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 36px; grid-template-areas: 'name value actions' 'balance share actions'; align-items: start; gap: 6px 12px; padding: 12px 8px 12px 14px; border-bottom: 1px solid var(--line); }
+    .account-row:last-child { border-bottom: 0; }
     .account-row td { display: block; min-width: 0; border: 0; padding: 0; }
     .name-cell { grid-area: name; }
-    .type-cell { grid-area: type; }
-    .value-cell { grid-area: value; align-self: center; }
-    .updated-cell { grid-area: updated; text-align: right; }
-    .actions-cell { grid-area: actions; margin-top: 4px; }
-    .account-name-button { font-size: 12px; }
-    .account-details-row, .account-details-row > td { display: block; }
-    .account-details-row > td { padding: 14px 12px; }
-    .account-detail-actions { gap: 6px; }
+    .value-cell { grid-area: value; }
+    .share-cell { grid-area: share; align-self: center; }
+    .balance-cell { grid-area: balance; font-size: 12px; }
+    .actions-cell { grid-area: actions; align-self: center; }
+    .share-bar { width: 32px; }
   }
 </style>

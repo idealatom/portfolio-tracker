@@ -92,12 +92,7 @@
                 <td data-label="Created"><time datetime={token.createdAt} title={dateTime(token.createdAt, settings)}>{relativeTime(token.createdAt)}</time></td>
                 <td data-label="Last used">{#if token.lastUsedAt}<time datetime={token.lastUsedAt} title={dateTime(token.lastUsedAt, settings)}>{relativeTime(token.lastUsedAt)}</time>{:else}<span class="muted">Never</span>{/if}</td>
                 <td class="token-actions">
-                  {#if confirming === token.id}
-                    <div class="inline-actions">
-                      <button type="button" class="button secondary small" onclick={() => confirming = null}>Cancel</button>
-                      <button type="button" class="button danger small" disabled={portfolio.busy} onclick={() => revoke(token)}>Revoke access</button>
-                    </div>
-                  {:else}<button type="button" class="button secondary small" aria-label={`Revoke ${token.name}`} onclick={() => confirming = token.id}>Revoke</button>{/if}
+                  <button type="button" class="button secondary small" aria-label={`Revoke ${token.name}`} onclick={() => confirming = token.id}>Revoke</button>
                 </td>
               </tr>
             {/each}
@@ -108,6 +103,18 @@
   {/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 </section>
+
+{#if confirming}
+  {@const token = portfolio.agentTokens?.find((item) => item.id === confirming)}
+  {#if token}
+    <Modal title="Revoke access?" onclose={() => confirming = null}>
+      {#snippet children(close)}
+        <p style:margin-top="0">Revoke <strong>{token.name}</strong>? Agents that use this token lose access to the portfolio at once. Create a new token to connect them again.</p>
+        <div class="form-actions"><button type="button" class="button secondary" onclick={close}>Cancel</button><button type="button" class="button danger" disabled={portfolio.busy} onclick={() => revoke(token)}>Revoke access</button></div>
+      {/snippet}
+    </Modal>
+  {/if}
+{/if}
 
 {#if secret && client}
   <Modal title="Connect your assistant" wide dirty={!kept} discardMessage="Close without copying the token? It is shown only once; you would need to create a new one." onclose={() => { secret = null; copied = ''; }}>
@@ -147,7 +154,6 @@
   .token-table .status-badge { text-transform: none; }
   .token-table .status-badge.read { color: var(--muted); background: var(--surface-subtle); border-color: var(--line); }
   .token-actions { text-align: right; width: 1%; }
-  .token-actions .inline-actions { justify-content: flex-end; flex-wrap: nowrap; }
   @media (max-width: 680px) {
     .token-name { max-width: none; }
     .copy-field { flex-direction: column; align-items: stretch; }
@@ -158,6 +164,6 @@
     .token-table td, .token-table td:first-child { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; white-space: normal; }
     .token-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
     .token-table .token-actions { width: auto; margin-top: 8px; }
-    .token-table .token-actions > .button, .token-table .token-actions .inline-actions { width: 100%; }
+    .token-table .token-actions > .button { width: 100%; }
   }
 </style>

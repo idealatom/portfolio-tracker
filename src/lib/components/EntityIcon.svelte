@@ -56,5 +56,5 @@
   {#if source}<img src={source} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" crossorigin={source.startsWith(logoService) ? 'anonymous' : undefined}
     onload={(event) => loaded(event.currentTarget as HTMLImageElement)}
     onerror={() => { if (source) failed = [...failed, source]; }} />
-  {:else}{initials}{/if}
+  {:else}<span class="icon-text">{initials}</span>{/if}
 </span>

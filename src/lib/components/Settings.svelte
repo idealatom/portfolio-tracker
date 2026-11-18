@@ -5,6 +5,7 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import { dateTime } from './display';
+  import ActionIcon from './ActionIcon.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import AgentAccess from './AgentAccess.svelte';
@@ -93,7 +94,7 @@
     <div class="section-heading">
       <div><h2>Preferences</h2><p class="muted">{portfolio.demo ? 'Demo mode' : 'This browser is signed in'}</p></div>
       {#if !portfolio.demo}<div class="inline-actions">
-        <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}>Sign out</button>
+        <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}><ActionIcon name="signOut" />Sign out</button>
         <button class="button secondary small" title="Ends the session in every browser and device" onclick={() => run(() => portfolio.signOut(true))}>Sign out everywhere</button>
       </div>{/if}
     </div>
@@ -115,8 +116,8 @@
   <section class="settings-panel">
     <div class="section-heading"><div><h2>Backup & import</h2><p class="muted">Last full backup: {dateTime(portfolio.lastExportAt, portfolio.data?.settings)}</p></div></div>
     <div class="export-actions">
-      <div><strong>Full backup</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportJson())}>Download JSON</button></div>
-      <div><strong>Current positions</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportCsv())}>Download CSV</button></div>
+      <div><strong>Full backup</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportJson())}><ActionIcon name="download" />Download JSON</button></div>
+      <div><strong>Current positions</strong><button class="button secondary" disabled={portfolio.busy} onclick={() => run(() => portfolio.exportCsv())}><ActionIcon name="download" />Download CSV</button></div>
     </div>
     <div class="import-block">
       <h3>Import</h3>
@@ -147,7 +148,7 @@
   <AgentAccess />
 
   <section class="settings-panel">
-    <div class="section-heading"><h2>Data sources</h2><button class="button secondary small" disabled={portfolio.busy || !portfolio.online} onclick={() => run(() => portfolio.refresh())}>Refresh prices</button></div>
+    <div class="section-heading"><h2>Data sources</h2><button class="button secondary small" disabled={portfolio.busy || !portfolio.online} onclick={() => run(() => portfolio.refresh())}><ActionIcon name="sync" />Refresh prices</button></div>
     <div class="source-list">{#each sources as source}<div><strong>{source.name}</strong><span class="status-badge" class:missing={!source.ready}>{source.status}</span></div>{/each}</div>
     {#if portfolio.lastRefresh}
       {@const refreshRun = portfolio.lastRefresh}

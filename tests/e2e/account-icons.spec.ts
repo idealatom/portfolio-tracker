@@ -27,7 +27,7 @@ test('uses the full address to color wallet icons with matching prefixes', async
   ]);
   const icons = page.locator('.account-row .wallet-icon');
   await expect(icons).toHaveCount(4);
-  // Accounts are listed by name, so find the two wallets that share a prefix by name.
+  // Find the two wallets that share a prefix by name, whatever order the list uses.
   const icon = (name: string) => page.locator('.account-row', { hasText: name }).locator('.wallet-icon');
   await expect(icon('Travel wallet')).toHaveText('6A');
   await expect(icon('Savings wallet')).toHaveText('6A');
@@ -36,6 +36,8 @@ test('uses the full address to color wallet icons with matching prefixes', async
   const colors = await icons.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
   await page.screenshot({ path: testInfo.outputPath('wallet-icons.png'), fullPage: true });
   await page.reload();
+  // evaluateAll does not wait, so let the list render again first.
+  await expect(icons).toHaveCount(4);
   expect(await icons.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor))).toEqual(colors);
 });
 
@@ -47,7 +49,8 @@ test('shows the wallet icon when its website icon fails to load, in the list and
   await expect(icon).toHaveClass(/wallet-icon/);
   await expect(icon).toHaveText('AB');
   const color = await icon.evaluate(node => getComputedStyle(node).backgroundColor);
-  await page.getByRole('button', { name: 'Edit Travel wallet' }).click();
+  await page.getByRole('button', { name: 'Actions for Travel wallet' }).click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   const preview = page.locator('.website-icon-field .entity-icon');
   await expect(preview).toHaveText('AB');
   expect(await preview.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(color);

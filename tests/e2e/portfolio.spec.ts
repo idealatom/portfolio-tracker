@@ -319,21 +319,27 @@ test('keeps Overview actions compact, reports short history and opens the wallet
 
   const review = page.locator('.attention-panel');
   await expect(review.getByText('Needs review · 2')).toBeVisible();
-  await expect(review.getByRole('link', { name: 'Open wallet sync' })).toBeHidden();
+  await expect(review.getByRole('button', { name: 'Open wallet' })).toBeHidden();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(chart.locator('canvas').first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview-727.png'), animations: 'disabled' });
   await review.locator('summary').click();
   await expect(review.getByText('2 values need a fresh DeBank sync')).toBeVisible();
-  await expect(review.getByRole('link', { name: 'Open wallet sync' })).toHaveCount(1);
-  await review.getByRole('link', { name: 'Open wallet sync' }).click();
-  await expect(page.getByRole('button', { name: 'Details for Demo wallet' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'Sync DeBank', exact: true })).toBeVisible();
-  // The link opens the wallet once: a new sort keeps the rows as the viewer left them.
-  await page.getByRole('button', { name: 'Details for Demo wallet' }).click();
-  await page.getByRole('button', { name: /^Value \(USD\)/ }).filter({ visible: true }).first().click();
-  await expect(page).toHaveURL(/sort=value/);
-  await expect(page.getByRole('button', { name: 'Details for Demo wallet' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(review.getByRole('button', { name: 'Open wallet' })).toHaveCount(1);
+  // The wallet's card opens over the overview, with its sync at hand.
+  await review.getByRole('button', { name: 'Open wallet' }).click();
+  const card = page.getByRole('dialog', { name: 'Demo wallet' });
+  await expect(card.getByRole('button', { name: 'Sync DeBank', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await page.keyboard.press('Escape');
+  // An older link to the wallet's sync opens the card once and leaves a clean address.
+  await page.goto(`/accounts?review=${accountId}`);
+  await expect(card).toBeVisible();
+  await expect(page).toHaveURL(/\/accounts$/);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Account', exact: true }).filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/sort=name/);
+  await expect(card).toBeHidden();
 });
 
 test('names the period, not a date, when observations simply do not fall on the window start', async ({ page }) => {
@@ -452,8 +458,9 @@ test('editing and closing a balance preserves its recorded history', async ({ pa
   dialog = page.getByRole('dialog');
   await expect(dialog.getByText('$250.00', { exact: true }).first()).toBeVisible();
   await dialog.getByRole('button', { name: 'Close position', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Confirm close', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // The confirmation opens over the asset, so name the dialog that asks.
+  await page.getByRole('dialog', { name: 'Close this position?' }).getByRole('button', { name: 'Confirm close', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await openAssetFilters(page);
   await page.getByLabel('Include closed positions').check();
   await openAssetFilters(page);
@@ -556,18 +563,18 @@ test('archiving and restoring an account changes only the current composition', 
   await addAccount(page);
   await addCash(page, 'Archive reserve', '500');
   await page.goto('/accounts');
-  await page.getByRole('button', { name: 'Details for Everyday bank', exact: true }).click();
-  await page.getByRole('button', { name: 'Archive', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm archive', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for Everyday bank', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Everyday bank', exact: true })).toHaveCount(0);
   await page.goto('/');
   await expect(page.getByText('$0.00', { exact: true }).first()).toBeVisible();
   await page.goto('/accounts');
   await page.getByLabel('Show archived accounts').check();
-  await page.getByRole('button', { name: 'Details for Everyday bank', exact: true }).click();
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Everyday bank', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Everyday bank' });
+  await card.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.goto('/');
   await expect(page.getByText('$500.00', { exact: true }).first()).toBeVisible();
   await page.goto('/');

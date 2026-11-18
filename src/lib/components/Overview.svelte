@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { groupValuation } from '#lib/domain/index.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
+  import ActionIcon from './ActionIcon.svelte';
   import AccountName from './AccountName.svelte';
   import AllocationChart from './AllocationChart.svelte';
   import Assets from './Assets.svelte';
@@ -97,13 +98,14 @@
         {#each attention.wallets as { account, count } (account.id)}
           <li>
             <div><strong>{account.name}</strong><small>{count} {count === 1 ? 'value needs' : 'values need'} a fresh DeBank sync</small></div>
-            <a class="text-link" href={`/accounts?review=${encodeURIComponent(account.id)}`}>Open wallet sync <span aria-hidden="true">→</span></a>
+            {#if onopenaccount}<button class="button secondary small" onclick={() => onopenaccount(account)}><ActionIcon name="open" />Open wallet</button>
+            {:else}<a class="text-link" href={`/accounts?review=${encodeURIComponent(account.id)}`}>Open wallet <span aria-hidden="true">→</span></a>{/if}
           </li>
         {/each}
         {#if attention.stalePrices}
           <li>
             <div><strong>Market prices</strong><small>{attention.stalePrices} {attention.stalePrices === 1 ? 'price is' : 'prices are'} outdated</small></div>
-            <button class="button secondary small" disabled={refreshDisabled} onclick={onrefresh}>Refresh prices</button>
+            <button class="button secondary small" disabled={refreshDisabled} onclick={onrefresh}><ActionIcon name="sync" />Refresh prices</button>
           </li>
         {/if}
         {#each attention.entries as { item, position, account } (item.key)}
@@ -126,7 +128,7 @@
       <div class="section-heading"><h2>By account</h2><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>
       {#if accountAllocation.length}
         <AllocationChart label="By account" groups={accountAllocation} onselect={onopenaccount ? (group) => { const account = data.accounts.find(account => account.id === group.key); if (account) onopenaccount(account); } : undefined}>{#snippet children(group)}<AccountName account={data.accounts.find(account => account.id === group.key)} />{/snippet}</AllocationChart>
-      {:else}<p class="muted allocation-empty">No accounts yet.</p><button class="button secondary" onclick={onaddaccount}>+ Add account</button>{/if}
+      {:else}<p class="muted allocation-empty">No accounts yet.</p><button class="button secondary" onclick={onaddaccount}><ActionIcon name="add" />Add account</button>{/if}
     </section>
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><h2>Asset availability</h2></div>

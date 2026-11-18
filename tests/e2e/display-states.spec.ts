@@ -48,8 +48,10 @@ test('keeps investment totals within narrow dialogs and explains wallet and FX s
   await page.goto('/accounts');
   const wallet = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Empty wallet', exact: true }) });
   await expect(wallet.locator('time')).toHaveAttribute('datetime', time);
-  await wallet.getByRole('button', { name: 'Details for Empty wallet' }).click();
-  await expect(page.locator('.account-details-row').getByText('Last observation:', { exact: false })).not.toContainText('Not available');
+  await wallet.getByRole('button', { name: 'Empty wallet', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Empty wallet' });
+  await expect(card.locator('dt', { hasText: 'Last successful sync' }).locator('+ dd')).not.toHaveText('Not available');
+  await page.keyboard.press('Escape');
 
   await page.goto('/settings');
   const sources = page.locator('.source-list > div').filter({ hasText: 'DeBank wallets' });

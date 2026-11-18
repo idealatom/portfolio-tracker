@@ -45,7 +45,7 @@ Database tests apply the real migrations, with the server's own migration runner
 
 ## Application
 
-- Accounts for banks, brokers, exchanges, public EVM wallets and watch-only Bitcoin wallets. Open **Details** to archive, restore or permanently delete an account. Deleting removes its positions and balance observations; past portfolio totals keep their recorded values. Wallet addresses and Bitcoin account keys are unique per portfolio, including archived accounts. The app flags matching account names for review.
+- Accounts for banks, brokers, exchanges, public EVM wallets and watch-only Bitcoin wallets. The **Accounts** list puts the largest accounts first and shows each one's share of the portfolio and when its balance was last synced or checked: a balance checked by hand more than a month ago (three months for private investments only) or a sync that failed or is overdue shows in amber. Click an account to open its card with the address, sync status, history and positions; the card and the **⋯** menu on each row sync, pause, edit, archive, restore or permanently delete it. Archiving offers **Undo**. Deleting removes its positions and balance observations; past portfolio totals keep their recorded values. Wallet addresses and Bitcoin account keys are unique per portfolio, including archived accounts. The app flags matching account names for review.
 - Cash in ISO currencies, deposits, listed stocks/ETFs, private pre-IPO and venture investments, crypto and DeFi; separate balance and price timestamps.
 - Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
@@ -88,7 +88,7 @@ JSON and CSV transfers retain private investment types, entry prices, commission
 
 In the self-hosted app, open **Accounts**, add or edit an **Exchange**, and choose **Binance sync**. Enter that Binance account’s read-only HMAC API key and secret. Create a separate exchange entry for each Binance account. For an existing exchange entry, close its open manual positions before enabling sync to avoid counting the same holdings twice.
 
-Use **Details → Sync Binance** to fetch Spot, Funding and Simple Earn Flexible and Locked balances. The scheduler checks active connections in turn. An automatic check is due an hour after the last attempt. Pausing balance sync keeps the last quantities and market prices continue to refresh. Archive an account to remove its holdings from the current portfolio and keep the history. To rotate a key, edit the exchange and enter the new pair for the same Binance account.
+Open the account and choose **Sync Binance**, or use **Sync Binance** in the row's **⋯** menu, to fetch Spot, Funding and Simple Earn Flexible and Locked balances. The scheduler checks active connections in turn. An automatic check is due an hour after the last attempt. Pausing balance sync keeps the last quantities and market prices continue to refresh. Archive an account to remove its holdings from the current portfolio and keep the history. To rotate a key, edit the exchange and enter the new pair for the same Binance account.
 
 Crypto prices use Binance’s active Spot pairs and a USDT/USD reference price from DefiLlama. Fiat balances use the shared exchange rates. Assets without a supported price keep their quantities.
 
@@ -96,7 +96,7 @@ Keys are stored in the server’s private PostgreSQL database. Keep full databas
 
 ## Track a Bitcoin wallet
 
-Choose **Accounts → Add Bitcoin wallet** and paste a Bitcoin mainnet account public key. A `ypub` selects Nested SegWit (addresses starting with `3`); a `zpub` selects Native SegWit (`bc1q`). An `xpub` in Automatic mode checks Legacy (`1`), Nested SegWit and Native SegWit. You can select a known format for an `xpub`. If a converted `ypub` or `zpub` carries its original `xpub` checksum, the tracker verifies it against the original version bytes and accepts it with the selected address format.
+Choose **Accounts → Add account**, select **Bitcoin wallet** and paste a Bitcoin mainnet account public key. A `ypub` selects Nested SegWit (addresses starting with `3`); a `zpub` selects Native SegWit (`bc1q`). An `xpub` in Automatic mode checks Legacy (`1`), Nested SegWit and Native SegWit. You can select a known format for an `xpub`. If a converted `ypub` or `zpub` carries its original `xpub` checksum, the tracker verifies it against the original version bytes and accepts it with the selected address format.
 
 The sync checks both receive and change addresses under the account key. It stops after 20 consecutive addresses without confirmed activity per format and branch, with a safety cap of 200 addresses per branch. A wallet with a longer unused gap, another account key, multisig or Taproot is outside this scan. Account details show formats with confirmed transaction history, including formats whose balance has already been spent.
 
