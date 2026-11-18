@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fetchStock, searchStocks } from '../../src/lib/server/stocks.ts';
-import { SourceError } from '../../src/lib/server/sources.ts';
+import { SourceError } from '../../src/lib/server/http.ts';
 
 const now = new Date('2026-10-09T21:00:00.000Z');
 const meta = {

@@ -3,10 +3,10 @@ import { Decimal } from '../domain/decimal.ts';
 import { isDecimal } from '../domain/validation.ts';
 import type { Account, Instrument, Observation, Position, Quote } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
-import type { Rpc, StoredPortfolio } from './api.ts';
-import { readBoundedText } from './http.ts';
+import type { StoredPortfolio } from './types.ts';
+import type { Database } from './database.ts';
+import { fetchJson, SourceError } from './http.ts';
 import { fetchCryptoPrices } from './prices.ts';
-import { retryAfter, SourceError } from './sources.ts';
 
 interface BinanceCredentials { apiKey: string; secret: string }
 
@@ -17,7 +17,7 @@ export function parseBinanceCredentials(value: unknown): BinanceCredentials | nu
   return { apiKey: credentials.apiKey, secret: credentials.secret };
 }
 
-export async function withBinanceBackoff<T>(rpc: Rpc, read: () => Promise<T>): Promise<T> {
+export async function withBinanceBackoff<T>(rpc: Database, read: () => Promise<T>): Promise<T> {
   const retry = await rpc<string | null>('binance_retry');
   if (retry) throw new SourceError('binance_rate_limited', retry);
   try { return await read(); }
@@ -51,21 +51,17 @@ function amount(value: unknown) {
 }
 
 async function request(path: string, transport: typeof fetch, init?: RequestInit): Promise<unknown> {
-  let response: Response;
+  const signed = !!init?.headers;
   try {
-    response = await transport(base + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(8_000) });
-  } catch { throw new SourceError('binance_unavailable'); }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
-    if (response.status === 418 || response.status === 429) {
-      const retry = retryAfter(response, new Date()) ?? new Date(Date.now() + 3_600_000).toISOString();
-      throw new SourceError('binance_rate_limited', retry);
-    }
-    if ([400, 401, 403].includes(response.status) && init?.headers) throw new SourceError('binance_auth');
-    throw new SourceError('binance_unavailable');
+    return await fetchJson(transport, base + path, {
+      source: 'binance', maxBytes: 2_000_000, timeoutMs: 8_000, init,
+      status: status => status === 418 ? 'binance_rate_limited' : signed && [400, 401, 403].includes(status) ? 'binance_auth' : undefined
+    });
+  } catch (error) {
+    // Binance does not always say how long its ban lasts; an hour is the shortest it sets.
+    if (error instanceof SourceError && error.code === 'binance_rate_limited' && !error.retryAfter) throw new SourceError(error.code, new Date(Date.now() + 3_600_000).toISOString());
+    throw error;
   }
-  try { return JSON.parse(await readBoundedText(response, 2_000_000)); }
-  catch { throw invalid(); }
 }
 
 async function signedClient(credentials: BinanceCredentials, transport: typeof fetch) {
@@ -204,7 +200,7 @@ async function fetchBinanceQuotes(instruments: Instrument[], transport: typeof f
   });
 }
 
-export async function refreshBinancePrices(instruments: Instrument[], rpc: Rpc, transport: typeof fetch, errors: RefreshProblem[]) {
+export async function refreshBinancePrices(instruments: Instrument[], rpc: Database, transport: typeof fetch, errors: RefreshProblem[]) {
   if (!instruments.length) return [];
   let quotes: Quote[] = [];
   try { quotes = await withBinanceBackoff(rpc, () => fetchBinanceQuotes(instruments, transport)); }
@@ -249,7 +245,7 @@ function applyBalances(state: StoredPortfolio, account: Account, balances: Balan
   return { observation, instruments: [...instruments.values()] };
 }
 
-export async function refreshBinanceAccount(account: Account, state: StoredPortfolio, rpc: Rpc, transport: typeof fetch, manual: boolean, errors: RefreshProblem[]) {
+export async function refreshBinanceAccount(account: Account, state: StoredPortfolio, rpc: Database, transport: typeof fetch, manual: boolean, errors: RefreshProblem[]) {
   const current = state.accounts.find(row => row.id === account.id && row.version === account.version);
   if (!current) {
     errors.push({ source: 'binance', accountId: account.id, code: 'binance_account_changed' });

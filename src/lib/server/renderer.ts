@@ -3,8 +3,7 @@ import { isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { DEBANK_SYNC_LIMIT } from '../domain/accounts.ts';
-import { readBoundedText } from './http.ts';
-import { retryAfter } from './sources.ts';
+import { readBoundedText, retryAfter } from './http.ts';
 
 /** The page as a browser shows it after its scripts ran, or why there is none. */
 export type Rendered =

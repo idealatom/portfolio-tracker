@@ -5,7 +5,8 @@ import { expect, it } from 'vitest';
 import { bitcoinAccountKey, bitcoinAddress } from '../../src/lib/domain/bitcoin.ts';
 import { createSnapshot, evaluatePortfolio, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
 import { buildAccount } from '../../src/lib/server/agent-tools.ts';
-import type { Rpc, StoredPortfolio } from '../../src/lib/server/api.ts';
+import type { StoredPortfolio } from '../../src/lib/server/types.ts';
+import type { Database } from '../../src/lib/server/database.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import { applyMutation } from '../../src/lib/shared/operations.ts';
 import { openTestDatabase } from './harness';
@@ -44,14 +45,14 @@ it.each([
 it('stores one priced BTC balance after scanning both branches and retains it when the provider fails', async () => {
   const db = await openTestDatabase([owner]);
   try {
-    const rpc: Rpc = async <T>(name: string, args: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, args: Record<string, unknown> = {}) => {
       const entries = Object.entries(args);
       const parameters = entries.map(([name], index) => `${name} => $${index + 1}`);
       const row = (await db.query<{ result: T }>(`select ${name}(${parameters.join(',')}) as result`, entries.map(([, value]) => value != null && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : value))).rows[0];
       return row.result;
     };
     // JSONB array arguments and the quote RPC's text[] argument have different wire formats.
-    const query: Rpc = (name, raw = {}) => rpc(name, Object.fromEntries(Object.entries(raw).map(([key, value]) =>
+    const query: Database = (name, raw = {}) => rpc(name, Object.fromEntries(Object.entries(raw).map(([key, value]) =>
       [key, Array.isArray(value) && key !== 'p_instrument_ids' ? JSON.stringify(value) : value])));
     const load = () => query<StoredPortfolio>('get_portfolio', { p_owner_id: owner, p_history_details: true });
     const original = await load();

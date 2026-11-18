@@ -1,5 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { createHandler, type ServerConfig } from '../../src/lib/server/api.ts';
+import { createHandler } from '../../src/lib/server/api.ts';
+import type { ServerConfig } from '../../src/lib/server/types.ts';
 import { createDatabase, type Database } from '../../src/lib/server/database.ts';
 
 /** The password of the handlers under test. */

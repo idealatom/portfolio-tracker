@@ -1,8 +1,7 @@
 import { chains } from '../catalog.ts';
 import { Decimal } from '../domain/decimal.ts';
 import type { Instrument, Quote } from '../domain/types.ts';
-import { readBoundedText } from './http.ts';
-import { retryAfter, SourceError } from './sources.ts';
+import { fetchJson, jsonObject } from './http.ts';
 
 /** Crypto market prices come from the free DefiLlama coins API: no key, priced by chain and contract address. */
 export const CRYPTO_PRICE_SOURCE = 'DefiLlama';
@@ -36,22 +35,8 @@ export function cryptoInstrument(token: CryptoToken): Instrument | null {
 }
 
 async function requestLlama(path: string, fetchImpl: typeof fetch, now: Date): Promise<Record<string, unknown>> {
-  let response: Response;
-  try {
-    response = await fetchImpl(`${base}${path}`, { redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json' } });
-  } catch { throw new SourceError('crypto_unavailable'); }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new SourceError(response.status === 429 ? 'crypto_rate_limited' : 'crypto_unavailable', retryAfter(response, now));
-  }
-  let body: string;
-  try { body = await readBoundedText(response, 2_000_000); }
-  catch (error) { throw new SourceError(error instanceof Error && error.message === 'body_too_large' ? 'crypto_invalid_response' : 'crypto_unavailable'); }
-  let data: unknown;
-  try { data = JSON.parse(body); } catch { throw new SourceError('crypto_invalid_response'); }
-  const coins = data && typeof data === 'object' && !Array.isArray(data) ? (data as { coins?: unknown }).coins : undefined;
-  if (!coins || typeof coins !== 'object' || Array.isArray(coins)) throw new SourceError('crypto_invalid_response');
-  return coins as Record<string, unknown>;
+  const data = await fetchJson(fetchImpl, `${base}${path}`, { source: 'crypto', maxBytes: 2_000_000, now, init: { headers: { accept: 'application/json' } } });
+  return jsonObject(jsonObject(data, 'crypto').coins, 'crypto');
 }
 
 function decimalPrice(value: unknown): string | null {

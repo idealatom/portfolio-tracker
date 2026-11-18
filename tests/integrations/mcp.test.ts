@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { type StoredPortfolio } from '../../src/lib/server/api.ts';
+import type { StoredPortfolio } from '../../src/lib/server/types.ts';
 import type { Account, Instrument, Position, Quote } from '../../src/lib/domain/types.ts';
 import { PASSWORD, SESSION, stubHandler } from './support.ts';
 

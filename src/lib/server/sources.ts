@@ -3,21 +3,11 @@ import { debankSourceAgeMs, reconciliationTolerance } from '../domain/valuation.
 import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
 import type { Quote } from '../domain/types.ts';
-import { readBoundedText } from './http.ts';
+import { fetchJson, SourceError } from './http.ts';
 import type { PageRenderer } from './renderer.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
 
 export const DEBANK_PARSER_VERSION = 'debank-dom-v5';
-
-export class SourceError extends Error {
-  constructor(public readonly code: string, public readonly retryAfter: string | null = null) { super(code); }
-}
-
-export function retryAfter(response: Response, now: Date): string | null {
-  const value = response.headers.get('retry-after');
-  const timestamp = value && /^\d+(?:\.\d+)?$/.test(value) ? now.getTime() + Number(value) * 1000 : Date.parse(value ?? '');
-  return Number.isFinite(timestamp) && timestamp > now.getTime() && timestamp < 8.64e15 ? new Date(timestamp).toISOString() : null;
-}
 
 export interface DeBankPosition {
   source_id: string;
@@ -80,32 +70,10 @@ export async function fetchFx(currencies: string[], fetchImpl: typeof fetch = fe
     quotes.push({ id: 'fx:USD', instrumentId: null, currency: 'USD', price: '1', kind: 'fx', source: 'USD identity', observedAt: fetchedAt, fetchedAt, dataDate: fetchedAt.slice(0, 10), stale: false });
   }
   if (!requested.size) return quotes;
-  let response: Response | undefined;
-  let body = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 250));
-    try {
-      // Fetch the supported set once: an unsupported requested currency cannot reject the whole batch.
-      response = await fetchImpl('https://api.frankfurter.dev/v2/rates?base=USD&expand=providers', { redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json' } });
-    } catch {
-      if (attempt === 2) throw new SourceError('fx_unavailable');
-      continue;
-    }
-    if (response.status === 429) throw new SourceError('fx_rate_limited', retryAfter(response, now));
-    if (response.ok) {
-      try { body = await readBoundedText(response, 256_000); } catch (error) {
-        if (error instanceof Error && error.message === 'body_too_large') throw new SourceError('fx_invalid_response');
-        if (attempt === 2) throw new SourceError('fx_unavailable');
-        continue;
-      }
-      break;
-    }
-    if (response.status < 500) break;
-    await response.body?.cancel().catch(() => undefined);
-  }
-  if (!response?.ok) throw new SourceError('fx_unavailable');
-  let rows: unknown;
-  try { rows = JSON.parse(body); } catch { throw new SourceError('fx_invalid_response'); }
+  // Fetch the supported set once: an unsupported requested currency cannot reject the whole batch.
+  const rows = await fetchJson(fetchImpl, 'https://api.frankfurter.dev/v2/rates?base=USD&expand=providers', {
+    source: 'fx', maxBytes: 256_000, retries: 2, now, init: { headers: { accept: 'application/json' } }
+  });
   if (!Array.isArray(rows)) throw new SourceError('fx_invalid_response');
   const seen = new Set<string>();
   for (const row of rows) {

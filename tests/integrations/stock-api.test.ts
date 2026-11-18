@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type StoredPortfolio } from '../../src/lib/server/api.ts';
+import type { StoredPortfolio } from '../../src/lib/server/types.ts';
 import { fetchStock } from '../../src/lib/server/stocks.ts';
 import { PASSWORD, SESSION, stubHandler } from './support.ts';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { type ServerConfig, type StoredPortfolio } from '../../src/lib/server/api.ts';
+import type { ServerConfig, StoredPortfolio } from '../../src/lib/server/types.ts';
 import { createSnapshot, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
 import type { Account } from '../../src/lib/domain/types.ts';
 import { PASSWORD, SESSION, stubHandler } from './support.ts';

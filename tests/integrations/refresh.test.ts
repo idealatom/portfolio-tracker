@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, PortfolioData } from '../../src/lib/domain/types.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
-import type { Rpc, ServerConfig } from '../../src/lib/server/api.ts';
+import type { ServerConfig } from '../../src/lib/server/types.ts';
+import type { Database } from '../../src/lib/server/database.ts';
 import { PASSWORD } from './support.ts';
 import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 
@@ -12,7 +13,7 @@ const config: ServerConfig = { password: PASSWORD };
 describe('one persisted refresh coordinator', () => {
   it('returns an existing lease without making an external request', async () => {
     let calls = 0;
-    const rpc = (async () => ({ status: 'running', runId: 'existing' })) as Rpc;
+    const rpc = (async () => ({ status: 'running', runId: 'existing' })) as Database;
     const result = await runRefresh(owner, 'manual', {}, rpc, config, async () => { calls++; throw new Error(); });
     expect(result.status).toBe('running');
     expect(calls).toBe(0);
@@ -21,7 +22,7 @@ describe('one persisted refresh coordinator', () => {
   it('records a carry-only daily snapshot without confirming old manual values', async () => {
     const saved = state();
     const calls: { name: string; params: Record<string, unknown> }[] = [];
-    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
       calls.push({ name, params });
       if (name === 'get_portfolio') return saved as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
@@ -43,7 +44,7 @@ describe('one persisted refresh coordinator', () => {
     const saved = state();
     saved.positions.push({ id: crypto.randomUUID(), ownerId: owner, accountId: crypto.randomUUID(), instrumentId: null, name: 'EUR', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '100', valuationMode: 'fx', currency: 'EUR', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-01T00:00:00Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 });
     const writes: { name: string; params: Record<string, unknown> }[] = [];
-    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
       if (name === 'get_portfolio') return saved as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
       if (name === 'claim_quote_refresh') return true as T;
@@ -62,7 +63,7 @@ describe('one persisted refresh coordinator', () => {
     const account: Account = { id: crypto.randomUUID(), ownerId: owner, name: 'Wallet', kind: 'evm', address, valuationMode: 'account_total', source: 'debank', totalValueUsd: '90', totalObservedAt: '2026-10-01T00:00:00Z', observationId: null, detailComplete: false, stale: true, archived: false, version: 1 };
     saved.accounts.push(account, { ...account, id: crypto.randomUUID(), address: `0x${'2'.repeat(40)}` });
     const writes: { name: string; params: Record<string, unknown> }[] = [];
-    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
       if (name === 'get_portfolio') return structuredClone(saved) as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
       if (name === 'reserve_browser_attempt') return { status: 'acquired', attemptId: 'attempt' } as T;
@@ -106,7 +107,7 @@ describe('one persisted refresh coordinator', () => {
     const withdrawn = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'WBTC', assetType: 'crypto', kind: 'defi', direction: 'asset', quantity: '1', valuationMode: 'manual_total', currency: 'USD', manualUnitPrice: null, manualTotalValue: '60', chainId: '1', protocol: 'Yield Basis', pool: null, observedAt: '2026-10-01T00:00:00Z', priceObservedAt: null, observationId: null, source: 'debank', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 } satisfies PortfolioData['positions'][number];
     saved.positions.push(withdrawn);
     const writes: { name: string; params: Record<string, unknown> }[] = [];
-    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
       if (name === 'get_portfolio') return structuredClone(saved) as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
       if (name === 'reserve_browser_attempt') return { status: 'acquired', attemptId: 'attempt' } as T;
@@ -134,7 +135,7 @@ describe('one persisted refresh coordinator', () => {
     }));
     saved.accounts = [...accounts].reverse();
     const reserved: unknown[] = [];
-    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
       if (name === 'get_portfolio') return structuredClone(saved) as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 20 } as T;
       if (name === 'claim_quote_refresh') return false as T;
@@ -166,7 +167,7 @@ describe('one persisted refresh coordinator', () => {
     let nextCursor = -1;
     const retryAfter = '2026-10-10T00:46:32.000Z';
     let persistedErrors: unknown;
-    const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+    const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
       if (name === 'get_portfolio') return structuredClone(saved) as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
       if (name === 'claim_quote_refresh') return false as T;

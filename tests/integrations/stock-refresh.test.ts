@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Instrument, Position, Quote } from '../../src/lib/domain/types.ts';
-import type { Rpc, StoredPortfolio } from '../../src/lib/server/api.ts';
+import type { StoredPortfolio } from '../../src/lib/server/types.ts';
+import type { Database } from '../../src/lib/server/database.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import { PASSWORD } from './support.ts';
 import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
@@ -25,7 +26,7 @@ function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = o
   const requested: string[] = [];
   let cursor = 0;
   const controls = { fxClaimed: false, browserReason: 'frequency', backfill: [] as string[] };
-  const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
+  const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
     if (name === 'get_portfolio') return structuredClone(saved) as T;
     if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', cursor } as T;
     if (name === 'claim_quote_refresh') return controls.fxClaimed as T;

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types.ts';
 import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
-import type { Rpc, ServerConfig } from '../../src/lib/server/api.ts';
+import type { ServerConfig } from '../../src/lib/server/types.ts';
+import type { Database } from '../../src/lib/server/database.ts';
 import { cryptoInstrument, fetchCryptoHistory, fetchCryptoPrices, pricesAgree } from '../../src/lib/server/prices.ts';
 import { lockedByLabel, priceWalletHoldings } from '../../src/lib/server/wallets.ts';
 import { PASSWORD } from './support.ts';
@@ -30,7 +31,7 @@ function page(total: string) {
 
 function harness(saved: PortfolioData & { version: number }, claims: Record<string, boolean> = {}, backfill: string[] = []) {
   const writes: { name: string; params: Record<string, unknown> }[] = [];
-  const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+  const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}) => {
     writes.push({ name, params });
     if (name === 'get_portfolio') return structuredClone(saved) as T;
     if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;

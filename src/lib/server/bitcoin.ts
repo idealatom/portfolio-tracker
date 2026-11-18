@@ -1,11 +1,11 @@
 import { bitcoinAccountKey, bitcoinAddress, BITCOIN_FORMATS, type BitcoinFormat, type BitcoinScanMode } from '../domain/bitcoin.ts';
 import type { Account, Instrument, Observation, Position, Quote } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
-import type { Rpc, StoredPortfolio } from './api.ts';
+import type { StoredPortfolio } from './types.ts';
+import type { Database } from './database.ts';
 import { fetchCryptoPrices } from './prices.ts';
 import type { FetchedPrices } from './wallets.ts';
-import { readBoundedText } from './http.ts';
-import { retryAfter, SourceError } from './sources.ts';
+import { fetchJson, SourceError } from './http.ts';
 
 export const BITCOIN_GAP_LIMIT = 20;
 const ADDRESS_LIMIT = 200; // Per format and branch. A scan that reaches this cap without a full gap fails.
@@ -19,18 +19,10 @@ export const bitcoinInstrument: Instrument = {
 };
 
 async function addressStats(base: string, address: string, fetchImpl: typeof fetch, signal: AbortSignal) {
-  let response: Response;
+  const body = await fetchJson(fetchImpl, `${base}/address/${address}`, { source: 'bitcoin', maxBytes: 8_192, init: { signal, headers: { accept: 'application/json' } } });
   try {
-    response = await fetchImpl(`${base}/address/${address}`, { redirect: 'error', signal, headers: { accept: 'application/json' } });
-  } catch { throw new SourceError('bitcoin_unavailable'); }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new SourceError(response.status === 429 ? 'bitcoin_rate_limited' : 'bitcoin_unavailable', retryAfter(response, new Date()));
-  }
-  try {
-    const body = JSON.parse(await readBoundedText(response, 8_192));
-    const { tx_count: transactions, funded_txo_sum: funded, spent_txo_sum: spent } = body.chain_stats;
-    if (body.address !== address || ![transactions, funded, spent].every(value => Number.isSafeInteger(value) && value >= 0)
+    const { address: reported, chain_stats: { tx_count: transactions, funded_txo_sum: funded, spent_txo_sum: spent } } = body as { address: unknown; chain_stats: Record<string, number> };
+    if (reported !== address || ![transactions, funded, spent].every(value => Number.isSafeInteger(value) && value >= 0)
       || spent > funded || (transactions === 0 && funded !== 0)) throw new Error();
     return { used: transactions > 0, balance: BigInt(funded) - BigInt(spent) };
   } catch { throw new SourceError('bitcoin_invalid_response'); }
@@ -87,7 +79,7 @@ export async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fe
 }
 
 /** Refresh one wallet and prepare its observation for the same commit as the position and snapshot. */
-export async function refreshBitcoinWallet(account: Account, state: StoredPortfolio, rpc: Rpc, transport: typeof fetch,
+export async function refreshBitcoinWallet(account: Account, state: StoredPortfolio, rpc: Database, transport: typeof fetch,
   priceTransport: typeof fetch, apiUrl: string | undefined, errors: RefreshProblem[]): Promise<Observation | null> {
   const ownerId = account.ownerId;
   const [balance, prices] = await Promise.all([

@@ -4,9 +4,11 @@ import { refreshBinanceAccount, refreshBinancePrices } from './binance.ts';
 import { currencies } from '../catalog.ts';
 import { canSyncWallet, createSnapshot, debankObservationStale, Decimal, isYahooListing, walletsOutsideSyncLimit } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
-import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
+import type { ServerConfig, StoredPortfolio } from './types.ts';
+import type { Database } from './database.ts';
 import { NO_HISTORY } from './database.ts';
-import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
+import { fetchDeBank, fetchFx } from './sources.ts';
+import { SourceError } from './http.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-errors.ts';
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
@@ -16,7 +18,7 @@ import { lockedByLabel, priceWalletHoldings, walletInstrument, walletPriceCandid
 /** Time a scheduled invocation may spend before its 70-second HTTP budget runs out. */
 const INVOCATION_BUDGET_MS = 62_000;
 
-export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | 'open', options: { accountId?: string; dailyDue?: boolean }, rpc: Rpc, config: ServerConfig, transport: typeof fetch = fetch): Promise<Record<string, unknown>> {
+export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | 'open', options: { accountId?: string; dailyDue?: boolean }, rpc: Database, config: ServerConfig, transport: typeof fetch = fetch): Promise<Record<string, unknown>> {
   const startedAt = Date.now();
   const lease = await rpc<{ status: string; runId: string; leaseToken: string; cursor?: number; nextAvailableAt?: string }>('acquire_refresh', { p_owner_id: ownerId, p_trigger: trigger });
   if (lease.status !== 'acquired') return { status: lease.status, runId: lease.runId, nextAvailableAt: lease.nextAvailableAt };

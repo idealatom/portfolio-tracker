@@ -5,11 +5,10 @@ import { refreshProblemMessage } from '../shared/refresh-errors.ts';
 import type { Account, PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
-import { readBoundedText } from './http.ts';
+import { readBoundedText, SourceError } from './http.ts';
 import { NO_HISTORY, type Database } from './database.ts';
 import type { PageRenderer } from './renderer.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
-import { SourceError } from './sources.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, WRITE_TOOLS, type AgentAccess, type AgentBackend } from './agent-tools.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 
