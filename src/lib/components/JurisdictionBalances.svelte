@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { PortfolioData, PortfolioValuation } from '#lib/domain/types.ts';
   import { jurisdictionBalances } from '#lib/domain/jurisdictions.ts';
-  import AssignCountryButton from './AssignCountryButton.svelte';
   import CountryFlag from './CountryFlag.svelte';
   import { estimateMoney } from './display';
 
@@ -19,7 +18,6 @@
           <tr>
             <td>
               <a href={`/assets?country=${row.key}`}>{#if row.key !== 'unspecified'}<CountryFlag code={row.key} /> {/if}{row.label}</a>
-              {#if row.key === 'unspecified'}<div class="assign-action"><AssignCountryButton {data} /></div>{/if}
             </td>
             <td>{estimateMoney(row.value?.toFixed() ?? null, row)}{#if row.missing}<small>{row.missing} unvalued</small>{/if}</td>
             <td>{row.share === null ? '—' : row.share.abs().gt(0) && row.share.abs().lt('0.1') ? (row.share.isNegative() ? '−<0.1%' : '<0.1%') : `${row.share.toFixed(1)}%`}</td>
@@ -40,7 +38,6 @@
   td { border-top: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; padding-left: 0; }
   td:not(:first-child) { white-space: nowrap; }
-  .assign-action { margin-top: 4px; font-size: 13px; }
   td a { display: inline-flex; align-items: center; gap: 7px; }
   td a:hover { text-decoration: underline; }
   td small { display: block; color: var(--muted); }

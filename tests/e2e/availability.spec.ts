@@ -91,20 +91,19 @@ test('preserves an imported unlock instant when editing only a private investmen
 
 test('combines lock and private-type filters and clears both', async ({ page }) => {
   await page.goto('/assets');
+  await page.getByRole('link', { name: 'Private investments', exact: true }).click();
   await openAssetFilters(page);
   const availability = page.getByRole('combobox', { name: 'Availability', exact: true });
   await availability.fill('Locked');
   await page.getByRole('option', { name: 'Locked', exact: true }).click();
   await availability.press('Escape');
-  const types = page.getByRole('combobox', { name: 'Asset class', exact: true });
-  await types.fill('Private investments');
-  await page.getByRole('option', { name: 'Private investments', exact: true }).click();
-  await types.press('Escape');
   const names = page.locator('.asset-name-button:visible, .mobile-asset-title:visible');
   await expect(names).toHaveCount(1);
   await expect(names).toContainText('Unknown-date venture');
   await expect(page.locator('.position-availability:visible svg')).toHaveCount(1);
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Private investments' })).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('link', { name: 'All assets' }).click();
   await expect(names).toHaveCount(4);
 });
 

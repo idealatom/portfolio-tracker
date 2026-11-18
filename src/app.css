@@ -187,18 +187,18 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .attention-list :is(a,button){white-space:nowrap}
 .asset-section{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 0 8px;margin-top:20px;box-shadow:var(--card-shadow)}
 .asset-section>.section-heading{padding:0 27px}
-/* Asset toolbar: search and view options on one line, filters in an even grid below; phones fold both behind a toggle. */
-.asset-toolbar{display:grid;grid-template-columns:minmax(220px,1fr) auto;grid-template-areas:"search view" "filters filters";gap:10px 18px;align-items:center;padding:0 27px;margin-bottom:16px}
-.asset-toolbar .search-label{grid-area:search;min-width:0}
-.asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:12px;min-height:40px}
-.filter-toggle{grid-area:toggle;display:none}
-.asset-view-options{grid-area:view;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 18px}
-.asset-view-options .check-label{color:var(--muted);font-size:12px;min-height:40px;white-space:nowrap}
-.group-by>.search-select{flex-direction:row;align-items:center;gap:8px}
-.group-by>.search-select>label{font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap}
-.group-by .select-control{width:170px}
-.asset-filter-fields{grid-area:filters;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.clear-filters{font-size:12px;min-height:40px;padding-inline:4px}
+.asset-controls{padding:0 27px;margin-bottom:16px}
+.asset-search-row,.country-context,.view-actions{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
+.asset-search-row .search-label{flex:1 1 180px;min-width:0}
+.asset-search-row input,.asset-search-row .filter-toggle{min-height:40px}
+.asset-search-row .filter-toggle{display:inline-flex;gap:8px}
+.country-context{margin-top:12px;justify-content:space-between;color:var(--muted);font-size:13px}
+.country-context strong{color:var(--ink)}
+.advanced-controls{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-subtle)}
+.control-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.control-grid .search-select{min-width:0}
+.view-controls,.view-actions{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.view-actions .table-settings{margin-left:auto}
 .type-icon{width:16px;height:16px;flex:0 0 16px;color:var(--chip-ink)}
 .select-type-icon{display:inline-flex}
 .table-scroll{overflow-x:auto}
@@ -266,7 +266,7 @@ dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
 dialog .chart-panel{padding:18px;margin-top:15px}
 dialog .chart-wrap{height:180px}
 dialog .asset-section{border:0;padding:0}
-dialog .asset-section>.section-heading,dialog .asset-toolbar{padding-inline:0}
+dialog .asset-section>.section-heading,dialog .asset-controls{padding-inline:0}
 dialog .asset-table{font-size:11px}
 dialog .periods button{min-width:33px;padding-inline:6px}
 .loading-screen{min-height:100dvh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;background:var(--bg)}
@@ -316,8 +316,6 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .chart-panel>.section-heading{align-items:flex-start}
   .periods{flex-wrap:wrap;justify-content:flex-end}
   .periods button{min-width:30px}
-  .asset-toolbar{grid-template-columns:1fr;grid-template-areas:"search" "view" "filters"}
-  .asset-view-options{justify-content:flex-start}
   .asset-table th,.asset-table td{padding-inline:11px}
   .asset-table th:first-child,.asset-table td:first-child{padding-left:24px}
   .asset-table td:last-child,.asset-table th:last-child{padding-right:14px}
@@ -368,15 +366,14 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .allocation-row>strong{font-size:12px}
   .asset-section{padding:21px 0;margin-top:18px}
   .asset-section>.section-heading{padding-inline:18px}
+  .asset-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}
+  .asset-tabs a{line-height:1.25}
+  .control-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .asset-controls{padding-inline:16px}
+  .advanced-controls{padding:12px}
+  .asset-search-row .search-label{flex-basis:135px}
   .asset-section h2{font-size:16px}
   .asset-section>.section-heading .button{font-size:11px;padding-inline:10px}
-  .asset-toolbar{grid-template-columns:1fr auto;grid-template-areas:"search toggle" "filters filters" "view view";padding-inline:18px;gap:8px}
-  .filter-toggle{display:inline-flex}
-  .asset-toolbar:not(.expanded) .asset-filter-fields,.asset-toolbar:not(.expanded) .asset-view-options{display:none}
-  .asset-filter-fields{grid-template-columns:1fr}
-  .asset-view-options{flex-direction:column;align-items:stretch;gap:2px}
-  .group-by .select-control{width:auto;flex:1}
-  .clear-filters{align-self:flex-start}
   .asset-table{display:none}
   .mobile-assets{display:flex;flex-direction:column}
   .mobile-asset{padding:17px 18px;display:flex;gap:10px;align-items:center;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);min-height:85px;text-align:left;color:var(--ink)}
@@ -543,7 +540,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .group-total{display:block;text-align:right}
 .mobile-asset-group{border-inline-end:0;width:100%;text-align:left}
 @media(max-width:680px){
-  input,select,textarea,.select-control input,.asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:16px}
+  input,select,textarea,.select-control input,.asset-controls input[type=search],.asset-controls .select-control input{font-size:16px}
   .form-stack label{font-size:13px}
   .chart-filters>*{min-width:0;flex:1 1 100%}
   .select-toggle{width:40px}

@@ -15,7 +15,6 @@ const groupings = ['none', 'account', 'type', 'instrument', 'protocol'];
 
 const HIDDEN_COLUMNS_KEY = 'portfolio-asset-hidden-columns';
 const HIDE_SMALL_KEY = 'portfolio-hide-small';
-const FILTERS_OPEN_KEY = 'portfolio-filters-open';
 
 /** Storage can be unavailable (private windows, blocked site data); the list then simply does not remember. */
 function remember(write: () => void) {
@@ -49,28 +48,25 @@ export class AssetView {
   descending = $state(true);
   showClosed = $state(false);
   collapsed = $state<string[]>([]);
-  /** Filters are always shown on wide screens; on phones they fold behind a toggle that remembers its state. */
   filtersOpen = $state(false);
   hideSmall = $state(true);
   /** Columns this browser hid; one choice serves the overview, the Assets page and account dialogs. */
   hiddenColumns = $state<Column[]>(savedHiddenColumns());
   period = $state<TrendPeriod>('7D');
   filterCount = $derived(this.types.length + this.accounts.length + this.jurisdictions.length + this.selectedNetworks.length + this.selectedProtocols.length + this.qualities.length + this.availabilities.length);
-  hasFilters = $derived(!!this.search.trim() || this.filterCount > 0);
 
   /** Reads this browser's preferences; storage is read only once the list is in the page. */
   loadPreferences() {
     remember(() => {
       this.hideSmall = localStorage.getItem(HIDE_SMALL_KEY) !== 'false';
-      this.filtersOpen = localStorage.getItem(FILTERS_OPEN_KEY) === 'true';
     });
     this.period = savedTrendPeriod();
   }
 
   /** The part of the view a browser session keeps. */
   private session() {
-    const { search, types, accounts, jurisdictions, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = this;
-    return { search, types, accounts, jurisdictions, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen };
+    const { search, types, accounts, jurisdictions, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed } = this;
+    return { search, types, accounts, jurisdictions, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed };
   }
 
   /** Restores what this session last showed under `key`, keeping only fields of the expected kind. */
@@ -107,7 +103,7 @@ export class AssetView {
     return params;
   }
 
-  /** Takes filters, grouping and sorting from an address; collapsed groups and the phone filter toggle stay as they are. */
+  /** Takes filters, grouping and sorting from an address; collapsed groups stay as they are. */
   applyParams(params: URLSearchParams) {
     const list = (name: string, allowed?: (value: string) => boolean) => [...new Set(params.getAll(name).filter(value => value && (!allowed || allowed(value))))];
     this.search = params.get('q') ?? '';
@@ -124,11 +120,11 @@ export class AssetView {
     const sort = params.get('sort');
     this.sortColumn = sort && sort in sortLabels ? sort as SortColumn : 'valueUsd';
     this.descending = params.get('order') !== 'asc';
-    this.filtersOpen ||= this.filterCount > 0;
   }
 
-  clearFilters() {
-    this.search = ''; this.types = []; this.accounts = []; this.jurisdictions = []; this.selectedNetworks = []; this.selectedProtocols = []; this.qualities = []; this.availabilities = [];
+  clearFilters(keepClass = false) {
+    if (!keepClass) this.types = [];
+    this.search = ''; this.accounts = []; this.jurisdictions = []; this.selectedNetworks = []; this.selectedProtocols = []; this.qualities = []; this.availabilities = [];
   }
 
   setHideSmall(value: boolean) {
@@ -138,7 +134,6 @@ export class AssetView {
 
   toggleFilters() {
     this.filtersOpen = !this.filtersOpen;
-    remember(() => localStorage.setItem(FILTERS_OPEN_KEY, String(this.filtersOpen)));
   }
 
   setColumnShown(column: Column, shown: boolean) {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { openAssetFilters } from './filters';
+import { openAssetFilters, setAssetSort } from './filters';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 /** Preferences save on change; in demo mode they land in session storage. */
@@ -44,16 +44,15 @@ test('clears search and filters from an empty result while keeping the small-bal
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await openAssetFilters(page);
-  const types = page.getByRole('combobox', { name: 'Asset class', exact: true });
-  await types.fill('Cash');
-  await page.getByRole('option', { name: 'Cash & equivalents', exact: true }).click();
-  await types.press('Escape');
+  await page.getByRole('link', { name: 'Cash & equivalents', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search assets' }).fill('not-a-holding');
   await expect(page.getByText('No matching assets', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
-  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(5);
+  await expect(page.getByText('No matching assets', { exact: true })).toBeVisible();
   await expect(page.getByRole('searchbox', { name: 'Search assets' })).toHaveValue('');
-  await expect(types).toHaveValue('');
+  await expect(page.getByRole('link', { name: 'Cash & equivalents' })).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('link', { name: 'All assets' }).click();
+  await expect(page.locator('.asset-name-button:visible, .mobile-asset-title:visible')).toHaveCount(5);
   await page.reload();
   await openAssetFilters(page);
   await expect(page.getByLabel('Hide values below $1', { exact: true })).toBeChecked();
@@ -111,7 +110,7 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(names).toHaveText(['Zeta largest', 'Gamma medium', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
-  await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
+  await setAssetSort(page, 'Value (USD)', 'Ascending');
   await expect(names).toHaveText(['Debt', 'Alpha dust', 'Beta one dollar', 'Gamma medium', 'Zeta largest', 'Unknown value']);
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
@@ -161,10 +160,7 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   });
   await page.reload();
   await openAssetFilters(page);
-  const type = page.getByRole('combobox', { name: 'Asset class', exact: true });
-  await type.click();
-  await page.getByRole('option', { name: 'Stocks', exact: true }).click();
-  await type.press('Escape');
+  await page.getByRole('link', { name: 'Stocks', exact: true }).click();
   await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['Company stock', 'Index ETF']);
   await openAssetFilters(page);
   await page.getByRole('combobox', { name: 'Group by', exact: true }).fill('Asset class');
@@ -209,19 +205,19 @@ test('combines network choices in a dropdown with icons and resets them', async 
 
 test('searchable choices are alphabetical, keyboard accessible and restore the selected value on escape', async ({ page }) => {
   await openAssetFilters(page);
-  const type = page.getByRole('combobox', { name: 'Asset class', exact: true });
+  const type = page.getByRole('combobox', { name: 'Networks', exact: true });
   await type.click();
   const labels = await page.getByRole('option').allTextContents();
-  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Cash & equivalents', 'Crypto', 'Other', 'Private investments', 'Stocks']);
-  await type.fill('stock');
+  expect(labels.map(label => label.replace('✓', '').trim())).toEqual(['Arbitrum', 'Base', 'Ethereum']);
+  await type.fill('base');
   await type.press('ArrowDown');
   await type.press('Enter');
   await type.press('Escape');
-  await expect(type).toHaveValue('Stocks');
+  await expect(type).toHaveValue('Base');
   await type.fill('no matches');
   await expect(page.getByText('No matching options')).toBeVisible();
   await type.press('Escape');
-  await expect(type).toHaveValue('Stocks');
+  await expect(type).toHaveValue('Base');
   await page.goto('/settings');
   const timezone = page.getByRole('combobox', { name: 'Timezone', exact: true });
   await timezone.fill('Cairo');
@@ -267,7 +263,7 @@ test('orders groups by visible net value and recomputes totals after filtering',
   await expect(groups.nth(0).locator('.number')).toHaveText('$119 · 1 unvalued');
   await expect(groups.nth(0)).toContainText('1 unvalued');
   await expect(groups.nth(1).locator('.number')).toHaveText('$1');
-  await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
+  await setAssetSort(page, 'Value (USD)', 'Ascending');
   await expect(groups.nth(0)).toContainText('A small wallet');
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
@@ -340,17 +336,16 @@ test('sorts amount and USD unit price numerically with unavailable values last',
   });
   await page.reload();
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
-  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
-  await sort('Amount');
+  await setAssetSort(page, 'Amount');
   await expect(names).toHaveText(['FX deposit', 'Imported token', 'Quoted equity', 'Tiny price', 'Unknown value']);
-  await sort('Amount');
+  await setAssetSort(page, 'Amount', 'Ascending');
   await expect(names).toHaveText(['Tiny price', 'Quoted equity', 'Imported token', 'FX deposit', 'Unknown value']);
-  await sort('Price (USD)');
+  await setAssetSort(page, 'Price (USD)');
   await expect(names).toHaveText(['Imported token', 'Quoted equity', 'FX deposit', 'Tiny price', 'Unknown value']);
   const prices = page.locator('.asset-price:visible');
   // Phone cards show "amount × price" only for positions with an amount; the table keeps a dash.
   await expect(prices).toHaveText(['$3.50', '$2.50', '$1.10', '$0.00000012', ...(isMobile ? [] : ['—'])]);
-  await sort('Price (USD)');
+  await setAssetSort(page, 'Price (USD)', 'Ascending');
   await expect(names).toHaveText(['Tiny price', 'FX deposit', 'Quoted equity', 'Imported token', 'Unknown value']);
 });
 
@@ -367,7 +362,9 @@ test('combines multiple types, accounts and statuses and expands or collapses gr
   });
   await page.reload();
   await openAssetFilters(page);
-  for (const [label, options] of [['Asset class', ['Cash & equivalents', 'Crypto']], ['Account', ['Second wallet', 'Wallet']], ['Valuation quality', ['Stale', 'Unvalued']]] as const) {
+  await page.goto('/assets?class=cash&class=crypto');
+  await openAssetFilters(page);
+  for (const [label, options] of [['Account', ['Second wallet', 'Wallet']], ['Valuation quality', ['Stale', 'Unvalued']]] as const) {
     const select = page.getByRole('combobox', { name: label, exact: true });
     await select.click();
     for (const name of options) await page.getByRole('option', { name, exact: true }).click();
@@ -388,7 +385,7 @@ test('combines multiple types, accounts and statuses and expands or collapses gr
   await expect(names).toHaveText(['Zeta largest', 'Unknown value']);
   await page.getByRole('button', { name: 'Reset valuation quality', exact: true }).click();
   await expect(names).toHaveCount(5);
-  await page.getByRole('button', { name: 'Reset asset class', exact: true }).click();
+  await page.getByRole('link', { name: 'All assets', exact: true }).click();
   await expect(names).toHaveCount(6);
 });
 
@@ -448,10 +445,7 @@ test('counts wallet stablecoins as cash in the allocation, asset subtitles and t
   await expect(allocation.getByRole('button', { name: /Crypto/ })).toContainText('$2,000');
   await page.goto('/assets');
   await openAssetFilters(page);
-  const classes = page.getByRole('combobox', { name: 'Asset class', exact: true });
-  await classes.fill('Cash');
-  await page.getByRole('option', { name: 'Cash & equivalents', exact: true }).click();
-  await classes.press('Escape');
+  await page.getByRole('link', { name: 'Cash & equivalents', exact: true }).click();
   await expect(page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong')).toHaveText(['USD Coin']);
   await expect(page.locator('.asset-name-button:visible small, .mobile-asset:visible .mobile-asset-name > small:first-of-type')).toHaveText(['USDC · Cash & equivalents']);
 });
@@ -632,7 +626,8 @@ test('overview charts open the filtered asset list or the account, and the list 
   await allocationPanel(page, 'Asset allocation').locator('.allocation-row').filter({ hasText: 'Crypto' }).click();
   await expect(page).toHaveURL(/\/assets\?class=crypto$/);
   await openAssetFilters(page);
-  await expect(page.getByRole('combobox', { name: 'Asset class', exact: true })).toHaveValue('Crypto');
+  await expect(page.getByRole('link', { name: 'Crypto', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('combobox', { name: 'Asset class', exact: true })).toHaveCount(0);
   await page.getByRole('searchbox', { name: 'Search assets' }).fill('zeta');
   await expect(page).toHaveURL(/\/assets\?q=zeta&class=crypto$/);
   await expect(names).toHaveText(['Zeta largest']);
@@ -656,19 +651,18 @@ test('sorts by asset name, account and share as well as by figures', async ({ pa
   });
   await page.reload();
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
-  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
   // Names sort A to Z first, then reverse.
-  await sort('Asset');
+  await setAssetSort(page, 'Asset');
   await expect(names).toHaveText(['Alpha dust', 'Beta one dollar', 'Debt', 'Gamma medium', 'Unknown value', 'Zeta largest']);
   await expect(page).toHaveURL(/sort=name/);
-  await sort('Asset');
+  await setAssetSort(page, 'Asset', 'Descending');
   await expect(names).toHaveText(['Zeta largest', 'Unknown value', 'Gamma medium', 'Debt', 'Beta one dollar', 'Alpha dust']);
   // Accounts sort by name, with the largest holding first inside each.
-  await sort('Account');
+  await setAssetSort(page, 'Account');
   await expect(names.nth(0)).toHaveText('Gamma medium');
   await expect(names.nth(1)).toHaveText('Zeta largest');
   // Share sorts largest first; a debt and an unvalued holding have no share and come last.
-  await sort('Share');
+  await setAssetSort(page, 'Share');
   await expect(names).toHaveText(['Zeta largest', 'Gamma medium', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);
 });
 
@@ -683,7 +677,7 @@ test('hides columns from the table settings, keeps the choice and marks an outda
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
-  const visible = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const column = (name: string) => page.locator('.asset-table th').filter({ hasText: new RegExp('^' + name.replace(/[()]/g, '\\$&') + '$') });
   // An outdated price shows as a clock beside the price, not as text under the value.
   const marker = page.getByRole('button', { name: /^Price outdated\. Last price/ }).filter({ visible: true });
   await expect(marker).toHaveCount(1);
@@ -694,23 +688,25 @@ test('hides columns from the table settings, keeps the choice and marks an outda
     await expect(page.locator('.stale-tooltip')).toContainText('Last price 3 days ago');
   }
 
+  await openAssetFilters(page);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await expect(page.getByLabel('Value', { exact: true })).toBeDisabled();
   await page.getByLabel('Price', { exact: true }).uncheck();
   await page.getByLabel('Share', { exact: true }).uncheck();
   await page.keyboard.press('Escape');
-  await expect(visible('Price (USD)')).toHaveCount(0);
-  await expect(visible('Share')).toHaveCount(0);
+  await expect(column('Price (USD)')).toHaveCount(0);
+  await expect(column('Share')).toHaveCount(0);
   // With the price hidden, the marker moves beside the value.
   await expect(marker.locator('..')).toContainText('$100.00');
 
   // The choice stays after a reload, and one action shows every column again.
   await page.reload();
-  await expect(visible('Price (USD)')).toHaveCount(0);
-  await expect(visible('Amount')).toHaveCount(1);
+  await expect(column('Price (USD)')).toHaveCount(0);
+  await expect(column('Amount')).toHaveCount(1);
+  await openAssetFilters(page);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Show all columns' }).click();
-  await expect(visible('Price (USD)')).toHaveCount(1);
-  await expect(visible('Share')).toHaveCount(1);
+  await expect(column('Price (USD)')).toHaveCount(1);
+  await expect(column('Share')).toHaveCount(1);
   expect(await page.evaluate(() => localStorage.getItem('portfolio-asset-hidden-columns'))).toBeNull();
 });

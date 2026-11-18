@@ -30,6 +30,7 @@
     limit?: number;
   } = $props();
   let mayAdd = $derived(!accountId || data.accounts.find(account => account.id === accountId)?.source === 'manual');
+  const panelId = $props.id();
   let compact = $derived(limit !== undefined);
   const view = new AssetView();
   const periodNames: Record<TrendPeriod, string> = { '1D': 'a day', '7D': 'a week', '30D': '30 days' };
@@ -52,7 +53,7 @@
       const key = `portfolio-asset-view:${portfolio.profile?.id}:${page.url.pathname}:${accountId ?? 'all'}`;
       view.restore(key);
       // A link with filters in the address (the overview's charts, a copied URL) wins over the filters remembered for
-      // this session; collapsed groups and the phone filter toggle, which the address does not carry, stay as remembered.
+      // this session; collapsed groups stay as remembered.
       const linked = syncsUrl ? new URLSearchParams(window.location.search) : null;
       if (linked && [...linked.keys()].length) view.applyParams(linked);
       viewKey = key;
@@ -185,13 +186,12 @@
   let protocols = $derived([...new Set(scopedRows.map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
   /** Asset class choices; class keys are also asset type keys, so each keeps its type icon. */
   const typeOptions = Object.entries(classLabels).map(([value, label]) => ({ value, label, type: value }));
-  /** Wallet totals can exceed the holdings listed under them; that remainder has unknown availability too. */
+  let activeFilters = $derived(view.filterCount - (accountId ? 0 : view.types.length));
+  let advancedCount = $derived(activeFilters + Number(view.grouping !== 'none') + Number(view.showClosed) + Number(!view.hideSmall) + Number(sortKey !== 'valueUsd' || !sortDescending));
+  let canClear = $derived(!!view.search.trim() || activeFilters > 0);
 
-
-
-
-  function sortBy(column: SortColumn) {
-    view.descending = sortKey === column ? !sortDescending : !textSorts.includes(column);
+  function setSort(column: SortColumn) {
+    view.descending = !textSorts.includes(column);
     view.sortColumn = column;
   }
 
@@ -265,13 +265,7 @@
   {estimateMoney(group.known ? group.value.toFixed() : null, aggregatePrecision(group.items))}{#if group.missing}<small>{' · '}{group.missing} unvalued</small>{/if}
 {/snippet}
 
-{#snippet columnHeading(column: SortColumn)}
-  {#if compact}{sortLabels[column]}{:else}{@render sortHeading(column)}{/if}
-{/snippet}
 
-{#snippet sortHeading(column: SortColumn)}
-  <button class="table-sort" aria-pressed={sortKey === column} title={sortKey === column ? `Sorted ${sortDescending ? 'descending' : 'ascending'}. Activate to reverse order.` : textSorts.includes(column) ? 'Sort A to Z.' : 'Sort view.descending.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortKey === column} <span aria-hidden="true">{sortDescending ? '↓' : '↑'}</span>{/if}</button>
-{/snippet}
 
 <!-- A clock beside an outdated price or synced amount; the tooltip says what is outdated and since when. -->
 {#snippet staleMark(row: typeof allRows[number], column: Column, card = false)}
@@ -345,32 +339,42 @@
     <div class="section-heading"><h2>Top holdings</h2><div class="heading-actions">{@render tableSettings()}<a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div></div>
   {:else}
   {#if accountId}<div class="section-heading"><h2>Account positions</h2>{#if mayAdd}<button class="button primary" onclick={onadd}><ActionIcon name="add" />Add asset</button>{/if}</div>{/if}
-  {#if syncsUrl && view.jurisdictions.includes('unspecified')}<AssignCountryButton {data} />{/if}
-  <div class="asset-toolbar" class:expanded={view.filtersOpen}>
-    <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
-    <button class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters{view.filterCount ? ` · ${view.filterCount}` : ''}</button>
-    <div class="asset-view-options">
-      <div class="group-by"><SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }]} /></div>
-      <label class="check-label"><input type="checkbox" checked={view.hideSmall} onchange={(event) => view.setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
-      <label class="check-label"><input type="checkbox" bind:checked={view.showClosed} />Include closed positions</label>
-      {#if view.hasFilters && rows.length}<button class="button text clear-filters" onclick={() => view.clearFilters()}>Clear filters</button>{/if}
-      {@render tableSettings()}
+  <div class="asset-controls">
+    <div class="asset-search-row">
+      <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
+      <button class="button secondary filter-toggle" aria-controls={panelId} aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters &amp; sorting{advancedCount ? ` · ${advancedCount}` : ''}<span aria-hidden="true">{view.filtersOpen ? '▴' : '▾'}</span></button>
     </div>
-    <div class="asset-filter-fields">
-      <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
-      {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
-      <SearchSelect label="Country / jurisdiction" hideLabel bind:value={view.jurisdictions} placeholder="All countries" options={countryOptions} />
-      <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={[{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }]} />
-      <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
-      {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}
-      {#if protocols.length}<SearchSelect label="DeFi protocols" hideLabel bind:value={view.selectedProtocols} options={protocols} placeholder="All DeFi protocols" />{/if}
+    {#if syncsUrl && !view.types.length && view.jurisdictions.length === 1 && view.jurisdictions[0] === 'unspecified'}
+      <div class="country-context"><span>Country · <strong>Unspecified</strong></span><AssignCountryButton {data} /></div>
+    {/if}
+    <div id={panelId} hidden={!view.filtersOpen} class="advanced-controls">
+      <div class="control-grid">
+        {#if accountId}<SearchSelect label="Asset class" bind:value={view.types} placeholder="All classes" options={typeOptions} />{/if}
+        {#if !accountId}<SearchSelect label="Account" bind:value={view.accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
+        <SearchSelect label="Country / jurisdiction" bind:value={view.jurisdictions} placeholder="All countries" options={countryOptions} />
+        <SearchSelect label="Availability" bind:value={view.availabilities} sort={false} placeholder="Any availability" options={[{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }]} />
+        <SearchSelect label="Valuation quality" bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
+        {#if networks.length}<SearchSelect label="Networks" bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}
+        {#if protocols.length}<SearchSelect label="DeFi protocols" bind:value={view.selectedProtocols} options={protocols} placeholder="All DeFi protocols" />{/if}
+      </div>
+      <div class="control-grid view-controls">
+        <SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={[{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }]} />
+        <SearchSelect label="Sort by" value={sortKey} onchange={(key) => setSort(key as SortColumn)} sort={false} options={sortableColumns.map(key => ({ value: key, label: sortLabels[key] }))} />
+        <SearchSelect label="Order" value={sortDescending ? 'desc' : 'asc'} onchange={(order) => { view.sortColumn = sortKey; view.descending = order === 'desc'; }} sort={false} options={[{ value: 'desc', label: 'Descending' }, { value: 'asc', label: 'Ascending' }]} />
+      </div>
+      <div class="view-actions">
+        <label class="check-label"><input type="checkbox" checked={view.hideSmall} onchange={(event) => view.setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
+        <label class="check-label"><input type="checkbox" bind:checked={view.showClosed} />Include closed positions</label>
+        {#if canClear && rows.length}<button class="button text" onclick={() => view.clearFilters(!accountId)}>Clear filters</button>{/if}
+        {@render tableSettings()}
+      </div>
     </div>
   </div>
   {/if}
-  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && view.hasFilters}<button class="button secondary" onclick={() => view.clearFilters()}>Clear filters</button>{:else if hasPositions && view.hideSmall}<button class="button secondary" onclick={() => view.setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions && mayAdd}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
+  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && canClear}<button class="button secondary" onclick={() => view.clearFilters(!accountId)}>Clear filters</button>{:else if hasPositions && view.hideSmall}<button class="button secondary" onclick={() => view.setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions && mayAdd}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
     <!-- One table for the overview and the Assets page: the overview shows the top rows by value, without filters or sorting. -->
-    <div class="table-scroll asset-table"><table aria-busy={historyLoading}><thead><tr><th aria-sort={ariaSort('name')}>{@render columnHeading('name')}</th>{#each columns as column}<th class:number={column !== 'account'} class:trend-heading={column === 'change'} class:share-heading={column === 'share'} aria-sort={ariaSort(column)}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{@render columnHeading(column)}</span>{:else}{@render columnHeading(column)}{/if}</th>{/each}</tr></thead><tbody>
+    <div class="table-scroll asset-table"><table aria-busy={historyLoading}><thead><tr><th aria-sort={ariaSort('name')}>{sortLabels.name}</th>{#each columns as column}<th class:number={column !== 'account'} class:trend-heading={column === 'change'} class:share-heading={column === 'share'} aria-sort={ariaSort(column)}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{sortLabels[column]}</span>{:else}{sortLabels[column]}{/if}</th>{/each}</tr></thead><tbody>
     {#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<tr class="asset-group"><th scope="rowgroup" colspan={1 + columns.indexOf('valueUsd')}><button class="group-toggle" aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}><span aria-hidden="true">{view.isCollapsed(row.group.key) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</button></th><td class="number"><button class="group-toggle group-total" aria-label={`Toggle ${groups.get(row.group.key)!.label} group`} aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}>{@render groupValue(row.group.key)}</button></td>{#if columns.includes('share')}<td class="share-cell">{@render share(groups.get(row.group.key)!.known ? groups.get(row.group.key)!.value.toFixed() : null)}</td>{/if}</tr>{/if}
       {#if !row.group || !view.isCollapsed(row.group.key)}
@@ -380,7 +384,7 @@
       </tr>
       {/if}
     {/each}</tbody></table></div>
-    <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each sortableColumns as column}{@render sortHeading(column)}{/each}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
+    <div class="mobile-assets">{#if columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label="Change period">{@render periodSwitch()}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{view.isCollapsed(row.group.key) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !view.isCollapsed(row.group.key)}
       <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{view.period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{view.period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price">{shortPrice(row.price)}</span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>

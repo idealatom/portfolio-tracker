@@ -43,6 +43,11 @@
   let active = $derived(navigation.find((item) => item.id === (section === 'other-assets' ? 'assets' : section)) ?? navigation[0]);
   let linkedClasses = $derived(page.url.searchParams.getAll('class').filter(code => ASSET_CLASSES.includes(code as AssetClass)));
   let currentClass = $derived(section === 'other-assets' ? 'other' : section === 'assets' && linkedClasses.length === 1 ? linkedClasses[0] as AssetClass : undefined);
+  function classUrl(assetClass: AssetClass | 'all') {
+    const params = new URLSearchParams(section === 'assets' ? page.url.search : '');
+    params.set('class', assetClass);
+    return `/assets?${params}`;
+  }
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
   /** The account a delete confirmation asks about; it opens over the list or over the account's card. */
@@ -153,9 +158,9 @@
         </div>
         {#if active.id === 'assets'}
           <nav class="asset-tabs" aria-label="Asset views">
-            <a href="/assets?class=all" aria-current={section === 'assets' && !linkedClasses.length ? 'page' : undefined}>All assets</a>
+            <a href={classUrl('all')} aria-current={section === 'assets' && !linkedClasses.length ? 'page' : undefined}>All assets</a>
             {#each ASSET_CLASSES as key}
-              <a href={key === 'other' ? '/other-assets' : `/assets?class=${key}`} aria-current={currentClass === key ? 'page' : undefined}>{key === 'other' ? 'Property & other assets' : classLabels[key]}</a>
+              <a href={key === 'other' ? '/other-assets' : classUrl(key)} aria-current={currentClass === key ? 'page' : undefined}>{key === 'other' ? 'Property & other assets' : classLabels[key]}</a>
             {/each}
           </nav>
         {/if}

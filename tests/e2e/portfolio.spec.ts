@@ -82,13 +82,16 @@ test('assigns a country to selected assets and lets remaining assets inherit the
   await expect(dialog).toBeHidden();
   await page.goto('/');
   await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50.00');
-  await table.getByRole('button', { name: 'Assign country' }).click();
+  await expect(table.getByRole('button', { name: 'Assign country' })).toHaveCount(0);
+  await table.getByRole('link', { name: 'Unspecified' }).click();
+  await expect(page.getByRole('combobox', { name: 'Group by' })).toBeHidden();
+  await page.getByRole('button', { name: 'Assign country', exact: true }).click();
   await dialog.getByRole('checkbox', { name: /Household/ }).check();
   await country.fill('United Arab Emirates');
   await page.getByRole('option', { name: 'United Arab Emirates', exact: true }).click();
   await dialog.getByRole('button', { name: 'Assign country (1)' }).click();
   await expect(dialog).toBeHidden();
-  await page.reload();
+  await page.goto('/');
   await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50.00');
   const emirates = table.getByRole('row', { name: /United Arab Emirates/ });
   await expect(emirates).toContainText('50.0%');
@@ -121,7 +124,8 @@ test('overview country balances lead to filtered holdings and class tabs switch 
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   }
   await tabs.getByRole('link', { name: 'Cash & equivalents' }).click();
-  await expect(page.getByRole('button', { name: /Reserve/ }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Pocket cash/ }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Reserve/ })).toHaveCount(0);
   await tabs.getByRole('link', { name: 'Property & other assets' }).click();
   await expect(page.getByText('No other assets yet')).toBeVisible();
   await tabs.getByRole('link', { name: 'All assets' }).click();
