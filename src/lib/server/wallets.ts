@@ -1,4 +1,5 @@
 import { Decimal } from '../domain/decimal.ts';
+import { quoteIndex } from '../domain/records.ts';
 import type { Instrument, PortfolioData, Position, Quote } from '../domain/types.ts';
 import { cryptoInstrument, pricesAgree } from './prices.ts';
 
@@ -30,20 +31,20 @@ export function priceWalletHoldings(state: PortfolioData, prices: FetchedPrices,
   const quotes: Quote[] = [];
   const mismatches: { accountId: string; symbol: string }[] = [];
   let converted = 0;
-  const latest = (instrumentId: string) => state.quotes.filter(quote => quote.instrumentId === instrumentId && quote.kind !== 'fx')
-    .sort((left, right) => Date.parse(right.observedAt) - Date.parse(left.observedAt))[0];
+  const saved = quoteIndex(state.quotes);
   for (const fetched of prices.values()) {
-    const current = latest(fetched.quote.instrumentId!);
+    const current = saved.market(fetched.quote.instrumentId);
     if (!current || Date.parse(fetched.quote.observedAt) >= Date.parse(current.observedAt)) {
       state.quotes = [...state.quotes.filter(quote => quote.id !== fetched.quote.id), fetched.quote];
       quotes.push(fetched.quote);
     }
   }
+  const latest = quoteIndex(state.quotes);
   for (const [index, position] of state.positions.entries()) {
     if (position.source !== 'debank' || position.closed || position.stale || !accounts.has(position.accountId) || position.valuationMode !== 'manual_total'
       || position.manualTotalValue === null || position.quantity === null || !new Decimal(position.quantity).gt(0)) continue;
     const instrument = walletInstrument(position, state.instruments);
-    const quote = instrument ? latest(instrument.id) : undefined;
+    const quote = instrument ? latest.market(instrument.id) : undefined;
     if (!instrument || !quote) continue;
     if (!pricesAgree(position.manualTotalValue, new Decimal(position.quantity).times(quote.price).toFixed())) {
       mismatches.push({ accountId: position.accountId, symbol: position.name });

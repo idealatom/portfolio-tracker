@@ -1,22 +1,21 @@
 import { bitcoinAccountKey, bitcoinAddress, BITCOIN_FORMATS, type BitcoinFormat, type BitcoinScanMode } from '../domain/bitcoin.ts';
-import type { Account, Instrument, Observation, Position, Quote } from '../domain/types.ts';
+import { newInstrument, newObservation, newPosition } from '../domain/records.ts';
+import type { Account, Observation, Quote } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { StoredPortfolio } from './types.ts';
 import type { Database } from './database.ts';
 import { fetchCryptoPrices } from './prices.ts';
 import type { FetchedPrices } from './wallets.ts';
-import { fetchJson, SourceError } from './http.ts';
+import { fetchJson, SourceError, sourceProblem } from './http.ts';
 
 export const BITCOIN_GAP_LIMIT = 20;
 const ADDRESS_LIMIT = 200; // Per format and branch. A scan that reaches this cap without a full gap fails.
 const BATCH_SIZE = 8;
 const MAX_SATOSHIS = 2_100_000_000_000_000n;
 
-export const bitcoinInstrument: Instrument = {
-  id: 'defillama:bitcoin:native', assetType: 'crypto', name: 'Bitcoin', symbol: 'BTC', currency: 'USD', quoteUnitFactor: '1',
-  provider: 'defillama', providerId: 'coingecko:bitcoin', exchange: null, isin: null,
-  chainId: null, contractAddress: null, native: false, iconUrl: null
-};
+export const bitcoinInstrument = newInstrument({
+  id: 'defillama:bitcoin:native', assetType: 'crypto', name: 'Bitcoin', symbol: 'BTC', provider: 'defillama', providerId: 'coingecko:bitcoin'
+});
 
 async function addressStats(base: string, address: string, fetchImpl: typeof fetch, signal: AbortSignal) {
   const body = await fetchJson(fetchImpl, `${base}/address/${address}`, { source: 'bitcoin', maxBytes: 8_192, init: { signal, headers: { accept: 'application/json' } } });
@@ -84,13 +83,7 @@ export async function refreshBitcoinWallet(account: Account, state: StoredPortfo
   const ownerId = account.ownerId;
   const [balance, prices] = await Promise.all([
     scanBitcoinAccount(account.bitcoinXpub!, account.bitcoinScanMode ?? 'auto', transport, 48_000, apiUrl)
-      .catch(error => {
-        errors.push({
-          source: 'bitcoin', accountId: account.id, code: error instanceof SourceError ? error.code : 'bitcoin_unavailable',
-          retryAfter: error instanceof SourceError ? error.retryAfter : null
-        });
-        return null;
-      }),
+      .catch(error => { errors.push(sourceProblem('bitcoin', error, 'bitcoin_unavailable', { accountId: account.id })); return null; }),
     // A balance remains valid when the price source fails. Hourly quotes can value it later.
     fetchCryptoPrices([bitcoinInstrument], priceTransport).catch((): FetchedPrices => new Map())
   ]);
@@ -109,19 +102,15 @@ export async function refreshBitcoinWallet(account: Account, state: StoredPortfo
 
   const now = new Date().toISOString();
   const previous = state.positions.find(position => position.accountId === current.id && position.source === 'bitcoin' && !position.closed);
-  const position: Position = {
-    id: previous?.id ?? crypto.randomUUID(), ownerId, accountId: current.id, instrumentId: bitcoinInstrument.id,
-    name: 'Bitcoin', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity: balance.quantity,
-    valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null,
-    protocol: null, pool: null, observedAt: now, priceObservedAt: null, observationId: crypto.randomUUID(),
-    source: 'bitcoin', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false,
-    version: (previous?.version ?? 0) + 1
-  };
-  const observation: Observation = {
+  const position = newPosition({
+    id: previous?.id ?? crypto.randomUUID(), ownerId, accountId: current.id, instrumentId: bitcoinInstrument.id, name: 'Bitcoin',
+    assetType: 'crypto', quantity: balance.quantity, valuationMode: 'market', observedAt: now, observationId: crypto.randomUUID(),
+    source: 'bitcoin', version: (previous?.version ?? 0) + 1
+  });
+  const observation = newObservation({
     id: position.observationId!, ownerId, accountId: current.id, positionId: position.id, source: 'bitcoin',
-    observedAt: now, fetchedAt: now, sourceAge: null, parserVersion: 'esplora-v1', totalValueUsd: null,
-    detailComplete: true, bitcoinFormats: balance.formats
-  };
+    observedAt: now, fetchedAt: now, parserVersion: 'esplora-v1', detailComplete: true, bitcoinFormats: balance.formats
+  });
   if (previous) state.positions[state.positions.indexOf(previous)] = position;
   else state.positions.push(position);
   state.observations.push(observation);

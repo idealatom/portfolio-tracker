@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { Decimal, evaluatePosition, formatMoney, formatQuantity } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, formatMoney, formatQuantity, quoteIndex } from '#lib/domain/index.ts';
   import ContractAddress from './ContractAddress.svelte';
   import AccountName from './AccountName.svelte';
   import ExactNumber from './ExactNumber.svelte';
@@ -25,7 +25,7 @@
   let instrument = $derived(position.privateInstrument ?? data.instruments.find((item) => item.id === position.instrumentId));
   let account = $derived(data.accounts.find((account) => account.id === position.accountId));
   let chain = $derived(chainById(instrument?.chainId ?? position.chainId ?? ''));
-  let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? data.quotes.filter(row => row.instrumentId === position.instrumentId && row.kind !== 'fx').sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0] : undefined);
+  let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? quoteIndex(data.quotes).market(position.instrumentId) : undefined);
   let staleAbout = $derived(item?.stale ? staleSubject(item, position) : null);
   let missingFx = $derived(item?.valueUsd === null && item.priceKind === 'fx' && item.fxRate === null);
   let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'

@@ -1,5 +1,6 @@
 import { currencies } from '../catalog.ts';
 import { Decimal } from '../domain/decimal.ts';
+import { newInstrument } from '../domain/records.ts';
 import type { Instrument, PortfolioData, Quote } from '../domain/types.ts';
 import { instrumentIdentity, yahooSymbolPattern } from '../domain/validation.ts';
 import { fetchJson, jsonObject, SourceError } from './http.ts';
@@ -89,12 +90,10 @@ export async function fetchStock(symbol: string, fetchImpl: typeof fetch = fetch
   const amount = new Decimal(String(price)).times(unit);
   if (!amount.isFinite() || !amount.gt(0)) throw new SourceError('stock_invalid_response');
   const observedAt = new Date(timestamp * 1000).toISOString();
-  const instrument: Instrument = {
+  const instrument = newInstrument({
     id: `yahoo:${symbol}`, assetType, symbol, name: [meta.longName, meta.shortName].find((value): value is string => typeof value === 'string' && !!value.trim())?.trim().slice(0, 200) ?? symbol,
-    currency, quoteUnitFactor: '1', provider: 'yahoo', providerId: symbol,
-    exchange: meta.exchangeName.trim().slice(0, 100),
-    isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null
-  };
+    currency, provider: 'yahoo', providerId: symbol, exchange: meta.exchangeName.trim().slice(0, 100)
+  });
   return {
     instrument,
     quote: { id: instrument.id, instrumentId: instrument.id, currency, price: amount.toFixed(), kind: 'delayed', source: 'Yahoo Finance',

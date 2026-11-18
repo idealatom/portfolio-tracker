@@ -1,5 +1,6 @@
 import { chains } from '../catalog.ts';
 import { Decimal } from '../domain/decimal.ts';
+import { newInstrument } from '../domain/records.ts';
 import type { Instrument, Quote } from '../domain/types.ts';
 import { fetchJson, jsonObject } from './http.ts';
 
@@ -26,12 +27,11 @@ export function cryptoInstrument(token: CryptoToken): Instrument | null {
   const contract = token.contractAddress?.toLowerCase() ?? null;
   if (!chain || (token.native ? contract !== null : !contract || !/^0x[\da-f]{40}$/.test(contract))) return null;
   const symbol = token.symbol?.trim().slice(0, 80) || (token.native ? 'Native coin' : 'Token');
-  return {
-    id: `defillama:${chain.id}:${token.native ? 'native' : contract}`, assetType: 'crypto', name: symbol, symbol, currency: 'USD', quoteUnitFactor: '1',
+  return newInstrument({
+    id: `defillama:${chain.id}:${token.native ? 'native' : contract}`, assetType: 'crypto', name: symbol, symbol,
     provider: 'defillama', providerId: token.native ? `coingecko:${chain.nativeCoin}` : `${chain.llamaChain}:${contract}`,
-    exchange: null, isin: null, chainId: chain.id, contractAddress: token.native ? null : contract, native: token.native,
-    iconUrl: token.iconUrl ?? null
-  };
+    chainId: chain.id, contractAddress: token.native ? null : contract, native: token.native, iconUrl: token.iconUrl ?? null
+  });
 }
 
 async function requestLlama(path: string, fetchImpl: typeof fetch, now: Date): Promise<Record<string, unknown>> {

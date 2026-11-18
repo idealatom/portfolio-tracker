@@ -1,7 +1,7 @@
 import { browser } from '$app/env';
 import * as publicEnv from '$app/env/public';
 import { DEBANK_SYNC_LIMIT } from '#lib/domain/accounts.ts';
-import { evaluatePortfolio, createSnapshot, exportPortfolioJson, positionsToCsv, previewImport, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
+import { evaluatePortfolio, createSnapshot, mergeQuotes, exportPortfolioJson, positionsToCsv, previewImport, validateImport, remapImport, parsePositionCsv } from '#lib/domain/index.ts';
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
@@ -222,9 +222,7 @@ export const portfolio = new class {
       result = { instrument, quote };
     } else result = await this.request('stock_quote', { symbol });
     if (!this.data) throw new Error('Sign in to continue.');
-    const current = this.data.quotes.find(item => item.id === result.quote.id);
-    const quote = current && Date.parse(current.observedAt) > Date.parse(result.quote.observedAt) ? current : result.quote;
-    this.data = { ...this.data, instruments: [...this.data.instruments.filter(item => item.id !== result.instrument.id), result.instrument], quotes: [...this.data.quotes.filter(item => item.id !== quote.id), quote] };
+    this.data = { ...this.data, instruments: [...this.data.instruments.filter(item => item.id !== result.instrument.id), result.instrument], quotes: mergeQuotes(this.data.quotes, [result.quote]) };
     return result.instrument;
   }
 

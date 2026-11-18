@@ -3,7 +3,8 @@ import { openTestDatabase } from './harness.ts';
 import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
 import { exportPortfolioJson, validateImport } from '../../src/lib/domain/transfer.ts';
 import type { PortfolioData } from '../../src/lib/domain/types.ts';
-import { keccak256, stringToHex } from 'viem';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
 // All generated records are explicitly disposable and exist only in memory.
 const db = await openTestDatabase([]);
@@ -26,7 +27,7 @@ await db.exec(`
   create temporary table benchmark_compositions(owner_id uuid,key text);
 `);
 const compositions = await db.query<{ owner_id: string; composition: string }>(`select owner_id,'['||string_agg(replace(jsonb_build_array('position:'||p.id,p.account_id,null,'cash','asset')::text,', ',','),',' order by p.id)||']' composition from benchmark_positions p group by owner_id`);
-for (const row of compositions.rows) await db.query('insert into benchmark_compositions values($1,$2)', [row.owner_id, keccak256(stringToHex(row.composition))]);
+for (const row of compositions.rows) await db.query('insert into benchmark_compositions values($1,$2)', [row.owner_id, `0x${bytesToHex(keccak_256(utf8ToBytes(row.composition)))}`]);
 await db.exec(`
   create temporary table benchmark_snapshots as select gen_random_uuid() id,o.id owner_id,now()-n*interval '1 day' timestamp,n from benchmark_owners o cross join generate_series(0,364) n;
   insert into snapshots(id,owner_id,timestamp,idempotency_key,data) select id,owner_id,timestamp,id::text,jsonb_build_object(

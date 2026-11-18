@@ -1,3 +1,5 @@
+import type { RefreshProblem } from '../shared/refresh-errors.ts';
+
 /** A body larger than the reader allows. */
 export class BodyTooLarge extends Error {
   constructor() { super('body_too_large'); }
@@ -85,6 +87,12 @@ export async function fetchJson(fetchImpl: typeof fetch, url: string, request: J
     }
     try { return JSON.parse(body); } catch { throw fail('invalid_response'); }
   }
+}
+
+/** The refresh problem a failed source call leaves: the source's own code and retry time, or `fallback` for any other failure. */
+export function sourceProblem(source: string, error: unknown, fallback: string, details: Pick<RefreshProblem, 'accountId' | 'symbol'> = {}): RefreshProblem {
+  const known = error instanceof SourceError;
+  return { source, ...details, code: known ? error.code : fallback, retryAfter: known ? error.retryAfter : null };
 }
 
 /** A JSON object, or the source's invalid-response error. */

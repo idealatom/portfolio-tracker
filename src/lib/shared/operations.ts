@@ -1,5 +1,5 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { canSyncWallet, parsePositionCsv, validatePortfolio } from '../domain/index.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
@@ -14,11 +14,20 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
   const state = structuredClone(data);
   let reason: Snapshot['reason'] = 'manual';
   const versioned = <T extends Account | Position>(incoming: T, rows: T[]): T => {
-    if (!incoming || typeof incoming !== 'object' || !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(incoming.id)) throw new RequestError('INVALID_REQUEST', 'A valid record ID is required.');
+    if (!incoming || typeof incoming !== 'object' || !isUuid(incoming.id)) throw new RequestError('INVALID_REQUEST', 'A valid record ID is required.');
     if (incoming.ownerId && incoming.ownerId !== ownerId) throw new RequestError('FORBIDDEN', 'This record is not part of your portfolio.', 403);
     const previous = rows.find((row) => row.id === incoming.id);
     if (previous && incoming.version !== previous.version) throw new RequestError('VERSION_CONFLICT', 'This record changed on another device. Reload and try again.', 409);
     return { ...incoming, ownerId, version: previous ? previous.version + 1 : 1 };
+  };
+  /** Records a hand-confirmed account total as an observation of its own. */
+  const recordTotal = (accountId: string, observedAt: string, totalValueUsd: string | null) => {
+    const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId, source: 'manual', observedAt, fetchedAt: now, parserVersion: 'manual-v1', totalValueUsd });
+    state.observations.push(observation);
+    return observation;
+  };
+  const checkPositionLimit = () => {
+    if (state.positions.filter((row) => !row.closed && row.source === 'manual').length > MANUAL_POSITION_LIMIT) throw new RequestError('PORTFOLIO_LIMIT', `A portfolio supports up to ${MANUAL_POSITION_LIMIT} current manual positions.`, 422);
   };
   const existing = <T extends Account | Position>(rows: T[]): T => {
     const record = rows.find((row) => row.id === payload.id && row.ownerId === ownerId);
@@ -38,7 +47,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const positions = preview.positions.filter((position) => selected.has(position.id));
       if (positions.length !== selected.size) throw new RequestError('INVALID_REQUEST', 'The selected rows are not in this CSV file.');
       state.positions.push(...positions.map((position) => ({ ...position, id: crypto.randomUUID(), ownerId, version: 1 })));
-      if (state.positions.filter((row) => !row.closed && row.source === 'manual').length > 200) throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 200 current manual positions.', 422);
+      checkPositionLimit();
       reason = 'import';
       break;
     }
@@ -81,16 +90,14 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       }
       if (account.source === 'manual' && account.totalValueUsd !== null && (account.totalValueUsd !== previous?.totalValueUsd || account.totalObservedAt !== previous?.totalObservedAt || !previous?.observationId)) {
         if (!account.totalObservedAt || Date.parse(account.totalObservedAt) > Date.parse(now)) throw new RequestError('INVALID_DATA', 'A valid observation date in the past is required.', 422);
-        const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId: account.id, positionId: null, source: 'manual', observedAt: account.totalObservedAt, fetchedAt: now, sourceAge: null, parserVersion: 'manual-v1', totalValueUsd: account.totalValueUsd, detailComplete: false };
-        state.observations.push(observation);
-        account.observationId = observation.id;
+        account.observationId = recordTotal(account.id, account.totalObservedAt, account.totalValueUsd).id;
       } else if (previous && account.source !== 'binance') account.observationId = previous.observationId;
       if (index >= 0) {
         if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
         state.accounts[index] = account;
       } else state.accounts.push(account);
-      if (state.accounts.filter(row => row.kind === 'bitcoin' && !row.archived).length > 10) {
-        throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 10 active Bitcoin wallets.', 422);
+      if (state.accounts.filter(row => row.kind === 'bitcoin' && !row.archived).length > BITCOIN_WALLET_LIMIT) {
+        throw new RequestError('PORTFOLIO_LIMIT', `A portfolio supports up to ${BITCOIN_WALLET_LIMIT} active Bitcoin wallets.`, 422);
       }
       const walletLimit = debank?.walletLimit ?? null;
       if (gainsSync && walletLimit !== null && state.accounts.filter(canSyncWallet).length > walletLimit) throw new RequestError('PORTFOLIO_LIMIT', walletLimitMessage(walletLimit), 422);
@@ -106,7 +113,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const index = state.positions.findIndex((row) => row.id === position.id);
       if (index >= 0) state.positions[index] = position;
       else state.positions.push(position);
-      if (state.positions.filter((row) => !row.closed && row.source === 'manual').length > 200) throw new RequestError('PORTFOLIO_LIMIT', 'A portfolio supports up to 200 current manual positions.', 422);
+      checkPositionLimit();
       break;
     }
     case 'archive_account':
@@ -147,8 +154,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (input.positionId !== null && input.positionId !== undefined) throw new RequestError('INVALID_REQUEST', 'Use the position form to update a position.');
       const account = state.accounts.find((row) => row.id === input.accountId)!;
       if (account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Switch this account to manual mode before confirming a value.');
-      const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId: account.id, positionId: null, source: 'manual', observedAt: input.observedAt, fetchedAt: now, sourceAge: null, parserVersion: 'manual-v1', totalValueUsd: input.totalValueUsd, detailComplete: false };
-      state.observations.push(observation);
+      const observation = recordTotal(account.id, input.observedAt, input.totalValueUsd);
       Object.assign(account, { totalValueUsd: observation.totalValueUsd, totalObservedAt: observation.observedAt, observationId: observation.id, stale: false, version: account.version + 1 });
       break;
     }

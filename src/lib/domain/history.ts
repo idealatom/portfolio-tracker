@@ -1,7 +1,7 @@
 import type { PortfolioData, Snapshot } from './types.ts';
 import { Decimal } from './decimal.ts';
 import { evaluatePortfolio, groupValuation } from './valuation.ts';
-import { keccak256, stringToHex } from 'viem';
+import { fingerprint as hashOf } from './records.ts';
 
 export function createSnapshot(data: PortfolioData, options: { id: string; ownerId: string; timestamp: string; reason: Snapshot['reason']; idempotencyKey: string; previous?: Snapshot; detailed?: boolean }): Snapshot {
   const valuation = evaluatePortfolio(data, options.timestamp);
@@ -10,7 +10,7 @@ export function createSnapshot(data: PortfolioData, options: { id: string; owner
     const observations = items.filter(item => item.includedInTotal || item.includedInAllocation)
       .map(item => [item.key, item.observedAt, item.priceObservedAt, item.fxObservedAt ?? null, item.valueUsd])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-    return keccak256(stringToHex(JSON.stringify(observations)));
+    return hashOf(observations);
   };
   const observationFingerprint = fingerprint(valuation.items);
   return structuredClone({ ...valuation, ...fields, calculationVersion: '1', detailed,

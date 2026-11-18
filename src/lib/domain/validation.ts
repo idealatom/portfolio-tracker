@@ -1,11 +1,11 @@
 import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
 import { ACCOUNT_KINDS, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
-import { getAddress } from 'viem';
-import { accountWithAddress, duplicateAddressMessage } from './accounts.ts';
+import { accountWithAddress, BITCOIN_WALLET_LIMIT, duplicateAddressMessage } from './accounts.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { isWebsiteUrl } from '../shared/icon-origins.ts';
+import { eip55 } from './records.ts';
 
 export function isDecimal(value: unknown, allowNegative = false): value is string {
   return typeof value === 'string' && value.length <= 160 && (allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/).test(value);
@@ -24,7 +24,11 @@ export function normalizeAddress(value: string): string {
   return value.toLowerCase();
 }
 
-export function checksumAddress(value: string): string { return getAddress(normalizeAddress(value)); }
+export function checksumAddress(value: string): string { return eip55(normalizeAddress(value)); }
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
+}
 
 export const yahooSymbolPattern = /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/;
 
@@ -176,8 +180,8 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
       issues.push({ path, message: 'Stored Bitcoin wallets require a canonical xpub and a scan mode' });
     }
   }
-  if (data.accounts.filter(account => account.kind === 'bitcoin' && !account.archived).length > 10) {
-    issues.push({ path: 'accounts', message: 'A portfolio supports up to 10 active Bitcoin wallets' });
+  if (data.accounts.filter(account => account.kind === 'bitcoin' && !account.archived).length > BITCOIN_WALLET_LIMIT) {
+    issues.push({ path: 'accounts', message: `A portfolio supports up to ${BITCOIN_WALLET_LIMIT} active Bitcoin wallets` });
   }
   const bitcoinPositions = new Set<string>();
   for (const position of data.positions) {

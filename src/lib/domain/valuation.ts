@@ -1,6 +1,6 @@
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity } from './validation.ts';
-import { keccak256, stringToHex } from 'viem';
+import { fingerprint, quoteIndex, type QuoteIndex } from './records.ts';
 import type { AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
 
 function olderThan(date: string | null | undefined, now: string, days: number): boolean {
@@ -102,23 +102,26 @@ export function compositionKey(items: ValuedItem[]): string {
   const composition = items.filter(item => item.includedInTotal)
     .map(item => [item.key, item.accountId, item.instrumentKey, item.category, item.direction])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  return keccak256(stringToHex(JSON.stringify(composition)));
+  return fingerprint(composition);
 }
 
 export function isPositionLocked(position: Position, now = new Date().toISOString()): boolean {
   return !position.closed && (position.unlockAt !== null ? Date.parse(position.unlockAt) > Date.parse(now) : position.locked === true);
 }
 
-export function evaluatePosition(position: Position, instruments: Instrument[], quotes: Quote[], now = new Date().toISOString()) {
+/** Values one position. Callers valuing many positions pass a `quoteIndex` of the quotes, built once. */
+export function evaluatePosition(position: Position, instruments: Instrument[], quotes: readonly Quote[] | QuoteIndex, now = new Date().toISOString()) {
   const instrument = instruments.find(item => item.id === position.instrumentId) ?? position.privateInstrument;
-  const market = quotes.filter(quote => quote.kind !== 'fx' && quote.instrumentId === position.instrumentId)
-    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  return valuePosition(position, instrument, 'market' in quotes ? quotes : quoteIndex(quotes), now);
+}
+
+function valuePosition(position: Position, instrument: Instrument | undefined, quotes: QuoteIndex, now: string) {
+  const market = quotes.market(position.instrumentId);
   const entryFallback = position.valuationMode === 'market' && !market && position.entryPrice !== undefined;
   // A DeBank holding keeps DeBank's value until its token has a market quote, or when the token has none.
   const debankValue = position.source === 'debank' && (position.valuationMode === 'manual_total' || (position.valuationMode === 'market' && !market));
   const currency = position.valuationMode === 'market' && !entryFallback ? instrument?.currency ?? position.currency : position.currency;
-  const fx = quotes.filter(quote => quote.kind === 'fx' && quote.currency === currency)
-    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const fx = quotes.fx(currency);
   const fxRate = currency === 'USD' ? '1' : fx?.price ?? null;
   const unitPrice = entryFallback ? position.entryPrice ?? null : position.valuationMode === 'fx' ? '1' : position.valuationMode === 'market' ? market?.price ?? null : position.valuationMode === 'manual_price' ? position.manualUnitPrice : null;
   const quoteUnitFactor = entryFallback || position.valuationMode === 'fx' || position.valuationMode === 'manual_total' ? '1' : instrument?.quoteUnitFactor ?? '1';
@@ -133,8 +136,7 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
   if (value !== null && position.direction === 'liability') value = value.negated();
   const manualPrice = entryFallback || position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total';
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
-  const displayFx = displayCurrency === currency ? fx : quotes.filter(quote => quote.kind === 'fx' && quote.currency === displayCurrency)
-    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
     || ((position.source === 'bitcoin' || position.source === 'binance') && olderThan(position.observedAt, now, 1))
@@ -200,20 +202,23 @@ function walletRemainder(data: PortfolioData, account: PortfolioData['accounts']
 
 export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOString()): PortfolioValuation {
   const items: ValuedItem[] = [];
-  const pegUsd = (currency: string) => currency === 'USD' ? '1' : data.quotes.filter(quote => quote.kind === 'fx' && quote.currency === currency)
-    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0]?.price ?? null;
+  const quotes = quoteIndex(data.quotes);
+  const instruments = new Map(data.instruments.map(instrument => [instrument.id, instrument]));
+  const observationsById = new Map(data.observations.map(observation => [observation.id, observation]));
+  const pegUsd = (currency: string) => currency === 'USD' ? '1' : quotes.fx(currency)?.price ?? null;
   for (const account of data.accounts.filter(account => !account.archived)) {
     const accountItems: ValuedItem[] = [];
     for (const position of data.positions.filter(position => position.accountId === account.id && !position.closed)) {
-      const evaluated = evaluatePosition(position, data.instruments, data.quotes, now);
+      const instrument = (position.instrumentId === null ? undefined : instruments.get(position.instrumentId)) ?? position.privateInstrument;
+      const evaluated = valuePosition(position, instrument, quotes, now);
       if (position.source === 'debank') {
         // The amount is as current as the last sync; a market price adds its own age.
-        const amountStale = position.stale || debankObservationStale(data.observations.find(observation => observation.id === position.observationId), now);
+        const amountStale = position.stale || debankObservationStale(position.observationId === null ? undefined : observationsById.get(position.observationId), now);
         if (evaluated.source === 'market') evaluated.stale ||= amountStale;
         else if (position.priceObservedAt === null) evaluated.stale = amountStale;
       }
       const { instrumentIdentity: identity, investment, ...values } = evaluated;
-      const symbol = (position.privateInstrument ?? data.instruments.find(item => item.id === position.instrumentId))?.symbol;
+      const symbol = (position.privateInstrument ?? instrument)?.symbol;
       const unitPriceUsd = values.valueUsd !== null && position.quantity !== null && new Decimal(position.quantity).gt(0)
         ? new Decimal(values.valueUsd).abs().div(position.quantity).toFixed() : null;
       accountItems.push({
@@ -223,7 +228,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         assetClass: position.assetType === 'crypto' && isStablecoin(symbol, unitPriceUsd, pegUsd) ? 'cash' : typeClasses[position.assetType],
         kind: 'position', direction: position.direction,
         availability: isPositionLocked(position, now) ? 'locked' : 'available',
-        chainId: position.chainId ?? position.privateInstrument?.chainId ?? data.instruments.find(item => item.id === position.instrumentId)?.chainId ?? null,
+        chainId: position.chainId ?? position.privateInstrument?.chainId ?? instrument?.chainId ?? null,
         protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
         ...(values.source === 'debank' ? { precision: 'rounded' as const } : {}),
         includedInTotal: account.valuationMode === 'detailed',

@@ -2,6 +2,12 @@ import type { Account } from './types.ts';
 
 /** How many wallets may sync with DeBank when the browser that reads it is metered. The local demo applies it too. */
 export const DEBANK_SYNC_LIMIT = 10;
+/** Open manual positions a portfolio holds at most; the database enforces the same number. */
+export const MANUAL_POSITION_LIMIT = 200;
+/** Bitcoin wallets a portfolio keeps active at most; archived wallets do not count. */
+export const BITCOIN_WALLET_LIMIT = 10;
+/** Agent access tokens an instance keeps at most; the database enforces the same number. */
+export const AGENT_TOKEN_LIMIT = 10;
 
 export function canSyncWallet(account: Account): boolean {
   return account.kind === 'evm' && account.source === 'debank' && !account.archived && account.syncPaused !== true;

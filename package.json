@@ -31,7 +31,6 @@
     "flag-icons": "^7.5.0",
     "node-html-parser": "^9.0.4",
     "pg": "^8.23.1",
-    "viem": "^2.37.0",
     "ws": "8.21.0"
   },
   "devDependencies": {

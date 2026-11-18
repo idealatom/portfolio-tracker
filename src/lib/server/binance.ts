@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { Decimal } from '../domain/decimal.ts';
 import { isDecimal } from '../domain/validation.ts';
-import type { Account, Instrument, Observation, Position, Quote } from '../domain/types.ts';
+import { mergeQuotes, newInstrument, newObservation, newPosition } from '../domain/records.ts';
+import type { Account, Instrument, Quote } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { StoredPortfolio } from './types.ts';
 import type { Database } from './database.ts';
@@ -176,8 +177,7 @@ async function fetchBinanceBalances(credentials: BinanceCredentials, uid: string
 }
 
 function instrument(asset: string): Instrument {
-  return { id: 'binance:' + asset, assetType: 'crypto', name: asset, symbol: asset, currency: 'USD', quoteUnitFactor: '1',
-    provider: 'binance', providerId: asset, exchange: 'Binance', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
+  return newInstrument({ id: 'binance:' + asset, assetType: 'crypto', name: asset, symbol: asset, provider: 'binance', providerId: asset, exchange: 'Binance' });
 }
 
 async function fetchBinanceQuotes(instruments: Instrument[], transport: typeof fetch): Promise<Quote[]> {
@@ -215,8 +215,8 @@ export async function refreshBinancePrices(instruments: Instrument[], rpc: Datab
 
 function applyBalances(state: StoredPortfolio, account: Account, balances: Balance[], now: string) {
   const { id: accountId, ownerId } = account;
-  const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId, positionId: null, source: 'binance',
-    observedAt: now, fetchedAt: now, sourceAge: null, parserVersion: 'binance-v1', totalValueUsd: null, detailComplete: true, precision: 'exact' };
+  const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId, source: 'binance', observedAt: now, fetchedAt: now,
+    parserVersion: 'binance-v1', detailComplete: true, precision: 'exact' });
   const positions = state.positions.filter(position => position.accountId === accountId && position.source === 'binance');
   const existing = new Map(positions.map(position => [balanceKey(position.pool, position.name, position.locked), position]));
   const instruments = new Map<string, Instrument>();
@@ -227,12 +227,10 @@ function applyBalances(state: StoredPortfolio, account: Account, balances: Balan
     const token = market ? state.instruments.find(row => row.provider === 'binance' && row.providerId === balance.asset)
       ?? instrument(balance.asset) : null;
     if (token) instruments.set(token.id, token);
-    const next: Position = { id: old?.id ?? crypto.randomUUID(), ownerId, accountId, instrumentId: token?.id ?? null,
-      name: balance.asset, assetType: market ? 'crypto' : 'cash', kind: 'standard', direction: 'asset', quantity: balance.quantity,
-      valuationMode: market ? 'market' : 'fx', currency: market ? 'USD' : balance.asset, manualUnitPrice: null, manualTotalValue: null,
-      chainId: null, protocol: null, pool: balance.section, observedAt: now, priceObservedAt: null, observationId: observation.id,
-      source: 'binance', stale: false, note: '', unlockAt: null, locked: balance.locked, withdrawalRestriction: '', closed: false,
-      version: (old?.version ?? 0) + 1 };
+    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), ownerId, accountId, instrumentId: token?.id ?? null,
+      name: balance.asset, assetType: market ? 'crypto' : 'cash', quantity: balance.quantity, valuationMode: market ? 'market' : 'fx',
+      currency: market ? 'USD' : balance.asset, pool: balance.section, observedAt: now, observationId: observation.id,
+      source: 'binance', locked: balance.locked, version: (old?.version ?? 0) + 1 });
     updated.add(next.id);
     if (old) Object.assign(old, next); else state.positions.push(next);
   }
@@ -272,11 +270,6 @@ export async function refreshBinanceAccount(account: Account, state: StoredPortf
   const quotes = await refreshBinancePrices(instruments, rpc, transport, errors);
   const existing = new Set(state.instruments.map(row => row.id));
   state.instruments.push(...instruments.filter(row => !existing.has(row.id)));
-  const savedQuotes = new Map(state.quotes.map(row => [row.id, row]));
-  for (const quote of quotes) {
-    const previous = savedQuotes.get(quote.id);
-    if (!previous || Date.parse(quote.observedAt) >= Date.parse(previous.observedAt)) savedQuotes.set(quote.id, quote);
-  }
-  state.quotes = [...savedQuotes.values()];
+  state.quotes = mergeQuotes(state.quotes, quotes);
   return observation;
 }
