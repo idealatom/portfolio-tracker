@@ -3,17 +3,18 @@ import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity, isDecimal, isIsoDate, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
-import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, VALUATION_MODES } from './types.ts';
+import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
 import type { Instrument, PortfolioData, PortfolioExport, Position, ValidationIssue } from './types.ts';
 
 const assetTypes = ASSET_TYPES.join('|');
 const accountKinds = ACCOUNT_KINDS.join('|');
+const balanceSources = BALANCE_SOURCES.join('|');
 const precisionFields = { precision: '~rounded|exact|less_than', roundingErrorUsd: '~?decimal' };
 const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
-    source: 'manual|debank|bitcoin', totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`,
+    source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
+    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id',
     detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url', syncPaused: '~boolean'
   },
   instruments: {
@@ -26,7 +27,7 @@ const schemas: Record<string, Record<string, string>> = {
     kind: 'standard|bank_deposit|defi', direction: 'asset|liability', quantity: '?decimal',
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
-    priceObservedAt: '?date', observationId: '?id', source: 'manual|debank|bitcoin', stale: 'boolean', note: 'text',
+    priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', websiteUrl: '~?url',
     sourceValueUsd: '~decimal'
   },
@@ -35,7 +36,7 @@ const schemas: Record<string, Record<string, string>> = {
     source: 'id', observedAt: 'date', fetchedAt: 'date', dataDate: '?day', stale: 'boolean'
   },
   observations: {
-    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: 'manual|debank|bitcoin', observedAt: 'date',
+    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: balanceSources, observedAt: 'date',
     fetchedAt: 'date', sourceAge: '?text', parserVersion: 'id', totalValueUsd: '?signed', detailComplete: 'boolean',
     bitcoinFormats: '~bitcoinFormats', ...precisionFields
   },
@@ -340,7 +341,9 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const item = Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]]));
     const account = data.accounts.filter((candidate) => candidate.name === item.account_name && candidate.kind === item.account_kind && !candidate.archived);
     if (account.length !== 1) { issues.push({ path, message: 'Choose one existing, active account by name and kind.' }); return; }
-    if (account[0].kind === 'bitcoin') { issues.push({ path, message: 'Bitcoin wallet balances are updated by sync.' }); return; }
+    if (account[0].source === 'bitcoin' || account[0].source === 'binance') {
+      issues.push({ path, message: 'This account’s balances are updated by sync.' }); return;
+    }
     let observedAt = item.observed_at;
     if (!/[zZ]|[+-]\d{2}:\d{2}$/.test(observedAt)) {
       if (formatter && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(observedAt)) observedAt += ':00';

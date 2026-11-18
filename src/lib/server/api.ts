@@ -1,6 +1,8 @@
 import { createSnapshot, exportPortfolioJson, remapImport, positionsToCsv, previewImport, validateImport, parsePositionCsv } from '../domain/index.ts';
 import { hash, timingSafeEqual } from 'node:crypto';
-import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
+import { parseBinanceCredentials, verifyBinanceCredentials, withBinanceBackoff } from './binance.ts';
+import { refreshProblemMessage } from '../shared/refresh-errors.ts';
+import type { Account, PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
@@ -56,7 +58,13 @@ const failureReference = () => crypto.randomUUID().slice(0, 8);
 const agentMessages: Record<string, string> = {
   VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.'
 };
-const sourceFailure = (error: SourceError) => stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'] as [number, string];
+const sourceFailure = (error: SourceError): [number, string] => {
+  if (error.code.startsWith('binance_')) {
+    const status = error.code === 'binance_rate_limited' ? 429 : ['binance_auth', 'binance_read_only_required'].includes(error.code) ? 422 : 503;
+    return [status, refreshProblemMessage({ source: 'binance', code: error.code })];
+  }
+  return stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'];
+};
 
 export function createHandler(config: ServerConfig, database: Database, transport: typeof fetch = fetch): PortfolioHandler {
   if (config.password.length < MIN_PASSWORD_LENGTH) throw new Error(`The password must have at least ${MIN_PASSWORD_LENGTH} characters.`);
@@ -86,6 +94,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       // An archived or deleted-then-restored account keeps its address: the unique index names the column.
       if (value?.code === '23505' && message.includes('normalized_address')) throw new RequestError('ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.', 409);
       if (value?.code === '23505' && message.includes('accounts_owner_bitcoin_xpub')) throw new RequestError('ADDRESS_EXISTS', 'This Bitcoin wallet is already tracked. Restore or delete it if archived.', 409);
+      if (value.code === '23505' && message.includes('accounts_owner_binance_uid')) {
+        throw new RequestError('BINANCE_ALREADY_CONNECTED', 'This Binance account is already connected in this portfolio, possibly in an archived account.', 409);
+      }
       const reference = failureReference();
       console.error('Database call failed', reference, name, value?.code, message);
       throw new RequestError('DATABASE_ERROR', `The database refused this request, so nothing was changed by it. Try again; if it happens again, report reference ${reference}.`, 503);
@@ -118,6 +129,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     const updated = () => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId);
     if (caller.kind === 'agent' && !(agentReads.has(action) || (caller.access === 'write' && agentWrites.has(action))))
       throw new RequestError('FORBIDDEN', agentWrites.has(action) ? 'This access token is read-only. Create a token with edit access in Settings → AI agents.' : 'This operation is only available in the web app.', 403);
+    if (input.binanceCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
+      throw new RequestError('FORBIDDEN', 'Manage Binance keys from the account form in the web app.', 403);
+    }
     if (action === 'list_agent_tokens') return { tokens: await rpc('list_agent_tokens', { p_owner_id: ownerId }) };
     if (action === 'create_agent_token') {
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 80) throw new RequestError('INVALID_REQUEST', 'Name the token in up to 80 characters.');
@@ -228,7 +242,32 @@ export function createHandler(config: ServerConfig, database: Database, transpor
         await rpc('delete_account', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_account_id: input.id, p_state: { ...updated.state, snapshots: [] }, p_snapshot: snapshot });
         return;
       }
-      await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...updated.state, snapshots: [] }, p_snapshot: snapshot, p_action: action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
+      const args = { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey,
+        p_state: { ...updated.state, snapshots: [] }, p_snapshot: snapshot };
+      if (action === 'save_account') {
+        const incoming = input.account as Account;
+        if (['apiKey', 'secret', 'binanceCredentials'].some(field => Object.hasOwn(incoming, field))) {
+          throw new RequestError('INVALID_DATA', 'Provide Binance keys separately from account details.', 422);
+        }
+        const account = updated.state.accounts.find(row => row.id === incoming.id)!;
+        if (input.binanceCredentials !== undefined) {
+          const credentials = parseBinanceCredentials(input.binanceCredentials);
+          if (account.source !== 'binance' || !credentials) {
+            throw new RequestError('INVALID_DATA', 'Enter both the Binance HMAC API key and secret for this account.', 422);
+          }
+          const uid = await withBinanceBackoff(rpc, () => verifyBinanceCredentials(credentials, transport));
+          if (account.binanceUid && account.binanceUid !== uid) {
+            throw new RequestError('BINANCE_ACCOUNT_MISMATCH', 'These keys belong to a different Binance account. Add a separate exchange account to connect it.', 409);
+          }
+          account.binanceUid = uid;
+          await rpc('save_binance_account', { ...args, p_account_id: account.id, p_credentials: credentials });
+          return;
+        }
+        if (account.source === 'binance' && !current.accounts.some(row => row.id === account.id && row.source === 'binance')) {
+          throw new RequestError('INVALID_DATA', 'Enter the read-only Binance API key and secret to enable sync.', 422);
+        }
+      }
+      await rpc('commit_portfolio', { ...args, p_action: action, p_observations: updated.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
     });
     return await updated();
   };

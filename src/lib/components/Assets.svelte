@@ -188,7 +188,7 @@
       change: trend?.change?.percent ?? null,
       investment: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, data.quotes).investment : undefined,
       availability: positionAvailability(position, account, clock.now),
-      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' ? position.pool : '', category === 'deposits' ? 'Deposit' : classLabels[assetClass]].filter(Boolean).join(' · '),
+      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' || position.source === 'binance' ? position.pool : '', category === 'deposits' ? 'Deposit' : classLabels[assetClass]].filter(Boolean).join(' · '),
       status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : staleAbout === 'value' ? staleLabel(value, position) : '',
       stale: value && (staleAbout === 'price' || staleAbout === 'amount') ? { on: staleAbout === 'price' ? 'price' as const : 'quantity' as const, label: staleLabel(value, position), reason: attentionReason(value, position) } : null,
       group: grouping === 'none' || compact ? null : groupFor(position),

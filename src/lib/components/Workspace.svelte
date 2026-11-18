@@ -130,7 +130,7 @@
               onsyncchange={async (account) => {
                 const syncPaused = !account.syncPaused;
                 await mutate('save_account', { account: { ...account, syncPaused } });
-                toasts.success(syncPaused ? 'DeBank sync paused.' : 'DeBank sync resumed.');
+                toasts.success(syncPaused ? 'Balance sync paused.' : 'Balance sync resumed.');
               }}
               ondelete={async (account) => { await mutate('delete_account', { id: account.id, version: account.version }); toasts.success('Account deleted.'); }}
               onrefresh={async (id) => { if (!await portfolio.refresh(id)) throw new Error(portfolio.error); }} />
@@ -148,7 +148,7 @@
 {#if portfolio.data && portfolio.valuation}
   {#if modal === 'account'}
     <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={() => modal = null}>
-      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account) => done('save_account', { account }, 'Account saved.')} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, binanceCredentials) => done('save_account', { account, binanceCredentials }, 'Account saved.')} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>

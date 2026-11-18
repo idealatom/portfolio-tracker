@@ -6,6 +6,8 @@ export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'o
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
+export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance'] as const;
+type BalanceSource = typeof BALANCE_SOURCES[number];
 export type AssetType = typeof ASSET_TYPES[number];
 export type AssetClass = typeof ASSET_CLASSES[number];
 export type AccountKind = typeof ACCOUNT_KINDS[number];
@@ -21,9 +23,10 @@ export interface Account {
   address: string | null;
   bitcoinXpub?: string;
   bitcoinScanMode?: BitcoinScanMode;
+  binanceUid?: string;
   valuationMode: 'detailed' | 'account_total';
-  source: 'manual' | 'debank' | 'bitcoin';
-  /** Pause DeBank balance checks while keeping existing holdings and market pricing. Absent means enabled. */
+  source: BalanceSource;
+  /** Pause automatic balance checks while keeping existing holdings and market pricing. Absent means enabled. */
   syncPaused?: boolean;
   totalValueUsd: DecimalString | null;
   totalObservedAt: string | null;
@@ -76,7 +79,7 @@ export interface Position {
   observedAt: string;
   priceObservedAt: string | null;
   observationId: string | null;
-  source: 'manual' | 'debank' | 'bitcoin';
+  source: BalanceSource;
   stale: boolean;
   note: string;
   unlockAt: string | null;
@@ -111,7 +114,7 @@ export interface Observation {
   ownerId: string;
   accountId: string;
   positionId: string | null;
-  source: 'manual' | 'debank' | 'bitcoin';
+  source: BalanceSource;
   observedAt: string;
   fetchedAt: string;
   sourceAge: string | null;

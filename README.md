@@ -84,6 +84,14 @@ Overview includes an availability chart and a list of locked holdings, sorted by
 
 JSON and CSV transfers retain private investment types, entry prices, commissions and availability. CSV adds optional `asset_name`, `entry_price`, `fee_percent`, `profit_fee_percent`, `locked`, `unlock_at`, and `withdrawal_restriction` columns; existing CSV headers remain accepted.
 
+## Connect a Binance account
+
+In the self-hosted app, open **Accounts**, add or edit an **Exchange**, and choose **Binance sync**. Enter that Binance account’s read-only HMAC API key and secret. Create a separate exchange entry for each Binance account. For an existing exchange entry, close its open manual positions before enabling sync to avoid counting the same holdings twice.
+
+Use **Details → Sync Binance** to fetch Spot, Funding and Simple Earn balances. The scheduler checks active connections in turn. An automatic check is due an hour after the last attempt. Pause an account to keep displaying its last balances. Archive it to remove those balances from the current portfolio and keep the history. To rotate a key, edit the exchange and enter the new pair for the same Binance account.
+
+Keys are stored in the server’s private PostgreSQL database. Keep full database dumps private. A portable JSON export includes accounts, balances and history. Enter the keys again in each account after restoring from JSON.
+
 ## Track a Bitcoin wallet
 
 Choose **Accounts → Add Bitcoin wallet** and paste a Bitcoin mainnet account public key. A `ypub` selects Nested SegWit (addresses starting with `3`); a `zpub` selects Native SegWit (`bc1q`). An `xpub` in Automatic mode checks Legacy (`1`), Nested SegWit and Native SegWit. You can select a known format for an `xpub`. If a converted `ypub` or `zpub` carries its original `xpub` checksum, the tracker verifies it against the original version bytes and accepts it with the selected address format.

@@ -52,7 +52,12 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const previous = index < 0 ? undefined : state.accounts[index];
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
       // Older clients may omit the pause setting on an edit; keep the saved choice.
-      if (account.source === 'debank' && account.syncPaused === undefined && previous?.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
+      if (account.source === previous?.source && account.syncPaused === undefined && previous.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
+      if (previous?.source === 'binance' && account.source !== 'binance') throw new RequestError('INVALID_REQUEST', 'Pause Binance sync to keep the last recorded balances.');
+      if (account.source === 'binance') {
+        Object.assign(account, { binanceUid: previous?.binanceUid, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null,
+          detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'binance' ? previous.stale : true });
+      }
       const gainsSync = canSyncWallet(account) && !(previous && canSyncWallet(previous));
       if (gainsSync && !debank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
       if (account.kind === 'bitcoin') {

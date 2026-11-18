@@ -44,6 +44,20 @@ const debank: Record<string, string> = {
   source_redirect: 'DeBank redirected the wallet page elsewhere, so it was not read. Previous values were kept; try again later.'
 };
 
+const binance: Record<string, string> = {
+  binance_not_configured: 'Edit this exchange account and enter its Binance API key and secret to sync balances.',
+  binance_auth: 'Binance declined this key. Check both values and the API key’s IP restrictions.',
+  binance_read_only_required: 'Use a Binance HMAC key with reading enabled and all write permissions disabled.',
+  binance_identity_changed: 'The key returned a different Binance account. The last recorded balances were kept.',
+  binance_account_changed: 'The exchange account changed during refresh. Sync it again.',
+  binance_paused: 'Binance sync is paused for this account. Resume sync in Accounts.',
+  binance_cooldown: 'Binance sync was attempted less than a minute ago. Try again after the indicated time.',
+  binance_rate_limited: 'Binance limited requests. Sync can resume after the indicated time.',
+  binance_invalid_response: 'Binance returned incomplete or invalid balance data. The last recorded balances were kept.',
+  binance_unavailable: 'Binance could not complete this balance check. The last recorded balances were kept.',
+  binance_prices_unavailable: 'Balances were updated. Some Binance prices could not be refreshed.'
+};
+
 const prices: Record<string, string> = {
   fx_unavailable: 'Exchange rates could not be updated right now; the last rates are used.',
   fx_rate_limited: 'The exchange rate provider is busy; the last rates are used until the next refresh.',
@@ -68,6 +82,7 @@ const stocks: Record<string, string> = {
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
   if (problem.code in debank) return debank[problem.code];
+  if (problem.code in binance) return binance[problem.code];
   if (problem.code in prices) return prices[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
   if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';

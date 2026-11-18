@@ -1,5 +1,6 @@
 import { BITCOIN_SYNC_INTERVAL_MS } from '../domain/bitcoin.ts';
 import { refreshBitcoinWallet } from './bitcoin.ts';
+import { refreshBinanceAccount } from './binance.ts';
 import { currencies } from '../catalog.ts';
 import { canSyncWallet, createSnapshot, debankObservationStale, Decimal, isYahooListing, walletsOutsideSyncLimit } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
@@ -74,10 +75,10 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...NO_HISTORY });
     const requested = options.accountId ? initial.accounts.find(account => account.id === options.accountId && !account.archived) : undefined;
     if (options.accountId && !requested) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
-    if (requested?.syncPaused) throw new RequestError('SYNC_PAUSED', refreshProblemMessage({ source: 'debank', code: 'sync_paused' }), 409);
+    if (requested?.syncPaused) throw new RequestError('SYNC_PAUSED', refreshProblemMessage({ source: requested.source, code: requested.source === 'binance' ? 'binance_paused' : 'sync_paused' }), 409);
     const outsideSyncLimit = walletsOutsideSyncLimit(initial.accounts, config.renderer?.walletLimit ?? null);
     const accounts = initial.accounts.filter(account => (canSyncWallet(account) && !outsideSyncLimit.has(account.id))
-      || (account.source === 'bitcoin' && !account.archived)).sort((left, right) => left.id.localeCompare(right.id));
+      || ((account.source === 'bitcoin' || account.source === 'binance') && !account.archived && !account.syncPaused)).sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
     const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
@@ -138,9 +139,14 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const observations: Observation[] = [];
     const account = requested ?? accounts[walletIndex];
     if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
-      const nextWalletCursor = (accounts.findIndex(row => row.id === account.id) + 1) * 2;
-      if (account.source === 'bitcoin') {
-        if (!options.accountId) cursor = nextWalletCursor;
+      if (!options.accountId) cursor = (walletIndex + 1) * 2;
+      if (account.source === 'binance') {
+        const observation = await refreshBinanceAccount(account, state, rpc, budgeted(transport, 25_000), trigger === 'manual', errors);
+        if (observation) {
+          observations.push(observation);
+          changed = true;
+        }
+      } else if (account.source === 'bitcoin') {
         const due = !account.totalObservedAt || Date.now() - Date.parse(account.totalObservedAt) >= BITCOIN_SYNC_INTERVAL_MS;
         if (options.accountId || (due && await rpc<boolean>('claim_quote_refresh', { p_source: `bitcoin:${account.id}` }))) {
           const observation = await refreshBitcoinWallet(account, state, rpc, transport, budgeted(transport, 10_000), config.bitcoinEsploraUrl, errors);
@@ -151,19 +157,19 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         }
       } else if (account.source !== 'debank') errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
       else if (!config.renderer) {
-        if (!options.accountId) cursor = nextWalletCursor;
         errors.push({ source: 'debank', accountId: account.id, code: 'source_unverified' });
       } else if (outsideSyncLimit.has(account.id)) {
         deferred = true;
         errors.push({ source: 'debank', accountId: account.id, code: 'wallet_limit' });
       } else {
-        cursor = walletIndex * 2;
         const attempt = await rpc<{ status: string; attemptId: string; nextAvailableAt?: string; reason?: string }>('reserve_browser_attempt', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_account_id: account.id, p_daily_limit_seconds: config.renderer.dailyLimitSeconds });
         if (attempt.status !== 'acquired') {
           deferred = true;
           nextAvailableAt = attempt.nextAvailableAt;
           errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
-          if (attempt.reason === 'frequency' || attempt.reason === 'sync_paused') cursor = nextWalletCursor;
+          // Keep the deferred wallet queued unless that would block Binance on a browser-only limit.
+          if (!options.accountId && attempt.reason !== 'frequency' && attempt.reason !== 'sync_paused'
+            && !accounts.some(row => row.source === 'binance')) cursor = walletIndex * 2;
         } else {
           const result = await fetchDeBank(account.address!, { renderer: config.renderer, fetchImpl: transport });
           const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;
@@ -211,7 +217,6 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
             // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
             if (result.reconciliation_warning) errors.push({ source: 'debank', accountId: account.id, code: 'details_incomplete' });
           } else errors.push({ source: 'debank', accountId: account.id, code: olderSource ? 'older_source_observation' : valid ? 'account_changed' : result.error_code ?? result.status });
-          cursor = nextWalletCursor;
         }
       }
     }

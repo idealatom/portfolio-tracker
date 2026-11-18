@@ -1,6 +1,6 @@
 import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
-import { ACCOUNT_KINDS, ASSET_TYPES, VALUATION_MODES } from './types.ts';
+import { ACCOUNT_KINDS, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
 import { getAddress } from 'viem';
 import { accountWithAddress, duplicateAddressMessage } from './accounts.ts';
 import { isCurrencyCode } from '../catalog.ts';
@@ -69,12 +69,15 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   for (const field of ['id', 'ownerId'] as const) if (typeof account[field] !== 'string' || !account[field]) add(field, 'A record identifier is required');
   for (const field of ['detailComplete', 'stale', 'archived'] as const) if (typeof account[field] !== 'boolean') add(field, 'Expected a boolean');
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
-  if (account.syncPaused !== undefined && (typeof account.syncPaused !== 'boolean' || account.source !== 'debank')) add('syncPaused', 'Only DeBank wallets can pause sync');
+  if (account.syncPaused !== undefined && (typeof account.syncPaused !== 'boolean' || (account.source !== 'debank' && account.source !== 'binance'))) add('syncPaused', 'Only DeBank and Binance accounts can pause sync');
+  if (account.binanceUid !== undefined && (account.source !== 'binance' || typeof account.binanceUid !== 'string'
+    || !/^[1-9][0-9]{0,15}$/.test(account.binanceUid))) add('binanceUid', 'Invalid Binance account UID');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
   if (account.kind === 'bitcoin' ? account.source !== 'bitcoin'
-    : account.source !== 'manual' && !(account.source === 'debank' && account.kind === 'evm')) add('source', 'Invalid account source');
+    : account.source !== 'manual' && !(account.source === 'debank' && account.kind === 'evm')
+      && !(account.source === 'binance' && account.kind === 'exchange' && account.totalValueUsd === null)) add('source', 'Invalid account source');
   if (account.valuationMode === 'account_total' && account.kind !== 'evm') add('valuationMode', 'Account totals are available for EVM accounts only');
   if (account.kind === 'evm') {
     try {
@@ -119,7 +122,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!['asset', 'liability'].includes(position.direction)) add('direction', 'Invalid direction');
   if (!VALUATION_MODES.includes(position.valuationMode)) add('valuationMode', 'Invalid valuation mode');
   if (position.assetType === 'private' && position.valuationMode === 'market') add('valuationMode', 'Private investments use manual valuation. Choose Stocks after listing.');
-  if (!['manual', 'debank', 'bitcoin'].includes(position.source)) add('source', 'Invalid observation source');
+  if (!BALANCE_SOURCES.includes(position.source)) add('source', 'Invalid observation source');
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
@@ -182,6 +185,10 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
     const account = data.accounts.find(item => item.id === position.accountId);
     if (account && (account.kind === 'bitcoin') !== (position.source === 'bitcoin')) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Bitcoin balances can only come from a Bitcoin wallet sync' });
+    }
+    if (account && ((position.source === 'binance' && account.source !== 'binance')
+      || (account.source === 'binance' && position.source !== 'binance' && !position.closed))) {
+      issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Binance sync' });
     }
     if (position.source === 'bitcoin') {
       if (bitcoinPositions.has(position.accountId)) {

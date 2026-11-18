@@ -7,7 +7,7 @@
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
-  let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account, binanceCredentials?: { apiKey: string; secret: string }) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId, kind: initialKind }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.kind, address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   const atLimit = untrack(() => { const limit = portfolio.debank?.walletLimit ?? null; return limit !== null && data.accounts.filter(canSyncWallet).length >= limit; });
@@ -22,17 +22,19 @@
     try { return { parsed: bitcoinAccountKey(input), error: null }; }
     catch (cause) { return { parsed: null, error: (cause as Error).message }; }
   });
+  let apiKey = $state('');
+  let apiSecret = $state('');
   let error = $state('');
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
-  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode]));
-  $effect(() => { dirty = JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode]) !== initialFields; });
-  let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]));
+  $effect(() => { dirty = JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields; });
+  let changingMode = $derived(!!account && account.kind === 'evm' && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
   let proposed = $derived.by(() => {
     if (!changingMode || !checkedOn) return null;
     const next = { ...draft, totalObservedAt: checkedAt(checkedOn, initial.account?.totalObservedAt) };
-    if (next.source !== 'debank') delete next.syncPaused;
+    if (next.source !== 'debank' && next.source !== 'binance') delete next.syncPaused;
     return validateAccount(next, data.accounts).length ? null : evaluatePortfolio({ ...data, accounts: [...data.accounts.filter((item) => item.id !== draft.id), next] });
   });
 
@@ -48,10 +50,11 @@
       next.totalValueUsd = null;
       next.totalObservedAt = null;
     }
-    if (next.source !== 'debank') delete next.syncPaused;
+    if (next.source !== 'debank' && next.source !== 'binance') delete next.syncPaused;
     const issues = validateAccount(next, data.accounts);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
-    try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
+    const credentials = next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined;
+    try { await onsave(next, credentials); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
   }
 </script>
 
@@ -89,6 +92,18 @@
           <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
         </div>
       {/if}
+    {/if}
+  {:else if draft.kind === 'exchange' && (!portfolio.demo || draft.source === 'binance')}
+    {#if account?.source !== 'binance'}
+      {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['binance', 'Binance sync']], draft.source, (value) => {
+        draft.source = value as Account['source'];
+      })}
+    {/if}
+    {#if draft.source === 'binance' && !portfolio.demo}
+      <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
+      <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>
+      <small>{account?.source === 'binance' ? 'Enter both fields to connect or replace the key. ' : ''}Use a read-only HMAC key with trading and transfer permissions disabled.</small>
+      <label class="check-label"><input type="checkbox" checked={!draft.syncPaused} onchange={(event) => draft.syncPaused = !event.currentTarget.checked} /> Check balances with Binance</label>
     {/if}
   {:else if draft.kind === 'bitcoin' && !account}
     <label>Bitcoin account public key

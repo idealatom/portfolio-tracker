@@ -202,6 +202,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (!next.accountId) fail('accountId is required to create a position.');
   const account = data.accounts.find(row => row.id === next.accountId && !row.archived);
   if (!account) fail('Choose an active account from get_portfolio.', 'INVALID_ACCOUNT', 422);
+  if (account!.source === 'binance' || account!.source === 'bitcoin') fail('This account’s positions come from balance sync.');
   if (account!.source !== 'manual') fail('This account is synced from DeBank. To add or edit its positions, first switch it to manual with save_account and sync: "manual".');
   next.ownerId = account!.ownerId;
 
@@ -651,8 +652,8 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     },
     {
       name: 'refresh_prices', title: 'Refresh prices', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      description: 'Fetches current exchange rates and market prices now (and syncs DeBank and Bitcoin wallets when due). Prices also refresh automatically every hour.',
-      inputSchema: { type: 'object', additionalProperties: false, properties: { accountId: idSchema('Sync only this DeBank or Bitcoin wallet.') } },
+      description: 'Fetches current exchange rates and market prices now (and syncs DeBank, Bitcoin and Binance balances when due). Prices also refresh automatically every hour.',
+      inputSchema: { type: 'object', additionalProperties: false, properties: { accountId: idSchema('Sync only this DeBank, Bitcoin or Binance account.') } },
       run: async args => {
         const accountId = id(args, 'accountId');
         const response = await backend.call({ action: 'refresh', trigger: 'manual', ...(accountId ? { accountId } : {}) });
