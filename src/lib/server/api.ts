@@ -306,6 +306,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       });
       return updated(ownerId, caller);
     } },
+    assign_country: mutation('session'),
     save_account: mutation('write'),
     archive_account: mutation('write'),
     delete_account: mutation('write'),

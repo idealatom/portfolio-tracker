@@ -7,4 +7,4 @@
 </script>
 
 <SearchSelect label="Country / jurisdiction" value={value ?? ''} onchange={code => value = code || null}
-  options={[{ value: '', label: fallback }, ...countries]} resetValue="" />
+  options={[{ value: '', label: fallback, countryCode: inherited ?? undefined }, ...countries]} resetValue="" />

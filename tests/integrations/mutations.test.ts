@@ -8,6 +8,20 @@ const now = '2026-10-09T12:00:00.000Z';
 const state = (): PortfolioData => ({ accounts: [account], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
 describe('shared mutations', () => {
+  it('assigns only missing countries atomically and checks ownership and eligibility', () => {
+    const other = { ...account, id: '33333333-3333-4333-8333-333333333333', countryCode: 'CY' };
+    const original = { ...state(), accounts: [{ ...account }, other] };
+    const payload = { target: 'accounts', ids: [account.id], countryCode: 'AE' };
+    for (const changes of [{ ids: [account.id, other.id] }, { ids: [account.id, account.id] }, { countryCode: 'XX' }, { target: 'assets' }]) {
+      expect(() => applyMutation(original, 'assign_country', { ...payload, ...changes }, owner, now)).toThrow();
+    }
+    expect(() => applyMutation(original, 'assign_country', payload, other.id, now)).toThrow();
+    expect(original.accounts[0].countryCode).toBeUndefined();
+    const saved = applyMutation(original, 'assign_country', payload, owner, now).state;
+    expect(saved.accounts).toEqual([{ ...account, countryCode: 'AE', version: 2 }, other]);
+    expect(saved.observations).toEqual(original.observations);
+  });
+
   it('persists clock preferences, preserves them on timezone-only saves and rejects invalid formats', () => {
     const saved = applyMutation(state(), 'save_settings', { settings: { timezone: 'Asia/Kolkata', timeFormat: '24h' } }, owner, now).state;
     expect(saved.settings).toMatchObject({ timezone: 'Asia/Kolkata', timeFormat: '24h' });

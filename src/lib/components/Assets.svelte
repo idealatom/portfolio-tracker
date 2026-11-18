@@ -9,6 +9,7 @@
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
   import ActionIcon from './ActionIcon.svelte';
+  import AssignCountryButton from './AssignCountryButton.svelte';
   import { countries, countryName } from '#lib/domain/countries.ts';
   import AssetIcon from './AssetIcon.svelte';
   import EntityIcon from './EntityIcon.svelte';
@@ -344,6 +345,7 @@
     <div class="section-heading"><h2>Top holdings</h2><div class="heading-actions">{@render tableSettings()}<a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div></div>
   {:else}
   {#if accountId}<div class="section-heading"><h2>Account positions</h2>{#if mayAdd}<button class="button primary" onclick={onadd}><ActionIcon name="add" />Add asset</button>{/if}</div>{/if}
+  {#if syncsUrl && view.jurisdictions.includes('unspecified')}<AssignCountryButton {data} />{/if}
   <div class="asset-toolbar" class:expanded={view.filtersOpen}>
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters{view.filterCount ? ` · ${view.filterCount}` : ''}</button>

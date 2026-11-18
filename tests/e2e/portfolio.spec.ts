@@ -62,6 +62,40 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
 
+test('assigns a country to selected assets and lets remaining assets inherit their account country', async ({ page }) => {
+  await addAccount(page, 'Household');
+  for (const [name, amount] of [['Deposit', '20'], ['Savings', '30'], ['Reserve', '50']]) await addCash(page, name, amount);
+  await page.goto('/');
+  const table = page.getByRole('table', { name: 'Portfolio by jurisdiction' });
+  await table.getByRole('link', { name: 'Unspecified' }).click();
+  await page.getByRole('button', { name: 'Assign country', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Assign country' });
+  await dialog.getByRole('button', { name: 'Assets', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Deposit/ }).check();
+  await dialog.getByRole('checkbox', { name: /Savings/ }).check();
+  const country = dialog.getByRole('combobox', { name: 'Country / jurisdiction' });
+  await country.fill('Cyprus');
+  const cyprus = page.getByRole('option', { name: 'Cyprus', exact: true });
+  await expect(cyprus.locator('.fi-cy')).toBeVisible();
+  await cyprus.click();
+  await dialog.getByRole('button', { name: 'Assign country (2)' }).click();
+  await expect(dialog).toBeHidden();
+  await page.goto('/');
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50.00');
+  await table.getByRole('button', { name: 'Assign country' }).click();
+  await dialog.getByRole('checkbox', { name: /Household/ }).check();
+  await country.fill('United Arab Emirates');
+  await page.getByRole('option', { name: 'United Arab Emirates', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Assign country (1)' }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50.00');
+  const emirates = table.getByRole('row', { name: /United Arab Emirates/ });
+  await expect(emirates).toContainText('50.0%');
+  await expect(emirates.locator('.fi-ae')).toBeVisible();
+  await expect(table.getByRole('link', { name: 'Unspecified' })).toHaveCount(0);
+});
+
 test('overview country balances lead to filtered holdings and class tabs switch the list and form', async ({ page }) => {
   await addAccount(page, 'Savings', 'Cyprus');
   await addCash(page, 'Reserve', '75', 'USD', 'Savings');

@@ -1,5 +1,6 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
 import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
+import { isCountryCode } from '../domain/countries.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
@@ -49,6 +50,25 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       state.positions.push(...positions.map((position) => ({ ...position, id: crypto.randomUUID(), ownerId, version: 1 })));
       checkPositionLimit();
       reason = 'import';
+      break;
+    }
+    case 'assign_country': {
+      const { target, ids, countryCode } = payload;
+      if ((target !== 'accounts' && target !== 'assets') || typeof countryCode !== 'string' || !isCountryCode(countryCode)
+        || !Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === 'string') || new Set(ids).size !== ids.length) {
+        throw new RequestError('INVALID_REQUEST', 'Select accounts or assets and a valid country.');
+      }
+      const accounts = state.accounts.filter(account => account.ownerId === ownerId && !account.archived && !account.countryCode);
+      const eligibleAccounts = new Set(accounts.map(account => account.id));
+      const eligible: (Account | Position)[] = target === 'accounts' ? accounts : state.positions.filter(position =>
+        position.ownerId === ownerId && !position.closed && !position.countryCode && eligibleAccounts.has(position.accountId));
+      const selected = new Set(ids);
+      const records = eligible.filter(record => selected.has(record.id));
+      if (records.length !== selected.size) throw new RequestError('VERSION_CONFLICT', 'A selection changed or already has a country. Reopen the list and try again.', 409);
+      for (const record of records) {
+        record.countryCode = countryCode;
+        record.version += 1;
+      }
       break;
     }
     case 'save_account': {
