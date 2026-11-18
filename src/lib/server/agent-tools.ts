@@ -33,7 +33,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
 - If a balance is still correct, confirm_positions records that it was checked now.
-- Wallets sync balances with DeBank when the server has a browser for it; some servers limit how many wallets may sync, and save_account says so when the limit is reached. Set syncPaused: true in save_account to pause balance checks while keeping recorded holdings. Manual, paused and archived wallets do not count towards a limit.
+- EVM and Bitcoin wallets either sync their balances or keep them by hand (sync: "manual"), and an address or key never changes. EVM wallets sync with DeBank when the server has a browser for it; some servers limit how many wallets may sync, and save_account says so when the limit is reached. Set syncPaused: true in save_account to pause balance checks while keeping recorded holdings. Manual, paused and archived wallets do not count towards a limit.
 - A portfolio holds up to ${BITCOIN_WALLET_LIMIT} active Bitcoin wallets; archived wallets do not count.
 - close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
 
@@ -156,9 +156,10 @@ function describeAccount(account: Account, data: PortfolioData, value: Valuation
     id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
     ...(account.source === 'debank' ? { syncPaused: account.syncPaused ?? false, syncEnabled: canSyncWallet(account) } : {}),
+    ...(account.source === 'bitcoin' ? { syncPaused: account.syncPaused ?? false, syncEnabled: !account.archived && !account.syncPaused } : {}),
     ...(account.source === 'binance' ? { syncPaused: account.syncPaused ?? false, syncEnabled: !account.archived && !account.syncPaused, lastSyncedAt: account.totalObservedAt } : {}),
     ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
-    valuation: account.valuationMode, valueUsd: account.archived || unknownValue ? null : money(value?.valueUsd ?? (account.kind === 'bitcoin' ? null : '0')),
+    valuation: account.valuationMode, valueUsd: account.archived || unknownValue ? null : money(value?.valueUsd ?? (account.source === 'bitcoin' ? null : '0')),
     ...(account.kind === 'bitcoin' ? {
       bitcoinScanMode: account.bitcoinScanMode, lastSyncedAt: account.totalObservedAt,
       bitcoinFormats: data.observations.find(row => row.id === account.observationId)?.bitcoinFormats
@@ -370,10 +371,14 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;
-  next.source = choice(args, 'sync', ['manual', 'debank'] as const) ?? next.source;
+  const sync = choice(args, 'sync', ['manual', 'debank', 'bitcoin'] as const);
+  if (sync === 'debank' && next.kind !== 'evm') fail('Only EVM wallets sync with DeBank.');
+  if (sync === 'bitcoin' && next.kind !== 'bitcoin') fail('Only Bitcoin wallets sync with "bitcoin".');
+  if (sync) next.source = sync;
   if (next.kind === 'bitcoin') {
     if (!existing && !bitcoinXpub) fail('A Bitcoin wallet needs a mainnet account public key.');
-    next.source = 'bitcoin';
+    // A new Bitcoin wallet is scanned unless it is kept by hand.
+    if (!existing && !sync) next.source = 'bitcoin';
     if (!existing) {
       next.bitcoinXpub = bitcoinXpub;
       next.bitcoinScanMode = bitcoinScanMode;
@@ -385,7 +390,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const total = decimal(args, 'totalValueUsd', true);
   const asOf = pastInstant(args, 'asOf', now);
   if (total !== undefined || asOf !== undefined) {
-    if (next.valuationMode !== 'account_total' || next.source !== 'manual') fail('totalValueUsd and asOf apply only to an EVM wallet valued by its manual total (valuation: "account_total", sync: "manual").');
+    if (next.valuationMode !== 'account_total' || next.source !== 'manual') fail('totalValueUsd and asOf apply only to a wallet valued by its manual total (valuation: "account_total", sync: "manual").');
     if (total !== undefined) next.totalValueUsd = total;
     if (next.totalValueUsd === null) fail('Give totalValueUsd for this wallet.');
     next.totalObservedAt = asOf ?? now;
@@ -519,9 +524,9 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         bitcoinXpub: { type: 'string', description: 'Bitcoin mainnet account public key (xpub, ypub or zpub). Required for Bitcoin accounts on creation.' },
         bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
-        valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'EVM wallets only: "detailed" values each position, "account_total" uses one total.' },
-        sync: { type: 'string', enum: ['manual', 'debank'], description: 'EVM wallets only: "debank" imports holdings automatically, if this server has a browser for it.' },
-        syncPaused: { type: 'boolean', description: 'Pauses or resumes balance checks for DeBank wallets and connected Binance accounts. Existing holdings stay in the portfolio.' },
+        valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
+        sync: { type: 'string', enum: ['manual', 'debank', 'bitcoin'], description: 'Wallets only. "manual" keeps balances by hand. EVM wallets: "debank" imports holdings automatically, if this server has a browser for it. Bitcoin wallets: "bitcoin" (the default) scans the account key for its confirmed balance.' },
+        syncPaused: { type: 'boolean', description: 'Pauses or resumes balance checks for DeBank wallets, Bitcoin wallets and connected Binance accounts. Existing holdings stay in the portfolio.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }
       } },

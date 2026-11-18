@@ -78,11 +78,15 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         if (previous && (previous.bitcoinXpub !== key.xpub || previous.bitcoinScanMode !== mode)) {
           throw new RequestError('INVALID_REQUEST', 'Create a new account to change its Bitcoin public key or scan mode.');
         }
-        Object.assign(account, {
-          bitcoinXpub: key.xpub, bitcoinScanMode: mode, totalValueUsd: null,
-          totalObservedAt: previous?.totalObservedAt ?? null, detailComplete: previous?.detailComplete ?? false,
-          observationId: previous?.observationId ?? null, stale: previous?.stale ?? true
-        });
+        Object.assign(account, { bitcoinXpub: key.xpub, bitcoinScanMode: mode });
+        // A scan owns the wallet's balance and when it was last seen; a wallet kept by hand records its own totals below.
+        if (account.source === 'bitcoin') {
+          const scanned = previous?.source === 'bitcoin' ? previous : undefined;
+          Object.assign(account, {
+            valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: scanned?.totalObservedAt ?? null,
+            detailComplete: scanned?.detailComplete ?? false, observationId: scanned?.observationId ?? null, stale: scanned?.stale ?? true
+          });
+        }
       }
       if (account.source === 'debank') {
         if (previous && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');

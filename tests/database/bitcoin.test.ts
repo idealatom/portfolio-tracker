@@ -3,7 +3,7 @@ import { base58 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { expect, it } from 'vitest';
 import { bitcoinAccountKey, bitcoinAddress } from '../../src/lib/domain/bitcoin.ts';
-import { createSnapshot, evaluatePortfolio, exportPortfolioJson, validateImport } from '../../src/lib/domain/index.ts';
+import { createSnapshot, evaluatePortfolio, exportPortfolioJson, newPosition, validateImport, validatePortfolio } from '../../src/lib/domain/index.ts';
 import { buildAccount } from '../../src/lib/server/agent-tools.ts';
 import type { StoredPortfolio } from '../../src/lib/server/types.ts';
 import type { Database } from '../../src/lib/server/database.ts';
@@ -100,6 +100,53 @@ it('stores one priced BTC balance after scanning both branches and retains it wh
       async () => new Response(null, { status: 429 }));
     expect(failed.errors).toEqual([expect.objectContaining({ source: 'bitcoin', code: 'bitcoin_rate_limited', accountId: account.id })]);
     expect((await load()).positions).toEqual(synced.positions);
+  } finally {
+    await db.close();
+  }
+}, 30_000);
+
+it('keeps a Bitcoin wallet by hand like an EVM wallet, then scans it and pauses the scan, keeping its key', async () => {
+  const db = await openTestDatabase([owner]);
+  try {
+    const rpc: Database = async <T>(name: string, args: Record<string, unknown> = {}) => {
+      const entries = Object.entries(args);
+      const parameters = entries.map(([name], index) => `${name} => $${index + 1}`);
+      const row = (await db.query<{ result: T }>(`select ${name}(${parameters.join(',')}) as result`, entries.map(([, value]) => value != null && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : value))).rows[0];
+      return row.result;
+    };
+    const load = () => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: owner, p_history_details: true });
+    const save = async (patch: Record<string, unknown>, key: string) => {
+      const before = await load();
+      const time = new Date().toISOString();
+      const account = buildAccount(patch, before, time);
+      const { state } = applyMutation(before, 'save_account', { account }, owner, time);
+      const snapshot = createSnapshot(state, { id: crypto.randomUUID(), ownerId: owner, timestamp: time, reason: 'manual', idempotencyKey: key, detailed: true });
+      await rpc('commit_portfolio', { p_owner_id: owner, p_state: state, p_snapshot: snapshot, p_idempotency_key: key, p_expected_version: before.version, p_action: 'save_account' });
+      return (await load()).accounts.find(row => row.id === account.id)!;
+    };
+
+    // By hand: the key stays, no explorer is asked, and one net value counts.
+    const manual = await save({ kind: 'bitcoin', name: 'Hardware BTC', bitcoinXpub: xpub, sync: 'manual', valuation: 'account_total', totalValueUsd: '5000' }, 'manual-btc');
+    expect(manual).toMatchObject({ source: 'manual', valuationMode: 'account_total', totalValueUsd: '5000', bitcoinXpub: xpub, bitcoinScanMode: 'auto' });
+    expect(evaluatePortfolio(await load()).valueUsd).toBe('5000');
+    const offline = await runRefresh(owner, 'manual', {}, rpc, { password: PASSWORD }, async () => { throw new Error('No explorer for a wallet kept by hand'); });
+    expect(offline.errors ?? []).not.toContainEqual(expect.objectContaining({ source: 'bitcoin' }));
+    expect(() => buildAccount({ id: manual.id, bitcoinXpub: ypub }, { accounts: [manual] } as unknown as StoredPortfolio, new Date().toISOString())).toThrow(/Create a new account/);
+
+    // Scanning: the scan owns the balance, so the hand-entered total goes.
+    const scanned = await save({ id: manual.id, sync: 'bitcoin', valuation: 'detailed' }, 'scan-btc');
+    expect(scanned).toMatchObject({ source: 'bitcoin', valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: null, bitcoinXpub: xpub });
+    await expect(db.exec(`update accounts set data = jsonb_set(data, '{valuationMode}', '"account_total"') where id = '${manual.id}'`)).rejects.toThrow(/accounts_bitcoin_check/);
+
+    // Paused, it keeps its balance and a manual sync explains why it waits.
+    const paused = await save({ id: manual.id, syncPaused: true }, 'pause-btc');
+    expect(paused.syncPaused).toBe(true);
+    await expect(runRefresh(owner, 'manual', { accountId: manual.id }, rpc, { password: PASSWORD }, fetch)).rejects.toThrow(/paused/i);
+
+    // A scanned wallet holds only its scanned balance; manual positions are closed first.
+    const portfolio = await load();
+    const position = { ...newPosition({ id: crypto.randomUUID(), ownerId: owner, accountId: manual.id, name: 'BTC by hand', observedAt: new Date().toISOString() }), assetType: 'crypto' as const, kind: 'defi' as const, protocol: 'Wallet', valuationMode: 'manual_total' as const, manualTotalValue: '10' };
+    expect(validatePortfolio({ ...portfolio, positions: [position] }).map(issue => issue.message)).toContain('Close existing manual positions before enabling Bitcoin sync');
   } finally {
     await db.close();
   }

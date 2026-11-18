@@ -5,6 +5,8 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
+  import { tokenIcons } from './icons';
+  import { accountKey } from './account-rows.ts';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   import CopyButton from './CopyButton.svelte';
@@ -27,10 +29,21 @@
   let apiSecret = $state('');
   function chooseKind(value: string) {
     if (value === draft.kind) return;
-    Object.assign(draft, { kind: value as Account['kind'], address: null, source: 'manual', valuationMode: 'detailed', totalValueUsd: null });
+    // A Bitcoin wallet is scanned unless it is kept by hand; other accounts start manual.
+    Object.assign(draft, { kind: value as Account['kind'], address: null, source: value === 'bitcoin' ? 'bitcoin' : 'manual', valuationMode: 'detailed', totalValueUsd: null });
     delete draft.syncPaused;
     apiKey = apiSecret = '';
   }
+  /** Wallets choose where their balance comes from the same way: by hand, or from their sync. */
+  const walletSync = { evm: ['debank', 'DeBank sync'], bitcoin: ['bitcoin', 'Bitcoin sync'] } as const;
+  function chooseSource(value: string) {
+    draft.source = value as Account['source'];
+    if (value === 'manual') { delete draft.syncPaused; return; }
+    // A sync values the wallet by what it finds; a full DeBank slot list starts the wallet paused.
+    if (value === 'bitcoin') Object.assign(draft, { valuationMode: 'detailed', totalValueUsd: null });
+    if (value === 'debank' && initial.account?.source !== 'debank' && atLimit) draft.syncPaused = true;
+  }
+  let savedKey = $derived(account ? accountKey(account) : null);
   let error = $state('');
   /** Why an existing wallet's address or key stays as it is, and what to do instead. */
   const fixedKey = (what: string) => `The ${what} can’t be changed: the wallet’s balances and history belong to it. To track another one, add a new account and archive this one.`;
@@ -38,12 +51,12 @@
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
   const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]));
   $effect(() => { dirty = JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields; });
-  let changingMode = $derived(!!account && account.kind === 'evm' && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
+  let changingMode = $derived(!!account && (account.kind === 'evm' || account.kind === 'bitcoin') && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
   let proposed = $derived.by(() => {
     if (!changingMode || !checkedOn) return null;
     const next = { ...draft, totalObservedAt: checkedAt(checkedOn, initial.account?.totalObservedAt) };
-    if (next.source !== 'debank' && next.source !== 'binance') delete next.syncPaused;
+    if (next.source === 'manual') delete next.syncPaused;
     return validateAccount(next, data.accounts).length ? null : evaluatePortfolio({ ...data, accounts: [...data.accounts.filter((item) => item.id !== draft.id), next] });
   });
 
@@ -54,12 +67,9 @@
     if (next.kind === 'bitcoin' && !initial.account) {
       next.bitcoinXpub = bitcoinXpub.trim();
       next.bitcoinScanMode = next.bitcoinXpub.startsWith('xpub') ? bitcoinScanMode : undefined;
-      next.source = 'bitcoin';
-      next.valuationMode = 'detailed';
-      next.totalValueUsd = null;
-      next.totalObservedAt = null;
     }
-    if (next.source !== 'debank' && next.source !== 'binance') delete next.syncPaused;
+    if (next.source === 'bitcoin') Object.assign(next, { valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: initial.account?.source === 'bitcoin' ? initial.account.totalObservedAt : null });
+    if (next.source === 'manual') delete next.syncPaused;
     const issues = validateAccount(next, data.accounts);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     const credentials = next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined;
@@ -82,18 +92,39 @@
   {#if matchingNames.length}
     <p class="notice warning" role="status">Possible duplicate: {matchingNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. You can keep separate accounts with the same name.</p>
   {/if}
-  {#if draft.kind === 'evm'}
-    <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value.trim()} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" disabled={!!account} /><small>{account ? fixedKey('address') : 'Read-only tracking. Never enter a seed phrase or private key.'}</small></label>
-    {#if matchingAddress}<p class="form-error" role="status">{duplicateAddressMessage(matchingAddress)}</p>{/if}
-    {#if draft.address}<a class="text-link" href={`https://debank.com/profile/${encodeURIComponent(draft.address)}`} target="_blank" rel="noopener noreferrer">Open public DeBank portfolio ↗</a>{/if}
-    {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['debank', 'DeBank sync']], draft.source, (value) => {
-      draft.source = value as Account['source'];
-      if (value === 'debank' && initial.account?.source !== 'debank' && atLimit) draft.syncPaused = true;
-    })}
-    {#if draft.source === 'debank'}
-      <label class="check-label"><input type="checkbox" checked={!draft.syncPaused} onchange={(event) => draft.syncPaused = !event.currentTarget.checked} /> Check balances with DeBank</label>
-      <small>{atLimit && !draft.archived && !(account && canSyncWallet(account)) ? 'All DeBank sync slots are in use. Save with sync paused or pause another wallet first.' : 'Pausing keeps the last recorded balances in your portfolio.'}</small>
+  {#if draft.kind === 'evm' || draft.kind === 'bitcoin'}
+    {#if savedKey}
+      <!-- An existing wallet keeps its address or key; the form shows it as it shows in the account's card. -->
+      <div class="fixed-field">
+        <span>{draft.kind === 'evm' ? 'Public EVM address' : 'Bitcoin account public key'}</span>
+        <p><span class="monospace">{savedKey.full}</span><CopyButton value={savedKey.full} label={`Copy ${savedKey.label.toLowerCase()}`} notice={`${savedKey.label} copied.`} size={15} /></p>
+        <small>{account?.bitcoinScanMode ? `${account.bitcoinScanMode === 'auto' ? 'Automatic address format' : bitcoinFormatLabels[account.bitcoinScanMode]}. ` : ''}{fixedKey(savedKey.label === 'Address' ? 'address' : 'public key')}</small>
+      </div>
+    {:else if draft.kind === 'evm'}
+      <label>Public EVM address<input value={draft.address ?? ''} oninput={(event) => draft.address = event.currentTarget.value.trim()} required pattern={'0x[a-fA-F0-9]{40}'} placeholder="0x…" spellcheck="false" autocomplete="off" class="monospace" /><small>Read-only tracking. Never enter a seed phrase or private key.</small></label>
+      {#if matchingAddress}<p class="form-error" role="status">{duplicateAddressMessage(matchingAddress)}</p>{/if}
     {:else}
+      <label>Bitcoin account public key
+        <input bind:value={bitcoinXpub} oninput={() => error = ''} required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
+        <small>Use the mainnet account public key. Keep private keys and seed phrases in your wallet.</small>
+        {#if bitcoinKeyInfo?.parsed?.format}
+          <small aria-live="polite">Detected address format: {bitcoinFormatLabels[bitcoinKeyInfo.parsed.format]}{bitcoinKeyInfo.parsed.normalizedChecksum ? ' · Original xpub checksum verified' : ''}</small>
+        {:else if bitcoinKeyInfo?.error && !error}
+          <small class="form-error" aria-live="polite">{bitcoinKeyInfo.error}</small>
+        {/if}
+      </label>
+      {#if bitcoinKeyInfo?.parsed && !bitcoinKeyInfo.parsed.format}
+        <label>Address format
+          <select bind:value={bitcoinScanMode}>
+            <option value="auto">Automatic</option>
+            {#each BITCOIN_FORMATS as format}<option value={format}>{bitcoinFormatLabels[format]}</option>{/each}
+          </select>
+          <small>Automatic checks Legacy, Nested SegWit and Native SegWit.</small>
+        </label>
+      {/if}
+    {/if}
+    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [...walletSync[draft.kind]]], draft.source, chooseSource)}
+    {#if draft.source === 'manual'}
       {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
       {#if draft.valuationMode === 'account_total'}
         <div class="form-grid">
@@ -101,10 +132,14 @@
           <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
         </div>
       {/if}
+    {:else}
+      <small class="source-note">{draft.source === 'bitcoin' ? 'Scans the key’s receive and change addresses for confirmed BTC through a public explorer, which sees those addresses.'
+        : draft.syncPaused && initial.account?.source !== 'debank' ? 'All DeBank sync slots are in use, so this wallet starts with sync paused. Resume it from the account when a slot is free.'
+        : 'Reads the public DeBank portfolio of this address.'} Pause or resume sync from the account.</small>
     {/if}
   {:else if draft.kind === 'exchange' && (!portfolio.demo || draft.source === 'binance')}
     {#if account?.source !== 'binance'}
-      {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['binance', 'Binance sync']], draft.source, (value) => {
+      {@render choice('account-source', 'Balance source', [['manual', 'Manual'], ['binance', 'Binance sync']], draft.source, (value) => {
         draft.source = value as Account['source'];
         if (value === 'manual') {
           apiKey = apiSecret = '';
@@ -116,35 +151,9 @@
       <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
       <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>
       <small>{account?.source === 'binance' ? 'Enter both fields to connect or replace the key. ' : ''}Use a read-only HMAC key with trading and transfer permissions disabled.</small>
-      <label class="check-label"><input type="checkbox" checked={!draft.syncPaused} onchange={(event) => draft.syncPaused = !event.currentTarget.checked} /> Check balances with Binance</label>
-    {/if}
-  {:else if draft.kind === 'bitcoin' && account}
-    <div class="fixed-field">
-      <span>Bitcoin account public key</span>
-      <p><span class="monospace">{account.bitcoinXpub ?? 'Not available'}</span>{#if account.bitcoinXpub}<CopyButton value={account.bitcoinXpub} label="Copy public key" notice="Public key copied." size={15} />{/if}</p>
-      <small>{account.bitcoinScanMode ? `${account.bitcoinScanMode === 'auto' ? 'Automatic address format' : bitcoinFormatLabels[account.bitcoinScanMode]}. ` : ''}{fixedKey('public key')}</small>
-    </div>
-  {:else if draft.kind === 'bitcoin' && !account}
-    <label>Bitcoin account public key
-      <input bind:value={bitcoinXpub} oninput={() => error = ''} required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
-      <small>Use the mainnet account public key. The explorer receives derived addresses. Keep private keys and seed phrases in your wallet.</small>
-      {#if bitcoinKeyInfo?.parsed?.format}
-        <small aria-live="polite">Detected address format: {bitcoinFormatLabels[bitcoinKeyInfo.parsed.format]}{bitcoinKeyInfo.parsed.normalizedChecksum ? ' · Original xpub checksum verified' : ''}</small>
-      {:else if bitcoinKeyInfo?.error && !error}
-        <small class="form-error" aria-live="polite">{bitcoinKeyInfo.error}</small>
-      {/if}
-    </label>
-    {#if bitcoinKeyInfo?.parsed && !bitcoinKeyInfo.parsed.format}
-      <label>Address format
-        <select bind:value={bitcoinScanMode}>
-          <option value="auto">Automatic</option>
-          {#each BITCOIN_FORMATS as format}<option value={format}>{bitcoinFormatLabels[format]}</option>{/each}
-        </select>
-        <small>Automatic checks Legacy, Nested SegWit and Native SegWit.</small>
-      </label>
     {/if}
   {/if}
-  {#if draft.kind !== 'bitcoin'}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} fallback={draft.kind === 'evm' ? walletIcon(draft.address) : null} />{/if}
+  <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} logo={draft.kind === 'bitcoin' ? tokenIcons.bitcoin : null} fallback={draft.kind === 'evm' ? walletIcon(draft.address) : null} />
   {#if changingMode}
     <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
@@ -159,5 +168,5 @@
   .fixed-field > span { color: var(--label); font-size: 13px; font-weight: 550; }
   .fixed-field p { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0; padding: 10px 8px 10px 12px; border: 1px solid var(--control-line); border-radius: var(--radius); background: var(--surface-subtle); font-size: 12px; }
   .fixed-field p > span { min-width: 0; overflow-wrap: anywhere; }
-  .fixed-field small { color: var(--muted); }
+  .fixed-field small, .source-note { color: var(--muted); font-size: 12px; }
 </style>

@@ -2,11 +2,11 @@
   import { onMount } from 'svelte';
   import type { PortfolioSettings } from '#lib/domain/types.ts';
   import { dateTime, relativeTime } from './display';
-  /** `capitalize` starts "Just now" with a capital when the time stands alone rather than after a word such as "Synced". */
-  let { value, settings, capitalize = true }: { value: string; settings: PortfolioSettings; capitalize?: boolean } = $props();
+  /** The time stands alone, as a table cell or a value, so it starts with a capital: "Yesterday", "3 days ago". */
+  let { value, settings }: { value: string; settings: PortfolioSettings } = $props();
   let now = $state(Date.now());
   onMount(() => { const timer = setInterval(() => now = Date.now(), 60_000); return () => clearInterval(timer); });
-  let relative = $derived(capitalize ? relativeTime(value, now).replace(/^just now$/, 'Just now') : relativeTime(value, now));
+  let relative = $derived(relativeTime(value, now).replace(/^./, (first) => first.toUpperCase()));
 </script>
 
 <time datetime={value} title={dateTime(value, settings)}>{relative}</time>

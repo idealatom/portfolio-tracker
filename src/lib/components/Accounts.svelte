@@ -23,7 +23,7 @@
   } = $props();
   let archived = $state(false);
   /** Value comes before share, as in the asset list. Every column but share and actions sorts: names A to Z first, asset counts, values and balance times largest and newest first. */
-  const sortLabels = { name: 'Account', assets: 'Assets', value: 'Value', updated: 'Balance' };
+  const sortLabels = { name: 'Account', assets: 'Assets', value: 'Value', share: 'Share', updated: 'Balance' };
   type SortColumn = keyof typeof sortLabels;
   const sortColumns = Object.keys(sortLabels) as SortColumn[];
   const isSortColumn = (value: unknown): value is SortColumn => typeof value === 'string' && Object.hasOwn(sortLabels, value);
@@ -38,6 +38,7 @@
     const order = sortColumn === 'name' ? compareNames(a.account.name, b.account.name) * (descending ? -1 : 1)
       : sortColumn === 'value' ? compareAmounts(a.shownValue, b.shownValue, descending)
       : sortColumn === 'assets' ? compareKnown(assetCount(a), assetCount(b), (left, right) => left - right, descending)
+      : sortColumn === 'share' ? compareKnown(a.share, b.share, (left, right) => left - right, descending)
       : compareKnown(knownTime(a.updated), knownTime(b.updated), (left, right) => left - right, descending);
     return order || compareNames(a.account.name, b.account.name) || a.account.id.localeCompare(b.account.id);
   }));
@@ -107,10 +108,10 @@
 {/snippet}
 
 {#snippet balance(row: AccountRow)}
-  {@const synced = row.account.source !== 'manual'}
   <span class="balance-line" class:overdue={row.overdue}>
     <span class={`status-dot ${row.tone}`} aria-hidden="true"></span>
-    <span>{#if row.updated}{synced ? 'Synced' : 'Checked'} <RelativeTime value={row.updated} settings={data.settings} capitalize={false} />{:else}{row.syncs ? 'Awaiting first sync' : 'Not checked yet'}{/if}</span>
+    <!-- The dot says how the balance is kept: green when a sync keeps it, grey when it is checked by hand. -->
+    <span>{#if row.updated}<RelativeTime value={row.updated} settings={data.settings} />{:else}{row.syncs ? 'Awaiting first sync' : 'Not checked yet'}{/if}</span>
   </span>
   {#if row.status.label && row.status.tone !== 'ok' && !row.account.archived && !(row.status.label === 'Awaiting first sync' && !row.updated)}
     <small class="balance-note" class:warning={row.status.tone === 'warning'} role={row.status.tone === 'warning' ? 'status' : undefined}>{row.status.label}</small>
@@ -126,7 +127,7 @@
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />Edit</DropdownMenu.Item>
         {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={busy || syncing !== null || row.withoutSlot} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
-        {#if (account.source === 'debank' || account.source === 'binance') && !account.archived}<DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onsyncchange(account)}><ActionIcon name={account.syncPaused ? 'resume' : 'pause'} />{account.syncPaused ? 'Resume sync' : 'Pause sync'}</DropdownMenu.Item>{/if}
+        {#if account.source !== 'manual' && !account.archived}<DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onsyncchange(account)}><ActionIcon name={account.syncPaused ? 'resume' : 'pause'} />{account.syncPaused ? 'Resume sync' : 'Pause sync'}</DropdownMenu.Item>{/if}
         <DropdownMenu.Separator class="row-menu-separator" />
         <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>
@@ -151,7 +152,7 @@
           <th scope="col" aria-sort={ariaSort('name')}>{@render sortHeading('name')}</th>
           <th scope="col" class="assets-cell" aria-sort={ariaSort('assets')}>{@render sortHeading('assets')}</th>
           <th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th>
-          <th scope="col" class="share-cell">Share</th>
+          <th scope="col" class="share-cell" aria-sort={ariaSort('share')}>{@render sortHeading('share')}</th>
           <th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th>
           <th scope="col" class="actions-cell"><span class="sr-only">Actions</span></th>
         </tr></thead>

@@ -147,6 +147,35 @@ test('adds an xpub wallet in automatic mode and shows when its balance is pendin
   await expect(page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Copy public key' })).toBeVisible();
 });
 
+test('keeps a Bitcoin wallet by hand with one net value, the same way as an EVM wallet', async ({ page }) => {
+  const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(3)).derive("m/84'/0'/0'").publicExtendedKey;
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add account' });
+  await form.getByRole('radio', { name: 'Bitcoin wallet' }).check();
+  await form.getByLabel('Account name').fill('Paper wallet');
+  await form.getByLabel('Bitcoin account public key').fill(xpub);
+  // Both wallet types choose their balance source and, by hand, their valuation in the same controls.
+  await expect(form.getByRole('radio', { name: 'Bitcoin sync' })).toBeChecked();
+  await form.getByRole('radio', { name: 'Manual' }).check();
+  await form.getByRole('radio', { name: 'One net value' }).check();
+  await form.getByLabel('Net value (USD)').fill('1234');
+  await expect(form.getByLabel('Website for icon')).toBeVisible();
+  await form.getByRole('button', { name: 'Add account', exact: true }).click();
+  const row = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Paper wallet', exact: true }) });
+  await expect(row.locator('.value-cell')).toHaveText('$1,234');
+  await expect(row).not.toContainText('Awaiting first sync');
+  await page.getByRole('button', { name: 'Actions for Paper wallet', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /Sync|Pause/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Paper wallet', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Paper wallet' });
+  await expect(card.locator('.summary-line > span')).toHaveText(['Bitcoin wallet', 'Entered by hand', 'One net value', '100.0% of portfolio', /^Checked /]);
+  await expect(card.getByText(xpub, { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Confirm value manually' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Sync Bitcoin' })).toHaveCount(0);
+});
+
 test('adds a Bitcoin wallet from the account form and accepts a converted Rotki ypub', async ({ page }) => {
   const xpub = HDKey.fromMasterSeed(new Uint8Array(32).fill(2)).derive("m/49'/0'/0'").publicExtendedKey;
   const converted = base58.decode(xpub);
@@ -187,7 +216,9 @@ test('adds a wallet with sync paused at capacity, then switches the slot without
   await form.getByLabel('Account name', { exact: true }).fill('Backup wallet');
   await form.getByLabel(/Public EVM address/).fill(`0x${'a'.repeat(40)}`);
   await form.getByRole('radio', { name: 'DeBank sync' }).check();
-  await expect(form.getByRole('checkbox', { name: 'Check balances with DeBank' })).not.toBeChecked();
+  // The form has no pause switch of its own: a full slot list starts the wallet paused and says so.
+  await expect(form.getByRole('checkbox', { name: /Check balances/ })).toHaveCount(0);
+  await expect(form.getByText(/All DeBank sync slots are in use, so this wallet starts with sync paused/)).toBeVisible();
   await form.getByRole('button', { name: 'Add account', exact: true }).click();
   const row = (name: string) => page.locator('.account-row').filter({ has: page.getByRole('button', { name, exact: true }) });
   await expect(row('Backup wallet')).toContainText('DeBank sync paused');
@@ -337,6 +368,9 @@ test('sorts accounts by each displayed column, largest first by default, keeps u
   await sort('Assets');
   await expect(names).toHaveText(['Missing', 'Alpha', 'Zebra']);
   await expect(page).toHaveURL(/\/accounts\?sort=assets$/);
+  await sort('Share');
+  await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
+  await expect(page).toHaveURL(/\/accounts\?sort=share$/);
   await sort('Balance');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
   await sort('Balance');
@@ -381,7 +415,8 @@ test('flags a balance checked by hand more than a month ago and explains a sched
   await expect(row('Fresh bank').locator('.balance-line')).not.toHaveClass(/overdue/);
   await expect(row('Fresh bank')).not.toContainText('Check balance');
   // The scheduled wait is not a problem: no raw code and no warning in the list.
-  await expect(row('Synced wallet')).toContainText('Synced 1 hour ago');
+  // The time alone; the green dot says a sync keeps it.
+  await expect(row('Synced wallet').locator('.balance-line')).toHaveText('1 hour ago');
   await expect(row('Synced wallet')).not.toContainText('frequency');
   await expect(row('Synced wallet').locator('.status-dot')).toHaveClass(/ok/);
   await row('Synced wallet').getByRole('button', { name: 'Synced wallet', exact: true }).click();

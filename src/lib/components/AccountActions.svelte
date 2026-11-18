@@ -13,8 +13,8 @@
 
 <div class="account-actions">
   {#if row.syncs}<button class="button secondary small" disabled={busy || syncing !== null || row.withoutSlot} onclick={() => onsync(account)}><ActionIcon name="sync" />{syncing === account.id ? 'Syncing…' : `Sync ${row.provider}`}</button>
-  {:else if account.kind === 'evm' && account.source === 'manual' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}><ActionIcon name="confirm" />Confirm value manually</button>{/if}
-  {#if (account.source === 'debank' || account.source === 'binance') && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onsyncchange(account)}><ActionIcon name={account.syncPaused ? 'resume' : 'pause'} />{account.syncPaused ? 'Resume sync' : 'Pause sync'}</button>{/if}
+  {:else if account.valuationMode === 'account_total' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}><ActionIcon name="confirm" />Confirm value manually</button>{/if}
+  {#if account.source !== 'manual' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onsyncchange(account)}><ActionIcon name={account.syncPaused ? 'resume' : 'pause'} />{account.syncPaused ? 'Resume sync' : 'Pause sync'}</button>{/if}
   <button class="button secondary small" onclick={() => onedit(account)}><ActionIcon name="edit" />Edit</button>
   <span class="divider" aria-hidden="true"></span>
   <button class="icon-button archive" disabled={busy} aria-label={account.archived ? 'Restore' : 'Archive'} title={account.archived ? 'Restore to the portfolio' : 'Archive: take out of the portfolio, keep the history'} onclick={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} size={18} /></button>

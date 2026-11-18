@@ -4,13 +4,8 @@
   import EntityIcon from './EntityIcon.svelte';
   import { tokenIcons } from './icons';
 
-  const bitcoinIcon = `data:image/svg+xml,${encodeURIComponent(tokenIcons.bitcoin)}`;
-  /** An account's logo: Bitcoin's mark, the chosen website's icon, or a wallet's address chip. */
+  /** An account's logo, chosen the same way for every type: its website's icon, else Bitcoin's mark or a wallet's address chip, else initials. */
   let { account }: { account: Account } = $props();
 </script>
 
-{#if account.kind === 'bitcoin'}
-  <span class="entity-icon" aria-hidden="true"><img src={bitcoinIcon} alt="" /></span>
-{:else}
-  <EntityIcon website={account.websiteUrl} label={account.name} fallback={account.kind === 'evm' ? walletIcon(account.address) : null} />
-{/if}
+<EntityIcon website={account.websiteUrl} label={account.name} logo={account.kind === 'bitcoin' ? tokenIcons.bitcoin : null} fallback={account.kind === 'evm' ? walletIcon(account.address) : null} />
