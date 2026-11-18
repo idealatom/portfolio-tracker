@@ -1,3 +1,4 @@
+import { isCountryCode } from './countries.ts';
 import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
 import { ACCOUNT_KINDS, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
@@ -76,6 +77,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
   if (account.binanceUid !== undefined && (account.source !== 'binance' || typeof account.binanceUid !== 'string'
     || !/^[1-9][0-9]{0,15}$/.test(account.binanceUid))) add('binanceUid', 'Invalid Binance account UID');
+  if (account.countryCode != null && !isCountryCode(account.countryCode)) add('countryCode', 'Choose a valid country or territory');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
@@ -166,6 +168,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (position.chainId && instrument.chainId && position.chainId !== instrument.chainId) add('chainId', 'Position chain must match the instrument');
   } else if (position.kind === 'standard' && (position.assetType === 'crypto' || ['equity', 'fund'].includes(position.assetType) && position.entryPrice === undefined)) add('instrumentId', 'Enter an exact instrument identity');
   if (position.valuationMode === 'market' && !(position.entryPrice !== undefined && !position.instrumentId) && (!position.instrumentId || !instrument?.provider || !instrument.providerId)) add('instrumentId', 'Market valuation requires a verified provider instrument');
+  if (position.countryCode != null && !isCountryCode(position.countryCode)) add('countryCode', 'Choose a valid country or territory');
   if (position.websiteUrl != null && !isWebsiteUrl(position.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (position.breakdown) for (const [key, value] of Object.entries(position.breakdown)) if (value !== null && !isDecimal(value)) add(`breakdown.${key}`, 'Breakdown values must be nonnegative decimals');
   if (!Number.isInteger(position.version) || position.version < 0) add('version', 'Invalid record version');

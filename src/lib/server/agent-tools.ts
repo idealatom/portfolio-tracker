@@ -144,6 +144,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     ...(position.entryPrice !== undefined ? { entryPrice: position.entryPrice, feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
+    countryCode: position.countryCode ?? null, effectiveCountryCode: position.countryCode ?? account?.countryCode ?? null,
     withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
     synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
@@ -153,7 +154,7 @@ function describeAccount(account: Account, data: PortfolioData, value: Valuation
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
   const unknownValue = (account.source === 'binance' || account.source === 'bitcoin') && value?.missingCount;
   return compact({
-    id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
+    id: account.id, name: account.name, kind: account.kind, countryCode: account.countryCode ?? null, address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
     ...(isSynced(account) ? { lastSyncedAt: account.totalObservedAt } : {}),
     ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
@@ -322,6 +323,8 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (restriction !== undefined) next.withdrawalRestriction = restriction ?? '';
   const protocol = optionalText(args, 'protocol', 200);
   if (protocol !== undefined) next.protocol = protocol?.trim() || null;
+  const country = optionalText(args, 'countryCode', 2);
+  if (country !== undefined) next.countryCode = country?.toUpperCase() || null;
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   if (cash) next.websiteUrl = null;
@@ -366,6 +369,8 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const name = text(args, 'name');
   if (name !== undefined) next.name = name.trim();
   if (!next.name) fail('name is required to create an account.');
+  const country = optionalText(args, 'countryCode', 2);
+  if (country !== undefined) next.countryCode = country?.toUpperCase() || null;
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;
@@ -519,6 +524,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         address: { type: 'string', description: 'EVM wallet address (0x…); required for kind "evm", set only when creating.' },
         bitcoinXpub: { type: 'string', description: 'Bitcoin mainnet account public key (xpub, ypub or zpub). Required for Bitcoin accounts on creation.' },
         bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
+        countryCode: { type: ['string', 'null'], description: 'Jurisdiction as an ISO 3166-1 alpha-2 code, e.g. CY or AE. An asset inherits its account country when unset.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
         sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. A sync keeps one account type: "debank" an EVM wallet (if this server has a browser for it), "bitcoin" a Bitcoin wallet (the default for one), "binance" an exchange (turned on in the app, with its API key).' },
@@ -602,6 +608,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         protocol: { type: ['string', 'null'], description: 'DeFi protocol name.' },
         note: { type: ['string', 'null'], maxLength: 4000 },
         withdrawalRestriction: { type: ['string', 'null'], maxLength: 4000, description: 'Withdrawal terms, e.g. notice period.' },
+        countryCode: { type: ['string', 'null'], description: 'Jurisdiction as an ISO 3166-1 alpha-2 code, e.g. CY or AE. An asset inherits its account country when unset.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the position.' }
       } },
       run: async args => {

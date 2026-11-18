@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { PortfolioData, PortfolioValuation, Position } from '#lib/domain/types.ts';
-  import { formatMoney } from '#lib/domain/index.ts';
+  import { Decimal, formatMoney } from '#lib/domain/index.ts';
   import { compareAmounts, estimateMoney } from './display';
+  import { countryName } from '#lib/domain/countries.ts';
   import AssetIcon from './AssetIcon.svelte';
 
   let { data, valuation, onselect }: {
@@ -21,17 +22,22 @@
 {#if rows.length}
   <ul class="other-assets" aria-label="Other assets">
     {#each rows as { position, item } (position.id)}
+      {@const country = countryName(position.countryCode ?? accounts.get(position.accountId)?.countryCode)}
+      {@const units = position.quantity}
+      {@const unitPrice = position.manualUnitPrice}
       <li>
         <button onclick={() => onselect(position)}>
           <AssetIcon {position} instrument={position.privateInstrument ?? data.instruments.find(i => i.id === position.instrumentId)} />
           <span class="description">
             <strong>{position.name}</strong>
             {#if position.note}<span class="note">{position.note}</span>{/if}
-            <small>{accounts.get(position.accountId)?.name}</small>
+            <small>{[accounts.get(position.accountId)?.name, country].filter(Boolean).join(' · ')}</small>
           </span>
           <span class="amount">
             <strong>{estimateMoney(item?.valueUsd ?? null, item)}</strong>
-            {#if position.valuationMode === 'manual_total' && position.manualTotalValue !== null && (position.currency !== 'USD' || item?.valueUsd == null)}
+            {#if position.valuationMode === 'manual_price' && units !== null && unitPrice !== null}
+              <small>{new Decimal(units).toFixed()} × {formatMoney(unitPrice, position.currency)}</small>
+            {:else if position.valuationMode === 'manual_total' && position.manualTotalValue !== null && (position.currency !== 'USD' || item?.valueUsd == null)}
               <small>{formatMoney(position.manualTotalValue, position.currency)}</small>
             {/if}
             {#if position.direction === 'liability'}<small>Liability</small>{/if}

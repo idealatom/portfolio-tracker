@@ -7,6 +7,7 @@
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import { tokenIcons } from './icons';
   import { accountKey } from './account-rows.ts';
+  import CountryField from './CountryField.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   import CopyButton from './CopyButton.svelte';
@@ -57,7 +58,7 @@
   // A new account counts as a draft once something is typed into it; picking its type alone is not worth asking about.
   $effect(() => {
     dirty = initial.account ? JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields
-      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || draft.websiteUrl || draft.totalValueUsd);
+      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || draft.countryCode || draft.websiteUrl || draft.totalValueUsd);
   });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
@@ -163,6 +164,7 @@
       {/if}
     {/if}
   {/if}
+  <CountryField bind:value={draft.countryCode} />
   <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} logo={draft.kind === 'bitcoin' ? tokenIcons.bitcoin : null} fallback={draft.kind === 'evm' ? walletIcon(draft.address) : null} />
   {#if changingMode}
     <div class="notice warning"><strong>{sourceChange ? 'Confirm balance source change' : 'Confirm valuation change'}</strong>{#if sourceChange}<p>{sourceChange}</p>{/if}<p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>

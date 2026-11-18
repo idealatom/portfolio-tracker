@@ -10,6 +10,7 @@
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
   import TypeIcon from './TypeIcon.svelte';
+  import CountryField from './CountryField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   let { position, accountId, startWithOther = false, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; startWithOther?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ position, ownerId, startWithOther, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
@@ -18,7 +19,7 @@
     : newPosition({
         id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId,
         name: '', quantity: '', observedAt: new Date().toISOString(), version: 0,
-        ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_total' } : {})
+        ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_price', quantity: '1' } : {})
       }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
@@ -160,6 +161,7 @@
     privateIdentity = ['equity', 'fund'].includes(value) ? 'equity' : value === 'crypto' ? 'provider' : 'generic';
     draft.chainId = null; draft.protocol = null; draft.pool = null; draft.breakdown = undefined;
     draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' || value === 'private' ? 'manual_total' : 'manual_price';
+    if (value === 'other' && !draft.quantity) draft.quantity = '1';
     if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
   }
@@ -300,6 +302,7 @@
     {/if}
   {/if}
 
+  <CountryField bind:value={draft.countryCode} inherited={data.accounts.find(account => account.id === draft.accountId)?.countryCode} />
   {#if draft.assetType === 'other'}
     <label>Location or note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="City, country or other details"></textarea></label>
   {/if}

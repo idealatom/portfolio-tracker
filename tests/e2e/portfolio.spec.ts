@@ -28,11 +28,15 @@ test('currency autocomplete shows flags, selects a currency and resets to USD', 
   await expect(currency.locator('..').locator('.fi-us')).toBeVisible();
 });
 
-async function addAccount(page: Page, name = 'Everyday bank') {
+async function addAccount(page: Page, name = 'Everyday bank', country?: string) {
   await page.goto('/accounts');
   await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Account name', { exact: true }).fill(name);
+  if (country) {
+    await dialog.getByRole('combobox', { name: 'Country / jurisdiction' }).fill(country);
+    await page.getByRole('option', { name: country, exact: true }).click();
+  }
   await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
@@ -59,18 +63,22 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
 }
 
 test('other assets keep their location and original valuation when created and edited', async ({ page }) => {
-  await addAccount(page);
+  await addAccount(page, 'Household', 'France');
   await addCash(page, 'Daily spending', '300');
-  await page.getByRole('link', { name: 'Other assets', exact: true }).click();
+  await page.getByRole('link', { name: 'Property & other assets', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No other assets yet' })).toBeVisible();
   await page.getByRole('button', { name: 'Add asset' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('radio', { name: 'Other', exact: true })).toBeChecked();
   await dialog.getByLabel('Asset name', { exact: true }).fill('Studio');
+  await expect(dialog.getByRole('combobox', { name: 'Country / jurisdiction' })).toHaveValue(/France/);
+  await dialog.getByRole('combobox', { name: 'Country / jurisdiction' }).fill('Portugal');
+  await page.getByRole('option', { name: 'Portugal', exact: true }).click();
   await dialog.getByLabel('Location or note').fill('Porto');
+  await expect(dialog.getByLabel('Quantity', { exact: true })).toHaveValue('1');
   await dialog.getByRole('combobox', { name: 'Currency', exact: true }).fill('EUR');
   await page.getByRole('option', { name: /^EUR ·/ }).click();
-  await dialog.getByLabel('Total value (EUR)', { exact: true }).fill('120000');
+  await dialog.getByLabel('Unit price (EUR)', { exact: true }).fill('120000');
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   const studio = page.getByRole('list', { name: 'Other assets' }).getByRole('button', { name: /Studio/ });
   await expect(studio).toContainText('120,000.00 EUR');
@@ -78,13 +86,21 @@ test('other assets keep their location and original valuation when created and e
   await expect(page.getByText('Daily spending')).toHaveCount(0);
   await studio.click();
   await dialog.getByRole('button', { name: 'Edit position' }).click();
-  await dialog.getByLabel('Total value (EUR)', { exact: true }).fill('125000');
+  await dialog.getByLabel('Unit price (EUR)', { exact: true }).fill('125000');
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog).toBeHidden();
   await page.reload();
   await expect(studio).toContainText('125,000.00 EUR');
   await expect(studio).toContainText('Porto');
-  await page.getByRole('link', { name: 'Assets', exact: true }).click();
+  await expect(studio).toContainText('Portugal');
+  await page.getByRole('link', { name: 'All assets', exact: true }).click();
+  await openAssetFilters(page);
+  const countries = page.getByRole('combobox', { name: 'Country / jurisdiction' });
+  await countries.fill('Portugal');
+  await page.getByRole('option', { name: 'Portugal', exact: true }).click();
+  await countries.press('Escape');
+  await expect(page.getByText('Daily spending', { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/country=PT/);
   await expect(page.getByRole('button', { name: /^Studio/ }).filter({ visible: true })).toHaveCount(1);
 });
 

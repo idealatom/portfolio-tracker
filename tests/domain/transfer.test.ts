@@ -33,6 +33,21 @@ function compactSnapshot(): Snapshot {
 const header = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note';
 
 describe('JSON transfer', () => {
+  it('preserves account and asset jurisdictions in backups and explicit asset countries in CSV', () => {
+    const data = portfolio();
+    data.accounts[0].countryCode = 'FR';
+    data.positions[0].countryCode = 'PT';
+    const restored = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    expect(restored.issues).toEqual([]);
+    expect(restored.data?.accounts[0].countryCode).toBe('FR');
+    expect(restored.data?.positions[0].countryCode).toBe('PT');
+    const csv = parsePositionCsv(positionsToCsv(data), data);
+    expect(csv.issues).toEqual([]);
+    expect(csv.positions[0].countryCode).toBe('PT');
+    data.positions[0].countryCode = 'XX';
+    expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).issues.some(issue => issue.path.endsWith('countryCode'))).toBe(true);
+  });
+
   it('round-trips clock preferences and still accepts backups without them', () => {
     const data = portfolio();
     data.settings.timeFormat = '12h';

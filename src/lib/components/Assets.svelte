@@ -9,6 +9,7 @@
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
   import ActionIcon from './ActionIcon.svelte';
+  import { countries, countryName } from '#lib/domain/countries.ts';
   import AssetIcon from './AssetIcon.svelte';
   import EntityIcon from './EntityIcon.svelte';
   import SearchSelect from './SearchSelect.svelte';
@@ -98,6 +99,7 @@
     const symbol = instrument?.symbol ?? (position.kind === 'defi' ? '' : position.currency);
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
     const account = accountsById.get(position.accountId);
+    const country = position.countryCode ?? account?.countryCode;
     const trend = position.closed ? undefined : trends?.get(position.id);
     const assetClass = classOf(position);
     const valueUsd = position.closed ? '0' : value?.valueUsd;
@@ -105,11 +107,11 @@
     const staleAbout = !position.closed && value?.valueUsd != null && value.stale ? staleSubject(value, position) : null;
     return {
       position, instrument, value, valueUsd, share: shareOf(valueUsd, position.direction === 'liability')?.toFixed() ?? null,
-      quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, trend,
+      quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, country, trend,
       change: trend?.change?.percent ?? null,
       investment: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, quotes).investment : undefined,
       availability: positionAvailability(position, account, clock.now),
-      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' || position.source === 'binance' ? position.pool : '', category === 'deposits' ? 'Deposit' : classLabels[assetClass]].filter(Boolean).join(' · '),
+      subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' || position.source === 'binance' ? position.pool : '', category === 'deposits' ? 'Deposit' : classLabels[assetClass], countryName(country)].filter(Boolean).join(' · '),
       status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : staleAbout === 'value' ? staleLabel(value, position) : '',
       stale: value && (staleAbout === 'price' || staleAbout === 'amount') ? { on: staleAbout === 'price' ? 'price' as const : 'quantity' as const, label: staleLabel(value, position), reason: attentionReason(value, position) } : null,
       group: view.grouping === 'none' || compact ? null : groupFor(position),
@@ -128,6 +130,7 @@
       && (!view.types.length || view.types.includes(row.assetClass))
       && (!view.availabilities.length || !position.closed && !row.account?.archived && view.availabilities.includes(row.availability))
       && (!view.selectedNetworks.length || row.chainId !== null && view.selectedNetworks.includes(row.chainId))
+      && (!view.jurisdictions.length || view.jurisdictions.includes(row.country ?? 'unspecified'))
       && (!view.selectedProtocols.length || position.protocol !== null && view.selectedProtocols.includes(position.protocol))
       && (!view.hideSmall || amount == null || new Decimal(amount).abs().gte(1))
       && matchesQuality && `${row.name} ${instrument?.symbol ?? ''} ${position.protocol ?? ''}`.toLowerCase().includes(view.search.toLowerCase().trim());
@@ -166,6 +169,10 @@
   let rows = $derived(compact ? sortedRows.slice(0, limit) : sortedRows);
   let largestShare = $derived(Math.max(1e-9, ...rows.map(row => row.valueUsd != null && row.position.direction === 'asset' && Number(valuation.assetsUsd) > 0 ? Number(row.valueUsd) / Number(valuation.assetsUsd) * 100 : 0)));
   let scopedRows = $derived(allRows.filter(row => !accountId || row.position.accountId === accountId));
+  let countryOptions = $derived.by(() => {
+    const used = new Set(scopedRows.map(row => row.country));
+    return [...countries.filter(country => used.has(country.value)), { value: 'unspecified', label: 'Unspecified' }];
+  });
   let networks = $derived([...new Set(scopedRows.map((row) => row.chainId).filter((id): id is string => !!id))]
     .map((id) => ({ value: id, label: chainById(id)?.name ?? `Chain ${id}`, chainId: id })));
   let protocols = $derived([...new Set(scopedRows.map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
@@ -344,6 +351,7 @@
     <div class="asset-filter-fields">
       <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
       {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
+      <SearchSelect label="Country / jurisdiction" hideLabel bind:value={view.jurisdictions} placeholder="All countries" options={countryOptions} />
       <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={[{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }]} />
       <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
       {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}

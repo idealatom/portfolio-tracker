@@ -26,7 +26,6 @@
   const navigation = [
     { id: 'overview', label: 'Overview', href: '/', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
     { id: 'assets', label: 'Assets', href: '/assets', icon: 'M4 21V11h4v10M10 21V3h4v18M16 21V7h4v14' },
-    { id: 'other-assets', label: 'Other assets', href: '/other-assets', icon: 'M3 11l9-8 9 8M5 10v11h14V10M10 21v-7h4v7' },
     { id: 'accounts', label: 'Accounts', href: '/accounts', icon: 'M3 7h18v14H3zM3 7l9-4 9 4M7 11v6M12 11v6M17 11v6' },
     { id: 'settings', label: 'Settings', href: '/settings', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' }
   ];
@@ -38,7 +37,7 @@
   let selectedAccount = $state<Account | undefined>();
   let selectedPosition = $state<Position | undefined>();
   let offline = $derived(!portfolio.online);
-  let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
+  let active = $derived(navigation.find((item) => item.id === (section === 'other-assets' ? 'assets' : section)) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
   /** The account a delete confirmation asks about; it opens over the list or over the account's card. */
@@ -67,7 +66,7 @@
   function addAsset() {
     if (!portfolio.data?.accounts.some((account) => !account.archived && account.source === 'manual')) {
       toasts.info('Add a manual account before adding your first asset.');
-      addAccount(active.id === 'other-assets' ? 'other' : 'bank');
+      addAccount(section === 'other-assets' ? 'other' : 'bank');
       return;
     }
     if (modal !== 'account_detail') selectedAccount = undefined;
@@ -143,19 +142,25 @@
               <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
               <button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button>
             </div>
-          {:else if active.id === 'assets' || active.id === 'other-assets'}
+          {:else if active.id === 'assets'}
             <div class="inline-actions"><button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button></div>
           {/if}
         </div>
+        {#if active.id === 'assets'}
+          <nav class="asset-tabs" aria-label="Asset views">
+            <a href="/assets" aria-current={section === 'assets' ? 'page' : undefined}>All assets</a>
+            <a href="/other-assets" aria-current={section === 'other-assets' ? 'page' : undefined}>Property &amp; other assets</a>
+          </nav>
+        {/if}
         {#if portfolio.demo}<div class="demo-banner"><strong>Demo workspace</strong> Changes stay in this browser. Run the server with a database to keep a portfolio.</div>{/if}
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
             <Overview data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={() => addAccount()} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
 
-          {:else if active.id === 'assets'}
+          {:else if section === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} />
-          {:else if active.id === 'other-assets'}
+          {:else if section === 'other-assets'}
             <OtherAssets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} />
           {:else if active.id === 'accounts'}
             <Accounts data={portfolio.data} valuation={portfolio.valuation} rows={accountRows} busy={portfolio.busy || offline} syncing={syncingAccount}
@@ -181,7 +186,7 @@
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
-      {#snippet children(close)}<AssetForm startWithOther={active.id === 'other-assets' && !selectedAccount} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}<AssetForm startWithOther={section === 'other-assets' && !selectedAccount} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}

@@ -16,7 +16,7 @@ const schemas: Record<string, Record<string, string>> = {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
     bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id',
-    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
+    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', countryCode: '~?text', websiteUrl: '~?url'
   },
   instruments: {
     id: 'id', assetType: assetTypes, name: 'id', symbol: 'text', currency: 'currency', quoteUnitFactor: 'decimal',
@@ -29,7 +29,7 @@ const schemas: Record<string, Record<string, string>> = {
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
-    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', websiteUrl: '~?url',
+    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', countryCode: '~?text', websiteUrl: '~?url',
     sourceValueUsd: '~decimal'
   },
   quotes: {
@@ -278,7 +278,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
   return { ...portfolio, quotes: [] };
 }
 
-export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction'];
+export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction', 'country_code'];
 export const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
 
 export function positionsToCsv(data: PortfolioData): string {
@@ -288,7 +288,7 @@ export function positionsToCsv(data: PortfolioData): string {
     return [account?.name, account?.kind, position.assetType, position.instrumentId, instrument?.symbol, instrument?.exchange,
       position.currency, position.quantity, position.valuationMode, position.manualUnitPrice, position.manualTotalValue,
       position.direction, instrument?.chainId ?? position.chainId, instrument?.contractAddress, position.protocol, position.observedAt, position.note,
-      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction];
+      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction, position.countryCode];
   });
   return [csvColumns, ...rows].map((row) => row.map((value, index) => {
     let text = value ?? '';
@@ -383,7 +383,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
       valuationMode: item.valuation_mode as Position['valuationMode'], currency: item.currency, manualUnitPrice: item.unit_price || null,
       manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null,
       observedAt, priceObservedAt: item.unit_price ? observedAt : null, note: item.note, unlockAt: item.unlock_at || null,
-      withdrawalRestriction: item.withdrawal_restriction || '',
+      countryCode: item.country_code?.trim().toUpperCase() || null, withdrawalRestriction: item.withdrawal_restriction || '',
       ...(item.locked ? { locked: item.locked === 'true' } : {}),
       ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
       ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),

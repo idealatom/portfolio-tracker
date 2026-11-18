@@ -125,6 +125,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .brand-dot{color:#79b7a2;margin-left:-8px}
 .sidebar nav{display:flex;flex-direction:column;gap:4px;margin-top:44px}
 .sidebar nav a{min-height:44px;display:flex;align-items:center;gap:14px;font-size:13px;color:#a7b9c0;padding:11px 14px;border-radius:6px}
+.asset-tabs{display:flex;flex-wrap:wrap;gap:4px 16px;border-bottom:1px solid var(--line);margin:0 0 20px}
+.asset-tabs a{display:inline-flex;align-items:center;min-height:44px;padding:4px 2px;border-bottom:2px solid transparent;color:var(--muted);font-weight:550}
+.asset-tabs a[aria-current=page]{border-color:var(--accent);color:var(--accent-dark)}
+.sidebar nav a span{text-align:center}
 .sidebar nav a svg{width:21px;height:21px;flex-shrink:0}
 .sidebar nav a:hover{background:#1b3740;color:#fff}
 .sidebar nav a.active{background:#23433f;color:#cfede1;font-weight:550}

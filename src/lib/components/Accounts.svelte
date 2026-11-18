@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
   import { DropdownMenu } from 'bits-ui';
+  import { countryName } from '#lib/domain/countries.ts';
   import AccountName from './AccountName.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import RelativeTime from './RelativeTime.svelte';
@@ -162,7 +163,7 @@
             <tr class="account-row" class:archived={account.archived} onclick={(event) => openRow(event, account)}>
               <td class="name-cell">
                 <button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button>
-                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}{#if key}{' · '}<span class="account-key monospace" title={key.full}>{key.short}</span><CopyButton value={key.full} label={`Copy ${key.label.toLowerCase()} of ${account.name}`} notice={`${key.label} copied.`} size={13} />{/if}{#if assetCount(row) !== null}<span class="phone-count">{` · ${assetsLabel(assetCount(row)!)}`}</span>{/if}</small>
+                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}{account.countryCode ? ` · ${countryName(account.countryCode)}` : ''}{#if key}{' · '}<span class="account-key monospace" title={key.full}>{key.short}</span><CopyButton value={key.full} label={`Copy ${key.label.toLowerCase()} of ${account.name}`} notice={`${key.label} copied.`} size={13} />{/if}{#if assetCount(row) !== null}<span class="phone-count">{` · ${assetsLabel(assetCount(row)!)}`}</span>{/if}</small>
                 {#if row.sameNames.length}<small class="account-meta warning">Possible duplicate name</small>{/if}
               </td>
               <td class="assets-cell" title={assetCount(row) === null ? 'One net value, without a breakdown into assets' : assetsLabel(assetCount(row)!)}>{assetCount(row) ?? '—'}</td>
