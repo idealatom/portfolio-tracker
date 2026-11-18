@@ -4,6 +4,7 @@ import { currencies } from '../catalog.ts';
 import { canSyncWallet, createSnapshot, debankObservationStale, Decimal, isYahooListing, walletsOutsideSyncLimit } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
 import type { Rpc, ServerConfig, StoredPortfolio } from './api.ts';
+import { NO_HISTORY } from './database.ts';
 import { fetchDeBank, fetchFx, SourceError } from './sources.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-errors.ts';
@@ -70,7 +71,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     } catch (error) { errors.push({ source: 'history', code: error instanceof RequestError ? error.code : 'history_unavailable' }); }
   };
   try {
-    const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
+    const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...NO_HISTORY });
     const requested = options.accountId ? initial.accounts.find(account => account.id === options.accountId && !account.archived) : undefined;
     if (options.accountId && !requested) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
     if (requested?.syncPaused) throw new RequestError('SYNC_PAUSED', refreshProblemMessage({ source: 'debank', code: 'sync_paused' }), 409);

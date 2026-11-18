@@ -481,6 +481,30 @@ test('JSON backup restores into a separate empty browser session', async ({ page
   expect(await savedValues(fresh)).toContain(987.65);
 });
 
+test('replacing a file during preview requires previewing the newly selected file', async ({ page }) => {
+  await page.goto('/settings');
+  const picker = page.getByLabel('JSON backup or CSV positions');
+  const preview = page.getByRole('button', { name: 'Preview import', exact: true });
+  await picker.setInputFiles({ name: 'first.csv', mimeType: 'text/csv', buffer: Buffer.from('old_column') });
+  await picker.evaluate(input => {
+    const file = (input as HTMLInputElement).files![0];
+    const read = file.text.bind(file);
+    file.text = () => new Promise(resolve => window.addEventListener('finish-file-read', () => resolve(read()), { once: true }));
+  });
+  await preview.click();
+  await expect(preview).toBeDisabled();
+  await picker.setInputFiles({ name: 'second.csv', mimeType: 'text/csv', buffer: Buffer.from('new_column') });
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-file-read')));
+  await expect(preview).toBeEnabled();
+  await expect(page.getByRole('heading', { name: 'Import preview' })).toHaveCount(0);
+  await preview.click();
+  await expect(page.getByText(/Unknown column: new_column/)).toBeVisible();
+  const timezone = page.getByRole('combobox', { name: 'Timezone for dates without an offset' });
+  await timezone.fill('Bangkok');
+  await page.getByRole('option', { name: /Asia\/Bangkok/ }).click();
+  await expect(page.getByRole('heading', { name: 'Import preview' })).toHaveCount(0);
+});
+
 test('CSV duplicate preview requires selecting rows and appends only selected positions', async ({ page }, testInfo) => {
   await addAccount(page);
   await addCash(page, 'Cash for CSV', '50');

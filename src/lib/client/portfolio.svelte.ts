@@ -14,6 +14,10 @@ const API = '/api';
 const demo = browser && environment.PUBLIC_DEMO_MODE === 'true' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const demoOwner = '00000000-0000-4000-8000-000000000001';
 type RefreshError = { source: string; code: string; accountId?: string; retryAfter?: string };
+type PendingImport = { version: number; canConfirm: boolean; warning?: string } & (
+  | ({ format: 'csv'; csv: string; timezone?: string } & ReturnType<typeof parsePositionCsv>)
+  | { format: 'json'; backup: unknown; counts: Pick<ReturnType<typeof previewImport>, 'accounts' | 'positions' | 'snapshots'>; issues: ReturnType<typeof previewImport>['issues'] }
+);
 /** How long one change-column history serves every view before the next view loads it again. */
 const POSITION_HISTORY_TTL = 10 * 60_000;
 export type AgentToken = { id: string; name: string; hint: string; access: 'read' | 'write'; createdAt: string; lastUsedAt: string | null };
@@ -40,7 +44,9 @@ export const portfolio = new class {
   busy = $state(false);
   error = $state('');
   online = $state(true);
-  importPreview = $state<any>(null);
+  private pendingImport = $state.raw<File | PendingImport | null>(null);
+  get importPreview() { return this.pendingImport && 'format' in this.pendingImport ? this.pendingImport : null; }
+  resetImport() { this.pendingImport = null; }
   lastExportAt = $state<string | null>(null);
   systemStatus = $state<Record<string, unknown> | null>(null);
   agentTokens = $state<AgentToken[] | null>(null);
@@ -57,10 +63,6 @@ export const portfolio = new class {
   private startHistory: { from: number; to: number; snapshots: Promise<Snapshot[]> } | null = null;
   private epoch = 0;
   private started = false;
-  private importBackup: unknown = null;
-  private importingVersion = 0;
-  private importCsv: string | null = null;
-  private importTimezone: string | undefined;
   private positionHistory: { days: number; loadedAt: number; epoch: number; result: Promise<PositionHistory> } | null = null;
   /** Share the valuation across views until portfolio data or the minute clock changes. */
   private currentValuation = $derived(this.data ? evaluatePortfolio(this.data, clock.now) : null);
@@ -121,9 +123,15 @@ export const portfolio = new class {
   async init({ chart = false }: { chart?: boolean } = {}) {
     if (!browser || this.started) return;
     this.started = true;
-    this.online = navigator.onLine;
-    window.addEventListener('online', () => { this.online = true; void this.load(); });
-    window.addEventListener('offline', () => { this.online = false; });
+    const updateConnection = () => {
+      const wasOffline = !this.online;
+      this.online = navigator.onLine;
+      if (!this.online) toasts.warning('Saved data is shown. Edits can’t be saved until the connection returns.', { key: 'offline', title: 'No connection', duration: 0 });
+      else if (wasOffline) { toasts.resolve('offline'); toasts.success('Connection restored.', { key: 'offline' }); void this.load(); }
+    };
+    updateConnection();
+    window.addEventListener('online', updateConnection);
+    window.addEventListener('offline', updateConnection);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.load(); });
     window.setInterval(() => { if (!document.hidden && this.online && !this.busy) void this.load(); }, 30_000);
     try {
@@ -271,12 +279,10 @@ export const portfolio = new class {
     this.profile = null;
     this.debank = null;
     this.signedIn = false;
-    this.importPreview = null;
-    this.importBackup = null;
+    this.resetImport();
     this.lastExportAt = null;
     this.systemStatus = null;
     this.agentTokens = null;
-    this.importCsv = null;
     this.refreshRuns = [];
     this.version = 0;
     this.tag = null;
@@ -295,19 +301,26 @@ export const portfolio = new class {
     this.clear();
   }
 
+  private async applyEdit(action: string, payload: Record<string, unknown>) {
+    const idempotencyKey = crypto.randomUUID();
+    if (!this.demo) {
+      this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey }));
+      return;
+    }
+    const epoch = this.epoch;
+    const { applyMutation } = await import('#lib/shared/operations.ts');
+    this.checkSession(epoch);
+    if (!this.data) throw new Error('Sign in to continue.');
+    const now = new Date().toISOString();
+    const { state, reason } = applyMutation($state.snapshot(this.data), action, payload, demoOwner, now, this.debank);
+    state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey, previous: state.snapshots.at(-1) }));
+    this.accept({ state, version: this.version + 1 });
+  }
+
   async mutate(action: string, payload: Record<string, unknown> = {}) {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Changes have not been saved.');
-      if (this.demo) {
-        if (!this.data) throw new Error('Sign in to continue.');
-        const { applyMutation } = await import('#lib/shared/operations.ts');
-        const now = new Date().toISOString();
-        const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data)), action, payload, demoOwner, now, this.debank);
-        state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey: crypto.randomUUID(), previous: state.snapshots.at(-1) }));
-        this.accept({ state, version: this.version + 1 });
-      } else {
-        this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
-      }
+      await this.applyEdit(action, payload);
     });
   }
 
@@ -364,57 +377,44 @@ export const portfolio = new class {
 
   previewImport(file: File, timezone?: string) {
     return this.run(async () => {
-      this.importBackup = null;
-      this.importPreview = null;
-      this.importCsv = null;
-      this.importTimezone = timezone;
+      this.pendingImport = file;
       if (file.size > 64 * 1024 * 1024) throw new Error('Backup exceeds the 64 MiB import limit.');
       const epoch = this.epoch;
       const text = await file.text();
       this.checkSession(epoch);
+      if (this.pendingImport !== file) return;
+      const version = this.version;
+      let pending: PendingImport;
       if (file.name.toLowerCase().endsWith('.csv')) {
         if (!this.data) throw new Error('Load your portfolio before importing.');
-        this.importCsv = text;
-        this.importingVersion = this.version;
-        const result = this.demo ? parsePositionCsv(text, this.data, timezone) : (await this.request('preview_csv', { csv: text, timezone })).preview;
-        this.importPreview = { ...result, format: 'csv', errors: result.issues, canConfirm: !result.issues?.length && result.positions?.length > 0, warnings: result.duplicates?.length ? ['Some rows may duplicate existing positions. Select only the rows you want to add.'] : [] };
-        return;
+        const result: ReturnType<typeof parsePositionCsv> = this.demo ? parsePositionCsv(text, this.data, timezone) : (await this.request('preview_csv', { csv: text, timezone })).preview;
+        pending = { ...result, format: 'csv', csv: text, timezone, version, canConfirm: !result.issues.length && result.positions.length > 0, warning: result.duplicates.length ? 'Some rows may duplicate existing positions. Select only the rows you want to add.' : undefined };
+      } else {
+        let backup: unknown;
+        try { backup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
+        const { issues, accounts, positions, snapshots, valid, canRestore } = this.demo ? { ...previewImport(backup), canRestore: this.demoCanRestore }
+          : (await this.request('preview_import', { backup })).preview;
+        pending = { format: 'json', backup, version, issues, counts: { accounts, positions, snapshots }, canConfirm: valid && canRestore, warning: canRestore ? undefined : 'A backup can only be restored into an empty portfolio. This one holds accounts or history.' };
       }
-      try { this.importBackup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
-      this.importingVersion = this.version;
-      const preview = this.demo ? { ...previewImport(this.importBackup), canRestore: this.demoCanRestore }
-        : (await this.request('preview_import', { backup: this.importBackup })).preview;
-      this.importPreview = { format: 'json', errors: preview.issues, counts: { accounts: preview.accounts, positions: preview.positions, snapshots: preview.snapshots }, canConfirm: preview.valid && preview.canRestore, warnings: preview.canRestore ? [] : ['A backup can only be restored into an empty portfolio. This one holds accounts or history.'] };
+      if (this.pendingImport === file) this.pendingImport = pending;
     });
   }
 
   confirmImport(selectedRows?: string[]) {
     return this.run(async () => {
-      if (!this.importPreview?.canConfirm || (!this.importBackup && !this.importCsv)) throw new Error('Preview and validate an import first.');
-      if (this.importingVersion !== this.version) throw new Error('Your portfolio changed. Preview the import again.');
-      if (this.importCsv) {
-        const payload = { csv: this.importCsv, selectedRows: selectedRows ?? [], timezone: this.importTimezone, expectedVersion: this.importingVersion, idempotencyKey: crypto.randomUUID() };
-        if (this.demo) {
-          const { applyMutation } = await import('#lib/shared/operations.ts');
-          const now = new Date().toISOString();
-          const { state, reason } = applyMutation(structuredClone($state.snapshot(this.data!)), 'import_csv', payload, demoOwner, now);
-          state.snapshots.push(createSnapshot(state, { id: crypto.randomUUID(), ownerId: demoOwner, reason, timestamp: now, idempotencyKey: payload.idempotencyKey, previous: state.snapshots.at(-1) }));
-          this.accept({ state, version: this.version + 1 });
-        } else this.accept(await this.request('import_csv', payload));
-        this.importCsv = null;
-        this.importPreview = null;
-        toasts.success('Import completed.');
-        return;
-      }
-      if (this.demo) {
+      const pending = this.importPreview;
+      if (!pending?.canConfirm) throw new Error('Preview and validate an import first.');
+      if (pending.version !== this.version) throw new Error('Your portfolio changed. Preview the import again.');
+      if (pending.format === 'csv') {
+        await this.applyEdit('import_csv', { csv: pending.csv, timezone: pending.timezone, selectedRows: selectedRows ?? [] });
+      } else if (this.demo) {
         if (!this.demoCanRestore) throw new Error('Restore is available only for an empty portfolio.');
-        const result = validateImport(this.importBackup);
+        const result = validateImport(pending.backup);
         if (!result.data || result.issues.length) throw new Error('The backup is not valid.');
         const state = remapImport(result.data, demoOwner, () => crypto.randomUUID());
         this.accept({ state, version: this.version + 1 });
-      } else this.accept(await this.request('import_json', { backup: this.importBackup, expectedVersion: this.importingVersion, idempotencyKey: crypto.randomUUID() }));
-      this.importBackup = null;
-      this.importPreview = null;
+      } else this.accept(await this.request('import_json', { backup: pending.backup, expectedVersion: pending.version, idempotencyKey: crypto.randomUUID() }));
+      this.resetImport();
       toasts.success('Import completed.');
     });
   }

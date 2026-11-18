@@ -13,6 +13,9 @@ export interface SqlSession extends SqlClient {
 /** Calls one of the database's functions by name with named arguments. Failures carry PostgreSQL's message and code. */
 export type Database = <T = unknown>(name: string, params?: Record<string, unknown>) => Promise<T>;
 
+/** A history range no snapshot falls in, for reads that need only the current state. */
+export const NO_HISTORY = { p_history_from: 'infinity', p_history_to: '-infinity' };
+
 /** Prevents two servers that start together from applying the same migration. */
 const MIGRATION_LOCK = 1831772309;
 
@@ -55,8 +58,8 @@ export async function migrate(session: SqlSession, directory: string): Promise<s
 type Signature = Map<string, string>;
 
 /**
- * Calls the schema's functions as `select public.name(arg => $1::type, …)`. Argument types come from the catalog, read
- * once, so a JSON value is sent as JSON and an array as an array without each call site saying which it is.
+ * Calls the schema's functions as `select public.name(arg => $1::type, …)`. Startup migrations run before the
+ * catalog is read and cached. Argument types let callers send JSON and arrays without declaring their SQL types.
  */
 export function createDatabase(client: SqlClient): Database {
   let signatures: Promise<Map<string, Signature>> | null = null;
@@ -68,13 +71,8 @@ export function createDatabase(client: SqlClient): Database {
     return new Map(rows.map(row => [row.name, new Map((row.arguments ?? []).map((argument, index) => [argument, row.types?.[index] ?? 'text']))]));
   };
   return async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
-    let signature = (await (signatures ??= load().catch(error => { signatures = null; throw error; }))).get(name);
-    if (!signature) {
-      // A function added by a migration after the first call.
-      signatures = null;
-      signature = (await (signatures = load())).get(name);
-      if (!signature) throw new Error(`Unknown database function: ${name}`);
-    }
+    const signature = (await (signatures ??= load().catch(error => { signatures = null; throw error; }))).get(name);
+    if (!signature) throw new Error(`Unknown database function: ${name}`);
     const keys = Object.keys(params).filter(key => params[key] !== undefined);
     const values = keys.map(key => {
       const type = signature.get(key);

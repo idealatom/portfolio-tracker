@@ -20,17 +20,21 @@ describe('one persisted refresh coordinator', () => {
 
   it('records a carry-only daily snapshot without confirming old manual values', async () => {
     const saved = state();
-    const writes: { name: string; params: Record<string, unknown> }[] = [];
+    const calls: { name: string; params: Record<string, unknown> }[] = [];
     const rpc: Rpc = async <T>(name: string, params: Record<string, unknown> = {}) => {
+      calls.push({ name, params });
       if (name === 'get_portfolio') return saved as T;
       if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', version: 1, cursor: 0 } as T;
       if (name === 'claim_quote_refresh') return false as T;
-      writes.push({ name, params });
       return {} as T;
     };
     const result = await runRefresh(owner, 'cron', { dailyDue: true }, rpc, config, async () => { throw new Error('unexpected provider call'); });
     expect(result.status).toBe('complete');
-    const snapshot = writes.find((entry) => entry.name === 'commit_portfolio')?.params.p_snapshot;
+    expect(calls.filter((entry) => entry.name === 'get_portfolio').map((entry) => entry.params)).toEqual([
+      { p_owner_id: owner, p_history_from: 'infinity', p_history_to: '-infinity' },
+      { p_owner_id: owner }
+    ]);
+    const snapshot = calls.find((entry) => entry.name === 'commit_portfolio')?.params.p_snapshot;
     expect(snapshot).toMatchObject({ reason: 'daily', carryOnly: true });
     expect(saved.observations).toHaveLength(0);
   });

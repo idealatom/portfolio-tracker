@@ -31,7 +31,7 @@
   let editingPosition = $state<Position | undefined>();
   let selectedAccount = $state<Account | undefined>();
   let selectedPosition = $state<Position | undefined>();
-  let offline = $state(false);
+  let offline = $derived(!portfolio.online);
   let active = $derived(navigation.find((item) => item.id === section) ?? navigation[0]);
   let currentPosition = $derived(portfolio.data?.positions.find((position) => position.id === selectedPosition?.id));
   let currentAccount = $derived(portfolio.data?.accounts.find((account) => account.id === selectedAccount?.id));
@@ -47,19 +47,7 @@
   // History now lives on the overview chart; old links still land there.
   $effect(() => { if (section === 'history') void goto('/', { replaceState: true }); });
 
-  onMount(() => {
-    const update = () => {
-      const wasOffline = offline;
-      offline = !navigator.onLine;
-      if (offline) toasts.warning('Saved data is shown. Edits can’t be saved until the connection returns.', { key: 'offline', title: 'No connection', duration: 0 });
-      else if (wasOffline) { toasts.resolve('offline'); toasts.success('Connection restored.', { key: 'offline' }); }
-    };
-    update();
-    window.addEventListener('online', update);
-    window.addEventListener('offline', update);
-    portfolio.init({ chart: section === 'overview' });
-    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
-  });
+  onMount(() => { void portfolio.init({ chart: section === 'overview' }); });
 
   function addAccount(kind: Account['kind'] = 'bank') { editingAccount = undefined; newAccountKind = kind; selectedAccount = undefined; selectedPosition = undefined; modal = 'account'; }
   function editAccount(account: Account | undefined) { editingAccount = account; modal = 'account'; }

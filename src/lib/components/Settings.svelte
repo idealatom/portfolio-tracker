@@ -24,7 +24,6 @@
     return { value: zone, label: `${zone.replaceAll('_', ' ')} (${offset === 'UTC' ? 'UTC+00:00' : offset})` };
   });
   let preview = $derived(portfolio.importPreview);
-  let previewCounts = $derived(preview?.counts ?? (preview?.data ? { accounts: preview.data.accounts.length, positions: preview.data.positions.length, snapshots: preview.data.snapshots.length } : null));
   let browserUsage = $derived(portfolio.systemStatus?.browser as Record<string, number | string> | undefined);
   let renderer = $derived(portfolio.systemStatus?.renderer as { name: 'chrome' | 'cloudflare'; dailyLimitSeconds: number | null } | null | undefined);
   let quotes = $derived(portfolio.data?.quotes ?? []);
@@ -41,7 +40,7 @@
     { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly · DefiLlama' : 'Not used' },
     { name: 'DeBank wallets', ready: syncEnabled > 0, status: walletSyncStatus }
   ]);
-  onMount(() => { void portfolio.loadSystemStatus(); });
+  onMount(() => { void portfolio.loadSystemStatus(); return () => portfolio.resetImport(); });
   // Between saves the controls show the stored preferences, so a failed save reverts and changes from other devices appear.
   $effect(() => {
     const settings = portfolio.data?.settings;
@@ -84,7 +83,8 @@
     confirmed = false; selectedRows = [];
     if (!importFile) return;
     await run(() => portfolio.previewImport(importFile!, importTimezone || undefined));
-    selectedRows = (portfolio.importPreview?.positions ?? []).filter((position: { id: string }) => !portfolio.importPreview?.duplicates?.includes(position.id)).map((position: { id: string }) => position.id);
+    const result = portfolio.importPreview;
+    if (result?.format === 'csv') selectedRows = result.positions.filter(position => !result.duplicates.includes(position.id)).map(position => position.id);
   }
 </script>
 
@@ -120,18 +120,18 @@
     </div>
     <div class="import-block">
       <h3>Import</h3>
-      <label>JSON backup or CSV positions<input type="file" accept=".json,.csv,application/json,text/csv" onchange={(event) => { importFile = event.currentTarget.files?.[0] ?? null; confirmed = false; portfolio.importPreview = null; }} /></label>
-      {#if importFile?.name.toLowerCase().endsWith('.csv')}<SearchSelect label="Timezone for dates without an offset" bind:value={importTimezone} options={[{ value: '', label: 'Use only dates with explicit offsets' }, ...timezoneOptions]} />{/if}
+      <label>JSON backup or CSV positions<input type="file" accept=".json,.csv,application/json,text/csv" onchange={(event) => { importFile = event.currentTarget.files?.[0] ?? null; portfolio.resetImport(); }} /></label>
+      {#if importFile?.name.toLowerCase().endsWith('.csv')}<SearchSelect label="Timezone for dates without an offset" bind:value={importTimezone} onchange={() => portfolio.resetImport()} options={[{ value: '', label: 'Use only dates with explicit offsets' }, ...timezoneOptions]} />{/if}
       <button class="button secondary" disabled={!importFile || portfolio.busy} onclick={previewImport}>Preview import</button>
       {#if preview}
         <div class="import-preview">
           <h3>Import preview</h3>
-          {#if previewCounts}<div class="preview-counts">{#each Object.entries(previewCounts) as [key, value]}<span><strong>{value}</strong> {key}</span>{/each}</div>{/if}
-          {#each preview.warnings ?? [] as warning}<p class="notice warning">{typeof warning === 'string' ? warning : warning.message}</p>{/each}
-          {#each preview.errors ?? preview.issues ?? [] as issue}<p class="form-error">{issue.row ? `Row ${issue.row}: ` : issue.path ? `${issue.path}: ` : ''}{issue.message ?? issue}</p>{/each}
-          {#if preview.positions}
+          {#if preview.format === 'json'}<div class="preview-counts">{#each Object.entries(preview.counts) as [key, value]}<span><strong>{value}</strong> {key}</span>{/each}</div>{/if}
+          {#if preview.warning}<p class="notice warning">{preview.warning}</p>{/if}
+          {#each preview.issues as issue}<p class="form-error">{issue.path ? `${issue.path}: ` : ''}{issue.message}</p>{/each}
+          {#if preview.format === 'csv'}
             <div class="table-scroll"><table><thead><tr><th>Select</th><th>Asset</th><th>Currency</th><th>Quantity / value</th><th>Review</th></tr></thead><tbody>
-              {#each preview.positions as position}<tr><td><label class="check-label"><input type="checkbox" aria-label={`Import ${position.name}`} value={position.id} bind:group={selectedRows} /><span class="sr-only">Import {position.name}</span></label></td><td>{position.name}</td><td>{position.currency}</td><td>{position.quantity ?? position.manualTotalValue}</td><td>{preview.duplicates?.includes(position.id) ? 'Potential duplicate' : 'New position'}</td></tr>{/each}
+              {#each preview.positions as position}<tr><td><label class="check-label"><input type="checkbox" aria-label={`Import ${position.name}`} value={position.id} bind:group={selectedRows} /><span class="sr-only">Import {position.name}</span></label></td><td>{position.name}</td><td>{position.currency}</td><td>{position.quantity ?? position.manualTotalValue}</td><td>{preview.duplicates.includes(position.id) ? 'Potential duplicate' : 'New position'}</td></tr>{/each}
             </tbody></table></div>
             <p class="muted">{selectedRows.length} rows selected. Existing positions stay unchanged.</p>
           {/if}

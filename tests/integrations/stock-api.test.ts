@@ -20,8 +20,12 @@ function harness(options: { signedIn?: boolean; providerStatus?: number; current
     }
     const name = url.pathname.split('/').at(-1)!;
     if (name === 'resolve_session') return Response.json(options.signedIn === false ? null : { ownerId: owner });
-    if (name === 'get_portfolio') return Response.json(current);
-    writes.push({ name, body: JSON.parse(String(init?.body)) });
+    const body = JSON.parse(String(init?.body));
+    if (name === 'get_portfolio') {
+      if (body.p_history_from !== 'infinity' || body.p_history_to !== '-infinity') return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
+      return Response.json(current);
+    }
+    writes.push({ name, body });
     return Response.json(null);
   });
   return { current, writes, providerCalls: () => providerCalls,

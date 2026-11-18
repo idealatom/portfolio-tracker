@@ -169,41 +169,38 @@ function openDevTools(socket: DevToolsSocket): Promise<DevTools> {
 
 /** Opens `url` in a fresh context, waits for it to load and go quiet, lets it settle, and returns what it shows. */
 async function readPage(devtools: DevTools, url: string, navigationMs: number, settleMs: number, signal: AbortSignal): Promise<{ html: string; url: string }> {
+  // The dedicated DevTools connection releases this context when it closes.
   const { browserContextId } = await devtools.send<{ browserContextId: string }>('Target.createBrowserContext', { disposeOnDetach: true });
-  try {
-    const { targetId } = await devtools.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank', browserContextId });
-    const { sessionId } = await devtools.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
-    const inFlight = new Set<unknown>();
-    let loaded = false;
-    devtools.on((event) => {
-      if (event.sessionId !== sessionId) return;
-      if (event.method === 'Network.requestWillBeSent') inFlight.add(event.params?.requestId);
-      else if (event.method === 'Network.loadingFinished' || event.method === 'Network.loadingFailed') inFlight.delete(event.params?.requestId);
-      else if (event.method === 'Page.loadEventFired') loaded = true;
-    });
-    await devtools.send('Page.enable', {}, sessionId);
-    await devtools.send('Network.enable', {}, sessionId);
-    // A headless browser names itself as one, and sites that expect visitors turn it away.
-    const { userAgent } = await devtools.send<{ userAgent: string }>('Browser.getVersion');
-    await devtools.send('Network.setUserAgentOverride', { userAgent: userAgent.replace('HeadlessChrome', 'Chrome') }, sessionId);
-    await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false }, sessionId);
-    const navigation = await devtools.send<{ errorText?: string }>('Page.navigate', { url }, sessionId);
-    if (navigation.errorText) throw new Error(`The page did not load: ${navigation.errorText}`);
-    // Loaded with at most two requests still open for half a second: what browsers' tooling calls network idle.
-    const deadline = Date.now() + navigationMs;
-    for (let quietSince: number | null = null; Date.now() < deadline;) {
-      if (loaded && inFlight.size <= 2) {
-        quietSince ??= Date.now();
-        if (Date.now() - quietSince >= 500) break;
-      } else quietSince = null;
-      await sleep(Math.min(100, navigationMs), undefined, { signal });
-    }
-    await sleep(settleMs, undefined, { signal });
-    const { result } = await devtools.send<{ result: { value?: string } }>('Runtime.evaluate', { expression: 'JSON.stringify({ html: document.documentElement.outerHTML, url: location.href })', returnByValue: true }, sessionId);
-    return JSON.parse(String(result.value)) as { html: string; url: string };
-  } finally {
-    await devtools.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+  const { targetId } = await devtools.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank', browserContextId });
+  const { sessionId } = await devtools.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
+  const inFlight = new Set<unknown>();
+  let loaded = false;
+  devtools.on((event) => {
+    if (event.sessionId !== sessionId) return;
+    if (event.method === 'Network.requestWillBeSent') inFlight.add(event.params?.requestId);
+    else if (event.method === 'Network.loadingFinished' || event.method === 'Network.loadingFailed') inFlight.delete(event.params?.requestId);
+    else if (event.method === 'Page.loadEventFired') loaded = true;
+  });
+  await devtools.send('Page.enable', {}, sessionId);
+  await devtools.send('Network.enable', {}, sessionId);
+  // A headless browser names itself as one, and sites that expect visitors turn it away.
+  const { userAgent } = await devtools.send<{ userAgent: string }>('Browser.getVersion');
+  await devtools.send('Network.setUserAgentOverride', { userAgent: userAgent.replace('HeadlessChrome', 'Chrome') }, sessionId);
+  await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false }, sessionId);
+  const navigation = await devtools.send<{ errorText?: string }>('Page.navigate', { url }, sessionId);
+  if (navigation.errorText) throw new Error(`The page did not load: ${navigation.errorText}`);
+  // Loaded with at most two requests still open for half a second: what browsers' tooling calls network idle.
+  const deadline = Date.now() + navigationMs;
+  for (let quietSince: number | null = null; Date.now() < deadline;) {
+    if (loaded && inFlight.size <= 2) {
+      quietSince ??= Date.now();
+      if (Date.now() - quietSince >= 500) break;
+    } else quietSince = null;
+    await sleep(Math.min(100, navigationMs), undefined, { signal });
   }
+  await sleep(settleMs, undefined, { signal });
+  const { result } = await devtools.send<{ result: { value?: string } }>('Runtime.evaluate', { expression: 'JSON.stringify({ html: document.documentElement.outerHTML, url: location.href })', returnByValue: true }, sessionId);
+  return JSON.parse(String(result.value)) as { html: string; url: string };
 }
 
 /**

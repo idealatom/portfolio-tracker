@@ -52,10 +52,11 @@ describe('the server\'s own Chrome', () => {
     expect(chrome.requests).toEqual(['http://10.0.0.5:9222/json/version']);
     expect(chrome.connections).toEqual(['ws://10.0.0.5:9222/devtools/browser/abc']);
     const sent = (method: string) => chrome.commands.find(command => command.method === method)!;
+    expect(sent('Target.createBrowserContext').params).toMatchObject({ disposeOnDetach: true });
     expect(sent('Target.createTarget').params).toMatchObject({ browserContextId: 'context' });
     expect(sent('Network.setUserAgentOverride').params.userAgent).toBe('Mozilla/5.0 (X11; Linux x86_64) Chrome/158.0.0.0 Safari/537.36');
     expect(sent('Page.navigate')).toMatchObject({ sessionId: 'session', params: { url: 'https://debank.com/profile/0xabc' } });
-    expect(chrome.commands.at(-1)).toMatchObject({ method: 'Target.disposeBrowserContext', params: { browserContextId: 'context' } });
+    expect(chrome.commands).not.toContainEqual(expect.objectContaining({ method: 'Target.disposeBrowserContext' }));
     expect(chrome.closed()).toBe(1);
     expect(chrome.renderer).toMatchObject({ name: 'chrome', dailyLimitSeconds: null, walletLimit: null });
   });
@@ -63,7 +64,6 @@ describe('the server\'s own Chrome', () => {
   it('reports a page that does not load or a browser that cannot be reached, and still cleans up', async () => {
     const failing = fakeChrome({ navigationError: 'net::ERR_NAME_NOT_RESOLVED' });
     expect(await failing.renderer.render('https://debank.com/profile/0xabc', { transport: failing.transport })).toMatchObject({ error: { kind: 'blocked', code: 'provider_unavailable' } });
-    expect(failing.commands.at(-1)!.method).toBe('Target.disposeBrowserContext');
     expect(failing.closed()).toBe(1);
     const unreachable = fakeChrome();
     expect(await unreachable.renderer.render('https://debank.com/profile/0xabc', { transport: async () => { throw new TypeError('connect ECONNREFUSED'); } })).toMatchObject({ error: { kind: 'blocked', code: 'provider_unavailable' } });

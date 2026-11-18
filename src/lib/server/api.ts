@@ -4,7 +4,7 @@ import type { PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { runRefresh } from './refresh.ts';
 import { readBoundedText } from './http.ts';
-import type { Database } from './database.ts';
+import { NO_HISTORY, type Database } from './database.ts';
 import type { PageRenderer } from './renderer.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
 import { SourceError } from './sources.ts';
@@ -39,8 +39,6 @@ const agentWrites = new Set(['stock_quote', 'refresh', 'save_account', 'archive_
 const MCP_PATH = /\/mcp(?:\/([^/]+))?\/?$/;
 const AGENT_TOKEN = /^ptk_[\da-f]{64}$/;
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
-/** A history range no snapshot falls in, for reads that need only the current state. */
-const NO_HISTORY = { p_history_from: 'infinity', p_history_to: '-infinity' };
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 const sha256 = async (value: string) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
 
@@ -97,7 +95,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
   const debank = config.renderer ? { walletLimit: config.renderer.walletLimit } : null;
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
   /** The portfolio with the snapshots in `range` and the latest refresh, read in parallel. */
-  const envelope = async (ownerId: string, range: Record<string, unknown> = {}) => {
+  const envelope = async (ownerId: string, range: Record<string, unknown>) => {
     const [stored, refresh] = await Promise.all([state(ownerId, range), rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId })]);
     const { version, ...data } = stored;
     return { state: data, version, profile: { id: ownerId }, refresh };
@@ -140,7 +138,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     if (action === 'stock_quote') {
       if (typeof input.symbol !== 'string') throw new RequestError('INVALID_REQUEST', 'Choose a stock ticker.');
       const fetched = await fetchStock(input.symbol, transport);
-      const result = stockQuoteForPortfolio(fetched, await state(ownerId));
+      const result = stockQuoteForPortfolio(fetched, await state(ownerId, NO_HISTORY));
       if (result.quote === fetched.quote) await rpc('store_quotes', { p_quotes: [result.quote], p_instruments: [result.instrument] });
       return result;
     }
@@ -153,8 +151,8 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       }
       if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
       if (input.historyDetails === true) range.p_history_details = true;
-      if (caller.kind === 'agent') return await envelope(ownerId, range);
       if (Object.keys(range).length) return await envelope(ownerId, range);
+      if (caller.kind === 'agent') return await envelope(ownerId, NO_HISTORY);
       // The app's start and its polls: a poll that already has this state gets only the refresh status.
       const reply = await appState(ownerId);
       return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
@@ -175,7 +173,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       return { ...response, refresh: { ...response.refresh, ...refresh, errors: refresh.errors ?? [] } };
     }
     if (action === 'export_csv') {
-      const data = await state(ownerId, { p_history_from: 'infinity', p_history_to: '-infinity' });
+      const data = await state(ownerId, NO_HISTORY);
       return { csv: positionsToCsv(data) };
     }
     if (action === 'export_json') {
@@ -203,7 +201,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     if (action === 'preview_csv') {
       if (typeof input.csv !== 'string') throw new RequestError('INVALID_REQUEST', 'CSV text is required.');
       if (input.timezone !== undefined && typeof input.timezone !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid time zone.');
-      return { preview: parsePositionCsv(input.csv, await state(ownerId), input.timezone as string | undefined) };
+      return { preview: parsePositionCsv(input.csv, await state(ownerId, NO_HISTORY), input.timezone as string | undefined) };
     }
     if (action === 'preview_import') return { preview: { ...previewImport(input.backup), canRestore: await rpc<boolean>('can_restore_portfolio', { p_owner_id: ownerId }) } };
     if (action === 'import_json') {
@@ -258,7 +256,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       const caller: Caller = { kind: 'agent', access: grant.access };
       const backend: AgentBackend = {
         portfolio: async (history) => {
-          const { version, ...data } = await state(grant.ownerId, history ? { p_history_from: history.from, p_history_to: history.to } : { p_history_from: 'infinity', p_history_to: '-infinity' });
+          const { version, ...data } = await state(grant.ownerId, history ? { p_history_from: history.from, p_history_to: history.to } : NO_HISTORY);
           return { state: data, version };
         },
         call: (input) => execute(grant.ownerId, input, caller)

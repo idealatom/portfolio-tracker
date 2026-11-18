@@ -1,5 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../../src/lib/server/database.ts';
 import { openTestDatabase } from './harness';
 
 const A = '00000000-0000-4000-8000-000000000001';
@@ -33,6 +34,21 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
   }, 30_000);
 
   afterAll(async () => { await db?.close(); });
+
+  it('retries a failed catalog read and reuses it for subsequent lookups', async () => {
+    let queries = 0;
+    const rpc = createDatabase({
+      query: (text, values) => {
+        if (++queries === 1) throw new Error('Connection lost');
+        return db.query(text, values);
+      }
+    });
+    await expect(rpc('get_portfolio', { p_owner_id: EMPTY })).rejects.toThrow('Connection lost');
+    await expect(rpc('get_portfolio', { p_owner_id: EMPTY })).resolves.toMatchObject({ snapshots: [] });
+    const queriesBeforeUnknown = queries;
+    await expect(rpc('missing_function')).rejects.toThrow('Unknown database function');
+    expect(queries).toBe(queriesBeforeUnknown);
+  });
 
   it('commits exact decimal data and snapshot atomically, with idempotent retry', async () => {
     const state = { accounts: [account()], positions: [position()] };

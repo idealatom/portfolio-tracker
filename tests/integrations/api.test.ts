@@ -335,13 +335,17 @@ describe('bounded portfolio export', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'DATABASE_ERROR' } });
   });
 
-  it('exports current CSV without loading snapshot history', async () => {
+  it('exports and previews CSV without loading snapshot history', async () => {
     const { call, writes } = harness(empty(), { rpc: (name, body) => {
       if (name === 'get_portfolio' && (body.p_history_from !== 'infinity' || body.p_history_to !== '-infinity')) return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
     } });
     const response = await call({ action: 'export_csv' });
     expect(response.status).toBe(200);
-    expect((await response.json()).csv).toContain('account_name');
+    const { csv } = await response.json();
+    expect(csv).toContain('account_name');
+    const preview = await call({ action: 'preview_csv', csv });
+    expect(preview.status).toBe(200);
+    expect(await preview.json()).toEqual({ preview: { positions: [], issues: [], duplicates: [] } });
     expect(writes).toHaveLength(0);
   });
 
