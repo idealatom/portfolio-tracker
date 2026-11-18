@@ -198,6 +198,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .filter-chip span{overflow-wrap:anywhere}
 .filter-chip:hover,.filter-chip:focus-visible{border-color:var(--accent);color:var(--accent-dark)}
 .filter-chip span:last-child{color:var(--muted);font-size:16px}
+.filter-chips .clear-all-filters{min-height:36px;white-space:nowrap}
 .filter-summary>.button{margin-left:auto}
 .advanced-controls{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-subtle)}
 .control-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}

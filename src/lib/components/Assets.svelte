@@ -212,7 +212,7 @@
       ...selections('Network', view.selectedNetworks, networks, next => view.selectedNetworks = next),
       ...selections('Protocol', view.selectedProtocols, protocols, next => view.selectedProtocols = next),
       ...selections('Availability', view.availabilities, availabilityOptions, next => view.availabilities = next),
-      ...selections('view.aluation', view.qualities, qualityOptions, next => view.qualities = next)
+      ...selections('Valuation', view.qualities, qualityOptions, next => view.qualities = next)
     ];
     if (accountId || view.types.length > 1) result.push(...selections('Class', view.types, typeOptions, next => view.types = next));
     if (view.grouping !== 'none') {
@@ -230,6 +230,15 @@
   let canAssignCountry = $derived(syncsUrl && !view.types.length && view.jurisdictions.length === 1 && view.jurisdictions[0] === 'unspecified');
   let activeFilters = $derived(view.filterCount - (accountId ? 0 : view.types.length));
   let canClear = $derived(!!view.search.trim() || activeFilters > 0);
+
+  function clearAll() {
+    view.clearFilters(!accountId && view.types.length === 1);
+    view.grouping = 'none';
+    view.sortColumn = 'valueUsd';
+    view.descending = true;
+    view.showClosed = false;
+    if (!view.hideSmall) view.setHideSmall(true);
+  }
 
   function setSort(column: SortColumn) {
     view.descending = !textSorts.includes(column);
@@ -395,6 +404,7 @@
                 <span>{chip.label}</span><span aria-hidden="true">×</span>
               </button>
             {/each}
+            {#if chips.length > 1}<button class="button text small clear-all-filters" type="button" onclick={clearAll}>Clear all</button>{/if}
           </div>
         {/if}
         {#if canAssignCountry}<AssignCountryButton {data} />{/if}

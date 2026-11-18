@@ -73,6 +73,22 @@ test('summarizes collapsed filters and removes one selection without changing th
   await expect(page.getByRole('link', { name: 'Crypto', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
+test('clears every active setting with one click and keeps the selected asset class', async ({ page }) => {
+  await page.goto('/assets?q=Zeta&class=crypto&country=unspecified&group=account&sort=name&order=asc&closed=1');
+  const clearAll = page.getByRole('button', { name: 'Clear all', exact: true });
+  await expect(clearAll).toBeVisible();
+  await clearAll.click();
+  await expect(page).toHaveURL(/\/assets\?class=crypto$/);
+  await expect(page.getByRole('link', { name: 'Crypto', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('searchbox', { name: 'Search assets' })).toHaveValue('');
+  await expect(page.getByRole('group', { name: 'Active filters and sorting' })).toHaveCount(0);
+  await expect(page.locator('.asset-group:visible, .mobile-asset-group:visible')).toHaveCount(0);
+
+  await page.goto('/assets?class=crypto&group=account');
+  await expect(page.getByRole('button', { name: 'Remove Group by · Account' })).toBeVisible();
+  await expect(clearAll).toHaveCount(0);
+});
+
 test('clears search and filters from an empty result while keeping the small-balance preference after reload', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toHaveCount(0);
   await openAssetFilters(page);
