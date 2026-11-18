@@ -13,7 +13,13 @@
   import DecimalInput from './DecimalInput.svelte';
   let { position, accountId, startWithOther = false, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; startWithOther?: boolean; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ position, ownerId, startWithOther, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
-  let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : newPosition({ id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, name: '', quantity: '', ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_total' } : {}), observedAt: new Date().toISOString(), version: 0 }));
+  let draft = $state<Position>(initial.position
+    ? structuredClone($state.snapshot(initial.position))
+    : newPosition({
+        id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId,
+        name: '', quantity: '', observedAt: new Date().toISOString(), version: 0,
+        ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_total' } : {})
+      }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
