@@ -41,6 +41,7 @@
   th:first-child, td:first-child { text-align: left; padding-left: 0; }
   td:not(:first-child) { white-space: nowrap; }
   .assign-action { margin-top: 4px; font-size: 13px; }
+  td a { display: inline-flex; align-items: center; gap: 7px; }
   td a:hover { text-decoration: underline; }
   td small { display: block; color: var(--muted); }
 </style>
