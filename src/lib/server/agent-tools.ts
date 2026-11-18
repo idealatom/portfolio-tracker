@@ -1,6 +1,6 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -194,11 +194,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
     fail(`This position is synced from ${provider} and cannot be edited.`);
   }
   const type = choice(args, 'type', POSITION_TYPES) ?? (existing ? positionType(existing) : fail('type is required to create a position.'));
-  const next: Position = existing ? structuredClone(existing) : {
-    id: crypto.randomUUID(), ownerId: '', accountId: '', instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: null,
-    valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: null,
-    observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0
-  };
+  const next: Position = existing ? structuredClone(existing) : newPosition({ id: crypto.randomUUID(), ownerId: '', accountId: '', name: '', observedAt: now, version: 0 });
   next.iconUrl = undefined;
   Object.assign(next, typeFields(type));
   const typeChanged = !!existing && type !== positionType(existing);
@@ -236,7 +232,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
     const privateId = next.privateInstrument?.id ?? crypto.randomUUID();
     next.privateInstrument = undefined;
     next.chainId = null;
-    const base = { id: privateId, assetType: next.assetType, quoteUnitFactor: '1', provider: null, providerId: null, exchange: null, isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
+    const base = { id: privateId, assetType: next.assetType };
     if (instrumentId !== undefined) {
       const shared = data.instruments.find(item => item.id === instrumentId && (type === 'crypto' ? item.assetType === 'crypto' : ['equity', 'fund'].includes(item.assetType)));
       if (!shared) fail('Unknown instrumentId. Use one returned by find_instruments.');
@@ -250,7 +246,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
         fallbackName = listed.name;
         if (currency === undefined && args.entryPrice === undefined) next.currency = listed.currency;
       } else if (symbol && exchange) {
-        next.privateInstrument = { ...base, name: name?.trim() || symbol, symbol, currency: currency ?? next.currency, exchange: exchange.toUpperCase() };
+        next.privateInstrument = newInstrument({ ...base, name: name?.trim() || symbol, symbol, currency: currency ?? next.currency, exchange: exchange.toUpperCase() });
         fallbackName = symbol;
       } else if (exchange) fail('exchange needs a symbol too.');
       else if (args.entryPrice === undefined || args.entryPrice === null) fail('Give a ticker symbol from find_instruments, or symbol plus exchange for an unlisted security.');
@@ -258,7 +254,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
       const known = coin ? popularCoins.find(item => item.id === coin) : undefined;
       if (coin) {
         if (!/^[a-z0-9-]+$/.test(coin)) fail('coin must be a CoinGecko coin id such as "bitcoin".');
-        next.privateInstrument = { ...base, name: name?.trim() || known?.name || coin, symbol: symbol ?? known?.symbol ?? '', currency: 'USD', provider: 'coingecko', providerId: coin };
+        next.privateInstrument = newInstrument({ ...base, name: name?.trim() || known?.name || coin, symbol: symbol ?? known?.symbol ?? '', provider: 'coingecko', providerId: coin });
         fallbackName = known?.name ?? coin;
       } else if (chainId && (contractAddress || native)) {
         if (!chainById(chainId)) fail('chainId must be a supported EVM chain id, such as "1" for Ethereum.');
@@ -267,7 +263,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
         const shared = data.instruments.find(item => item.id === `defillama:${chainId}:${native ? 'native' : contract}`);
         if (shared) { next.instrumentId = shared.id; fallbackName = shared.name; }
         else {
-          next.privateInstrument = { ...base, name: name?.trim() || symbol || 'Token', symbol: symbol ?? '', currency: 'USD', chainId, contractAddress: native ? null : contract, native: !!native };
+          next.privateInstrument = newInstrument({ ...base, name: name?.trim() || symbol || 'Token', symbol: symbol ?? '', chainId, contractAddress: native ? null : contract, native: !!native });
           fallbackName = symbol ?? '';
         }
         next.chainId = chainId;
@@ -333,12 +329,11 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
 
   // A patch that leaves the value alone keeps when it was last checked, unless the agent says when it checked it.
   const asOf = pastInstant(args, 'asOf', now);
-  const unchanged = !!existing && valueKey(next) === valueKey(existing) && asOf === undefined;
-  next.observedAt = unchanged ? existing!.observedAt : asOf ?? now;
-  next.stale = unchanged ? existing!.stale : false;
-  const priceChanged = !existing || positionKey(next) !== positionKey(existing) || (['manualUnitPrice', 'manualTotalValue', 'currency', 'valuationMode'] as const).some(field => next[field] !== existing[field])
-    || (next.valuationMode === 'market' && !next.instrumentId && next.entryPrice !== existing.entryPrice);
-  next.priceObservedAt = priceChanged ? next.observedAt : existing!.priceObservedAt ?? (unchanged ? null : existing!.observedAt);
+  Object.assign(next, checkDates(existing, {
+    unchanged: !!existing && valueKey(next) === valueKey(existing) && asOf === undefined,
+    pricingChanged: pricingChanged(next, existing, !!existing && positionKey(next) !== positionKey(existing)),
+    checkedAt: asOf ?? now
+  }));
 
   const issues = validatePosition(next, data.instruments);
   if (issues.length) fail(issues.map(issue => `${agentFields[issue.path] ?? issue.path}: ${issue.message}`).join('; '), 'INVALID_DATA', 422);

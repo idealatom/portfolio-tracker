@@ -4,6 +4,7 @@ export * from './decimal.ts';
 export * from './validation.ts';
 export * from './accounts.ts';
 export * from './records.ts';
+export * from './position-edits.ts';
 export * from './valuation.ts';
 export * from './history.ts';
 export * from './transfer.ts';

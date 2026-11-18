@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { Decimal, evaluatePosition, formatMoney, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
   import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
   import { assetCategory, checkedAt, englishValidation, localDay } from './display';
@@ -13,7 +13,7 @@
   import DecimalInput from './DecimalInput.svelte';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
-  let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : { id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: new Date().toISOString(), priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 0 });
+  let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : newPosition({ id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, name: '', quantity: '', observedAt: new Date().toISOString(), version: 0 }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
@@ -44,7 +44,7 @@
     { value: 'cash', label: 'Cash' }, { value: 'deposits', label: 'Deposit' }, { value: 'equity', label: 'Stocks' }, { value: 'crypto', label: 'Crypto' },
     { value: 'private', label: 'Private' }, { value: 'defi', label: 'DeFi' }, { value: 'other', label: 'Other' }
   ];
-  const coinInstrument = (coin: typeof popularCoins[number]): Instrument => ({ id: `coingecko:${coin.id}`, assetType: 'crypto', name: coin.name, symbol: coin.symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'coingecko', providerId: coin.id, exchange: null, isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null });
+  const coinInstrument = (coin: typeof popularCoins[number]) => newInstrument({ id: `coingecko:${coin.id}`, assetType: 'crypto', name: coin.name, symbol: coin.symbol, provider: 'coingecko', providerId: coin.id });
   let coin = $state(initial.position?.instrumentId ? `instrument:${initial.position.instrumentId}` : popularCoins.some(item => item.id === initial.position?.privateInstrument?.providerId) && initial.position?.privateInstrument?.provider === 'coingecko' ? initial.position!.privateInstrument!.providerId! : initial.position ? 'custom' : '');
   const startedLocked = !!initial.position && (!!initial.position.unlockAt || !!initial.position.locked);
   const started = initial.position;
@@ -174,14 +174,15 @@
     if (automaticStock && loadingQuote) { error = 'Wait for the ticker price to load.'; return; }
     const unlockAt = availability === 'dated' && unlock ? unlock === initialUnlockDate && initial.position?.unlockAt ? initial.position.unlockAt : new Date(unlock + 'T00:00:00Z').toISOString() : null;
     const name = draft.name.trim() || fallbackName();
-    // An edit that leaves the value and its confirmation day alone keeps the original observation and freshness.
-    const unchangedObservation = !!initial.position && observationFields === initialObservation && checkedOn === localDay(initial.position.observedAt);
-    const observedAt = unchangedObservation ? initial.position!.observedAt : checkedAt(checkedOn);
-    const priceChanged = !initial.position || identityKey !== initialIdentity || (['manualUnitPrice', 'manualTotalValue', 'currency', 'valuationMode'] as const).some(key => draft[key] !== initial.position![key]) || automaticStock && !draft.instrumentId && draft.entryPrice !== initial.position.entryPrice;
-    const priceObservedAt = priceChanged ? observedAt : initial.position!.priceObservedAt ?? (unchangedObservation ? null : initial.position!.observedAt);
     // A manually valued stock records an exchange identity only when one is entered.
     const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
-    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), observedAt, priceObservedAt, locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, stale: unchangedObservation ? draft.stale : false, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? { id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, isin: null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native', iconUrl: null } : undefined };
+    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? newInstrument({ id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native' }) : undefined };
+    // An edit that leaves the value and its confirmation day alone keeps the original observation and freshness.
+    Object.assign(next, checkDates(initial.position, {
+      unchanged: !!initial.position && observationFields === initialObservation && checkedOn === localDay(initial.position.observedAt),
+      pricingChanged: pricingChanged(next, initial.position, identityKey !== initialIdentity),
+      checkedAt: checkedAt(checkedOn)
+    }));
     const issues = validatePosition(next, data.instruments);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     try { await onsave(next); } catch (cause) { error = cause instanceof Error ? cause.message : 'The position could not be saved.'; }
