@@ -88,7 +88,7 @@ export async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fe
 
 /** Refresh one wallet and prepare its observation for the same commit as the position and snapshot. */
 export async function refreshBitcoinWallet(account: Account, state: StoredPortfolio, rpc: Rpc, transport: typeof fetch,
-  priceTransport: typeof fetch, apiUrl: string | undefined, errors: (RefreshProblem & { accountId?: string; retryAfter?: string | null })[]): Promise<Observation | null> {
+  priceTransport: typeof fetch, apiUrl: string | undefined, errors: RefreshProblem[]): Promise<Observation | null> {
   const ownerId = account.ownerId;
   const [balance, prices] = await Promise.all([
     scanBitcoinAccount(account.bitcoinXpub!, account.bitcoinScanMode ?? 'auto', transport, 48_000, apiUrl)

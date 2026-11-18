@@ -45,7 +45,7 @@
     const updated = account.valuationMode === 'account_total' ? observations.find((item) => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt
       : positions.map((position) => position.observedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? lastSync?.observedAt;
     const shownValue = account.archived || ((account.source === 'bitcoin' || account.source === 'binance') && value?.missingCount)
-      ? null : value?.valueUsd ?? null;
+      ? null : value?.valueUsd ?? (account.source === 'binance' && account.totalObservedAt ? '0' : null);
     return { account, value, shownValue, positions, lastSync, updated };
   }).sort((a, b) => {
     // Unvalued accounts, archived ones (shown as "Archived") and accounts never observed stay last either way.

@@ -88,7 +88,9 @@ JSON and CSV transfers retain private investment types, entry prices, commission
 
 In the self-hosted app, open **Accounts**, add or edit an **Exchange**, and choose **Binance sync**. Enter that Binance account’s read-only HMAC API key and secret. Create a separate exchange entry for each Binance account. For an existing exchange entry, close its open manual positions before enabling sync to avoid counting the same holdings twice.
 
-Use **Details → Sync Binance** to fetch Spot, Funding and Simple Earn balances. The scheduler checks active connections in turn. An automatic check is due an hour after the last attempt. Pause an account to keep displaying its last balances. Archive it to remove those balances from the current portfolio and keep the history. To rotate a key, edit the exchange and enter the new pair for the same Binance account.
+Use **Details → Sync Binance** to fetch Spot, Funding and Simple Earn Flexible and Locked balances. The scheduler checks active connections in turn. An automatic check is due an hour after the last attempt. Pausing balance sync keeps the last quantities and market prices continue to refresh. Archive an account to remove its holdings from the current portfolio and keep the history. To rotate a key, edit the exchange and enter the new pair for the same Binance account.
+
+Crypto prices use Binance’s active Spot pairs and a USDT/USD reference price from DefiLlama. Fiat balances use the shared exchange rates. Assets without a supported price keep their quantities.
 
 Keys are stored in the server’s private PostgreSQL database. Keep full database dumps private. A portable JSON export includes accounts, balances and history. Enter the keys again in each account after restoring from JSON.
 

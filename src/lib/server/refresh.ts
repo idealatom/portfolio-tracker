@@ -1,6 +1,6 @@
 import { BITCOIN_SYNC_INTERVAL_MS } from '../domain/bitcoin.ts';
 import { refreshBitcoinWallet } from './bitcoin.ts';
-import { refreshBinanceAccount } from './binance.ts';
+import { refreshBinanceAccount, refreshBinancePrices } from './binance.ts';
 import { currencies } from '../catalog.ts';
 import { canSyncWallet, createSnapshot, debankObservationStale, Decimal, isYahooListing, walletsOutsideSyncLimit } from '../domain/index.ts';
 import type { Observation, Position } from '../domain/types.ts';
@@ -20,7 +20,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
   const startedAt = Date.now();
   const lease = await rpc<{ status: string; runId: string; leaseToken: string; cursor?: number; nextAvailableAt?: string }>('acquire_refresh', { p_owner_id: ownerId, p_trigger: trigger });
   if (lease.status !== 'acquired') return { status: lease.status, runId: lease.runId, nextAvailableAt: lease.nextAvailableAt };
-  const errors: { source: string; code: string; accountId?: string; symbol?: string; retryAfter?: string | null }[] = [];
+  const errors: RefreshProblem[] = [];
   let cursor = lease.cursor ?? 0;
   let changed = false;
   let nextAvailableAt: string | undefined;
@@ -95,8 +95,10 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     // Held DefiLlama tokens and DeBank-valued wallet tokens that may now have a market price, in one hourly request.
     const cryptoHeld = options.accountId || browserTurn ? [] : [...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
       ...walletPriceCandidates(initial)].map(instrument => [instrument.id, instrument])).values()];
-    const cryptoDue = cryptoHeld.length > 0 && (trigger === 'manual'
-      ? cryptoHeld.some(instrument => quoteDue(instrument.id))
+    const binanceDue = options.accountId || browserTurn ? [] : initial.instruments.filter(instrument =>
+      held.has(instrument.id) && instrument.provider === 'binance' && quoteDue(instrument.id));
+    const cryptoDue = (cryptoHeld.length > 0 || binanceDue.length > 0) && (trigger === 'manual'
+      ? binanceDue.length > 0 || cryptoHeld.some(instrument => quoteDue(instrument.id))
       : await rpc<boolean>('claim_quote_refresh', { p_source: `crypto:${ownerId}` }));
     const fetched: { crypto?: FetchedPrices } = {};
     // Separate quote and browser invocations keep the complete scheduled request within its 70-second budget.
@@ -129,9 +131,12 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
           }
         }));
       }
-    })(), cryptoDue && (async () => {
+    })(), cryptoDue && cryptoHeld.length > 0 && (async () => {
       try { fetched.crypto = await fetchCryptoPrices(cryptoHeld, budgeted(transport, 20_000)); }
       catch (error) { errors.push({ source: 'crypto', code: error instanceof SourceError ? error.code : 'crypto_unavailable', retryAfter: error instanceof SourceError ? error.retryAfter : null }); }
+    })(), cryptoDue && binanceDue.length > 0 && (async () => {
+      const quotes = await refreshBinancePrices(binanceDue, rpc, budgeted(transport, 20_000), errors);
+      if (quotes.length) changed = true;
     })()]);
     const state = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
     if (fetched.crypto && (await storeWalletPrices(state, fetched.crypto, { bump: true })).changed) changed = true;
@@ -238,4 +243,4 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
 }
 
 /** Each problem with its explanation, which the app's refresh log and agents show as is. */
-const described = <T extends RefreshProblem>(problems: T[]) => problems.map(problem => ({ ...problem, message: refreshProblemMessage(problem) }));
+const described = (problems: RefreshProblem[]) => problems.map(problem => ({ ...problem, message: refreshProblemMessage(problem) }));

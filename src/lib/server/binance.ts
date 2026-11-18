@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { Decimal } from '../domain/decimal.ts';
 import { isDecimal } from '../domain/validation.ts';
 import type { Account, Instrument, Observation, Position, Quote } from '../domain/types.ts';
+import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { Rpc, StoredPortfolio } from './api.ts';
 import { readBoundedText } from './http.ts';
 import { fetchCryptoPrices } from './prices.ts';
@@ -27,7 +28,7 @@ export async function withBinanceBackoff<T>(rpc: Rpc, read: () => Promise<T>): P
 }
 
 const base = 'https://api.binance.com';
-const fiat = new Set('AED ARS AUD BRL CAD CHF CZK EUR GBP HKD JPY MXN NGN NZD PLN RON RUB TRY UAH USD VND ZAR'.split(' '));
+const fiat = new Set('AED ARS AUD BRL CAD CHF COP CZK EUR GBP HKD IDR JPY KZT MXN NGN NZD PLN RON RUB THB TRY UAH USD VND ZAR'.split(' '));
 const permissionFlags = [
   'enableSpotAndMarginTrading', 'enableMargin', 'enableFutures', 'enableWithdrawals', 'enableInternalTransfer',
   'permitsUniversalTransfer', 'enableVanillaOptions', 'enablePortfolioMarginTrading', 'enableFixApiTrade'
@@ -91,6 +92,7 @@ async function signedClient(credentials: BinanceCredentials, transport: typeof f
 }
 
 interface Balance { asset: string; section: string; locked: boolean; quantity: string }
+const balanceKey = (section: string | null, asset: string, locked?: boolean) => JSON.stringify([section, asset, Boolean(locked)]);
 
 async function readOnlyClient(credentials: BinanceCredentials, transport: typeof fetch) {
   const signed = await signedClient(credentials, transport);
@@ -154,7 +156,7 @@ async function fetchBinanceBalances(credentials: BinanceCredentials, uid: string
   const add = (asset: unknown, section: string, locked: boolean, quantity: InstanceType<typeof Decimal>) => {
     if (typeof asset !== 'string' || !/^[\p{L}\p{M}\p{N}_-]{1,32}$/u.test(asset)) throw invalid();
     if (quantity.isZero()) return;
-    const key = JSON.stringify([section, asset, locked]);
+    const key = balanceKey(section, asset, locked);
     balances.set(key, { asset, section, locked, quantity: quantity.plus(balances.get(key)?.quantity ?? '0').toFixed() });
   };
   for (const item of flexible) {
@@ -182,22 +184,37 @@ function instrument(asset: string): Instrument {
     provider: 'binance', providerId: asset, exchange: 'Binance', isin: null, chainId: null, contractAddress: null, native: false, iconUrl: null };
 }
 
-async function fetchBinanceQuotes(instruments: Instrument[], transport: typeof fetch, now = new Date()): Promise<Quote[]> {
+async function fetchBinanceQuotes(instruments: Instrument[], transport: typeof fetch): Promise<Quote[]> {
   const anchor = { ...instrument('USDT'), provider: 'defillama', providerId: 'coingecko:tether' };
-  const usd = (await fetchCryptoPrices([anchor], transport, now)).get(anchor.id)?.quote;
-  if (!usd || usd.stale) return [];
-  const tickers = instruments.some(item => item.symbol !== 'USDT') ? rows(await request('/api/v3/ticker/price', transport)) : [];
+  const usd = (await fetchCryptoPrices([anchor], transport)).get(anchor.id)?.quote;
+  if (!usd || usd.stale) throw new SourceError('binance_prices_unavailable');
+  const tickers = instruments.some(item => item.symbol !== 'USDT')
+    ? rows(await request('/api/v3/ticker/price?symbolStatus=TRADING', transport)) : [];
   const prices = new Map(tickers.map(row => [row.symbol, row.price]));
   return instruments.flatMap(item => {
+    if (item.symbol === 'USDT') return [{ ...usd, id: item.id, instrumentId: item.id }];
     const direct = prices.get(item.symbol + 'USDT');
     const inverse = prices.get('USDT' + item.symbol);
-    const rate = item.symbol === 'USDT' ? new Decimal(1)
-      : isDecimal(direct) && new Decimal(direct).gt(0) ? new Decimal(direct)
+    const rate = isDecimal(direct) && new Decimal(direct).gt(0) ? new Decimal(direct)
       : isDecimal(inverse) && new Decimal(inverse).gt(0) ? new Decimal(1).div(inverse) : null;
     if (!rate) return [];
-    return [{ ...usd, id: item.id, instrumentId: item.id, source: item.symbol === 'USDT' ? usd.source : 'Binance / DefiLlama',
-      price: rate.times(usd.price).toDecimalPlaces(18).toFixed() }].filter(quote => new Decimal(quote.price).gt(0));
+    const price = rate.times(usd.price).toDecimalPlaces(18);
+    // The ticker has no timestamp. Record the refresh time so new prices form their own hourly history points.
+    return price.gt(0) ? [{ ...usd, id: item.id, instrumentId: item.id, source: 'Binance / DefiLlama', observedAt: usd.fetchedAt, price: price.toFixed() }] : [];
   });
+}
+
+export async function refreshBinancePrices(instruments: Instrument[], rpc: Rpc, transport: typeof fetch, errors: RefreshProblem[]) {
+  if (!instruments.length) return [];
+  let quotes: Quote[] = [];
+  try { quotes = await withBinanceBackoff(rpc, () => fetchBinanceQuotes(instruments, transport)); }
+  catch (error) {
+    if (!(error instanceof SourceError)) throw error;
+    errors.push({ source: 'binance', code: 'binance_prices_unavailable', retryAfter: error.retryAfter });
+  }
+  // New balance rows need their instruments stored even if the price service failed.
+  await rpc('store_quotes', { p_instruments: instruments, p_quotes: quotes });
+  return quotes;
 }
 
 function applyBalances(state: StoredPortfolio, account: Account, balances: Balance[], now: string) {
@@ -205,12 +222,11 @@ function applyBalances(state: StoredPortfolio, account: Account, balances: Balan
   const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId, positionId: null, source: 'binance',
     observedAt: now, fetchedAt: now, sourceAge: null, parserVersion: 'binance-v1', totalValueUsd: null, detailComplete: true, precision: 'exact' };
   const positions = state.positions.filter(position => position.accountId === accountId && position.source === 'binance');
-  const key = (section: string | null, asset: string, locked: boolean) => JSON.stringify([section, asset, locked]);
-  const existing = new Map(positions.map(position => [key(position.pool, position.name, Boolean(position.locked)), position]));
+  const existing = new Map(positions.map(position => [balanceKey(position.pool, position.name, position.locked), position]));
   const instruments = new Map<string, Instrument>();
   const updated = new Set<string>();
   for (const balance of balances) {
-    const old = existing.get(key(balance.section, balance.asset, balance.locked));
+    const old = existing.get(balanceKey(balance.section, balance.asset, balance.locked));
     const market = !fiat.has(balance.asset);
     const token = market ? state.instruments.find(row => row.provider === 'binance' && row.providerId === balance.asset)
       ?? instrument(balance.asset) : null;
@@ -233,13 +249,7 @@ function applyBalances(state: StoredPortfolio, account: Account, balances: Balan
   return { observation, instruments: [...instruments.values()] };
 }
 
-export async function refreshBinanceAccount(account: Account, state: StoredPortfolio, rpc: Rpc, transport: typeof fetch, manual: boolean, errors: {
-  source: string; code: string; accountId?: string; retryAfter?: string | null;
-}[]) {
-  const issue = (error: unknown, code?: string) => {
-    if (!(error instanceof SourceError)) throw error;
-    errors.push({ source: 'binance', accountId: account.id, code: code ?? error.code, retryAfter: error.retryAfter });
-  };
+export async function refreshBinanceAccount(account: Account, state: StoredPortfolio, rpc: Rpc, transport: typeof fetch, manual: boolean, errors: RefreshProblem[]) {
   const current = state.accounts.find(row => row.id === account.id && row.version === account.version);
   if (!current) {
     errors.push({ source: 'binance', accountId: account.id, code: 'binance_account_changed' });
@@ -256,19 +266,21 @@ export async function refreshBinanceAccount(account: Account, state: StoredPortf
   }
   let balances: Balance[];
   try { balances = await withBinanceBackoff(rpc, () => fetchBinanceBalances(claim, claim.uid, transport)); }
-  catch (error) { issue(error); return; }
-
-  const now = new Date();
-  const { observation, instruments } = applyBalances(state, current, balances, now.toISOString());
-  if (instruments.length) {
-    let quotes: Quote[] = [];
-    try { quotes = await withBinanceBackoff(rpc, () => fetchBinanceQuotes(instruments, transport, now)); }
-    catch (error) { issue(error, 'binance_prices_unavailable'); }
-    await rpc('store_quotes', { p_instruments: instruments, p_quotes: quotes });
-    const existing = new Set(state.instruments.map(row => row.id));
-    state.instruments.push(...instruments.filter(row => !existing.has(row.id)));
-    const priced = new Set(quotes.map(row => row.instrumentId));
-    state.quotes = [...state.quotes.filter(row => !priced.has(row.instrumentId)), ...quotes];
+  catch (error) {
+    if (!(error instanceof SourceError)) throw error;
+    errors.push({ source: 'binance', accountId: account.id, code: error.code, retryAfter: error.retryAfter });
+    return;
   }
+
+  const { observation, instruments } = applyBalances(state, current, balances, new Date().toISOString());
+  const quotes = await refreshBinancePrices(instruments, rpc, transport, errors);
+  const existing = new Set(state.instruments.map(row => row.id));
+  state.instruments.push(...instruments.filter(row => !existing.has(row.id)));
+  const savedQuotes = new Map(state.quotes.map(row => [row.id, row]));
+  for (const quote of quotes) {
+    const previous = savedQuotes.get(quote.id);
+    if (!previous || Date.parse(quote.observedAt) >= Date.parse(previous.observedAt)) savedQuotes.set(quote.id, quote);
+  }
+  state.quotes = [...savedQuotes.values()];
   return observation;
 }

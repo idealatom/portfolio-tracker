@@ -55,8 +55,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (account.source === previous?.source && account.syncPaused === undefined && previous.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
       if (previous?.source === 'binance' && account.source !== 'binance') throw new RequestError('INVALID_REQUEST', 'Pause Binance sync to keep the last recorded balances.');
       if (account.source === 'binance') {
-        Object.assign(account, { binanceUid: previous?.binanceUid, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null,
-          detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'binance' ? previous.stale : true });
+        const connected = previous?.source === 'binance' ? previous : undefined;
+        Object.assign(account, { binanceUid: connected?.binanceUid, totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
+          observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
       }
       const gainsSync = canSyncWallet(account) && !(previous && canSyncWallet(previous));
       if (gainsSync && !debank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
@@ -83,7 +84,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         const observation: Observation = { id: crypto.randomUUID(), ownerId, accountId: account.id, positionId: null, source: 'manual', observedAt: account.totalObservedAt, fetchedAt: now, sourceAge: null, parserVersion: 'manual-v1', totalValueUsd: account.totalValueUsd, detailComplete: false };
         state.observations.push(observation);
         account.observationId = observation.id;
-      } else if (previous) account.observationId = previous.observationId;
+      } else if (previous && account.source !== 'binance') account.observationId = previous.observationId;
       if (index >= 0) {
         if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
         state.accounts[index] = account;

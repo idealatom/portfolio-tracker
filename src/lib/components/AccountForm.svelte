@@ -24,6 +24,12 @@
   });
   let apiKey = $state('');
   let apiSecret = $state('');
+  function chooseKind(value: string) {
+    if (value === draft.kind) return;
+    Object.assign(draft, { kind: value as Account['kind'], address: null, source: 'manual', valuationMode: 'detailed', totalValueUsd: null });
+    delete draft.syncPaused;
+    apiKey = apiSecret = '';
+  }
   let error = $state('');
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
@@ -68,7 +74,7 @@
 {/snippet}
 
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
-  {@render choice('account-kind', 'Account type', Object.entries(accountLabels), draft.kind, (value) => draft.kind = value as Account['kind'], !!account)}
+  {@render choice('account-kind', 'Account type', Object.entries(accountLabels), draft.kind, chooseKind, !!account)}
   <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={namePlaceholders[draft.kind]} autocomplete="off" /></label>
   {#if matchingNames.length}
     <p class="notice warning" role="status">Possible duplicate: {matchingNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. You can keep separate accounts with the same name.</p>
@@ -97,6 +103,10 @@
     {#if account?.source !== 'binance'}
       {@render choice('account-source', 'Data source', [['manual', 'Manual'], ['binance', 'Binance sync']], draft.source, (value) => {
         draft.source = value as Account['source'];
+        if (value === 'manual') {
+          apiKey = apiSecret = '';
+          delete draft.syncPaused;
+        }
       })}
     {/if}
     {#if draft.source === 'binance' && !portfolio.demo}

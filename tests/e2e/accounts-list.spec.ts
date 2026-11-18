@@ -171,6 +171,36 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await expect(wallet.locator('.value-cell')).toContainText('$125');
 });
 
+test('can save a manual account after switching away from a synced account type', async ({ page }) => {
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: '+ Add account', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await form.getByRole('radio', { name: 'EVM wallet' }).check();
+  await form.getByRole('radio', { name: 'DeBank sync' }).check();
+  await form.getByRole('radio', { name: 'Bank', exact: true }).check();
+  await form.getByLabel('Account name').fill('New savings account');
+  await form.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'New savings account', exact: true })).toBeVisible();
+});
+
+test('shows zero for a synced empty exchange and an unknown value before its first sync', async ({ page }) => {
+  const ownerId = '00000000-0000-4000-8000-000000000001';
+  const pending: Account = {
+    id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Pending Binance', kind: 'exchange', source: 'binance',
+    address: null, valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: null, observationId: null,
+    detailComplete: false, stale: true, archived: false, version: 1
+  };
+  const synced: Account = { ...pending, id: '00000000-0000-4000-8000-000000000003', name: 'Empty Binance',
+    totalObservedAt: '2026-11-01T12:00:00Z', detailComplete: true, stale: false };
+  const data: PortfolioData = { accounts: [pending, synced], positions: [], observations: [], instruments: [], quotes: [], snapshots: [],
+    settings: { timezone: 'UTC', observationStartedAt: null } };
+  await page.addInitScript(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.goto('/accounts');
+  const value = (name: string) => page.locator('.account-row').filter({ has: page.getByRole('button', { name, exact: true }) }).locator('.value-cell strong');
+  await expect(value(synced.name)).toHaveText('$0.00');
+  await expect(value(pending.name)).toHaveText('Not valued');
+});
+
 test('warns on matching names and blocks a differently named copy of an archived wallet address', async ({ page }) => {
   const ownerId = '00000000-0000-4000-8000-000000000001';
   const address = `0x${'a'.repeat(40)}`;

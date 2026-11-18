@@ -1,7 +1,7 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
 import { accountsWithSameName, canSyncWallet, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, normalizeAddress, optionalCsvColumns, validatePosition } from '../domain/index.ts';
-import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationMode, ValuedItem } from '../domain/types.ts';
+import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
 import type { McpTool } from './mcp.ts';
@@ -150,14 +150,16 @@ export function describePosition(position: Position, data: PortfolioData, item: 
   });
 }
 
-export function describeAccount(account: Account, data: PortfolioData, valueUsd: string | null | undefined) {
+function describeAccount(account: Account, data: PortfolioData, value: ValuationGroup | undefined) {
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
+  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin') && value?.missingCount;
   return compact({
     id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
     ...(account.source === 'debank' ? { syncPaused: account.syncPaused ?? false, syncEnabled: canSyncWallet(account) } : {}),
+    ...(account.source === 'binance' ? { syncPaused: account.syncPaused ?? false, syncEnabled: !account.archived && !account.syncPaused, lastSyncedAt: account.totalObservedAt } : {}),
     ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
-    valuation: account.valuationMode, valueUsd: account.archived ? null : money(valueUsd ?? (account.kind === 'bitcoin' ? null : '0')),
+    valuation: account.valuationMode, valueUsd: account.archived || unknownValue ? null : money(value?.valueUsd ?? (account.kind === 'bitcoin' ? null : '0')),
     ...(account.kind === 'bitcoin' ? {
       bitcoinScanMode: account.bitcoinScanMode, lastSyncedAt: account.totalObservedAt,
       bitcoinFormats: data.observations.find(row => row.id === account.observationId)?.bitcoinFormats
@@ -188,7 +190,10 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   const existing = positionId ? data.positions.find(row => row.id === positionId) : undefined;
   if (positionId && !existing) fail('Position not found. Use an id from get_portfolio.', 'NOT_FOUND', 404);
   if (existing?.closed) fail('This position is closed. Create a new position instead.');
-  if (existing && existing.source !== 'manual') fail('This position is synced from DeBank and cannot be edited.');
+  if (existing && existing.source !== 'manual') {
+    const provider = existing.source === 'binance' ? 'Binance' : existing.source === 'bitcoin' ? 'Bitcoin' : 'DeBank';
+    fail(`This position is synced from ${provider} and cannot be edited.`);
+  }
   const type = choice(args, 'type', POSITION_TYPES) ?? (existing ? positionType(existing) : fail('type is required to create a position.'));
   const next: Position = existing ? structuredClone(existing) : {
     id: crypto.randomUUID(), ownerId: '', accountId: '', instrumentId: null, name: '', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: null,
@@ -444,7 +449,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         return {
           asOf: now, timezone: state.settings.timezone, version, total,
           allocation: groupValuation(valuation, 'assetClass').map(group => ({ assetClass: group.key, valueUsd: money(group.valueUsd), sharePercent: percent(group.sharePercent) })),
-          accounts: accounts.map(account => describeAccount(account, state, account.kind === 'bitcoin' && accountValues.get(account.id)?.missingCount ? null : accountValues.get(account.id)?.valueUsd)),
+          accounts: accounts.map(account => describeAccount(account, state, accountValues.get(account.id))),
           positions: state.positions.filter(position => shown.has(position.accountId) && (!position.closed || flag(args, 'includeClosed')))
             .map(position => describePosition(position, state, items.get(position.id), now)),
           unitemized: valuation.items.filter(item => !item.positionId && shown.has(item.accountId) && item.kind !== 'account_total')
@@ -522,7 +527,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'EVM wallets only: "detailed" values each position, "account_total" uses one total.' },
         sync: { type: 'string', enum: ['manual', 'debank'], description: 'EVM wallets only: "debank" imports holdings automatically, if this server has a browser for it.' },
-        syncPaused: { type: 'boolean', description: 'For DeBank wallets: true pauses balance checks and frees a slot, false resumes. Existing holdings stay in the portfolio.' },
+        syncPaused: { type: 'boolean', description: 'Pauses or resumes balance checks for DeBank wallets and connected Binance accounts. Existing holdings stay in the portfolio.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }
       } },
@@ -532,8 +537,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         const account = result.state.accounts.find(row => row.id === accountId)!;
         const valuation = evaluatePortfolio(result.state, clock());
         const group = groupValuation(valuation, 'account').find(group => group.key === accountId);
-        const valueUsd = account.kind === 'bitcoin' && group?.missingCount ? null : group?.valueUsd;
-        return { account: describeAccount(account, result.state, valueUsd), portfolioValueUsd: money(valuation.valueUsd) };
+        return { account: describeAccount(account, result.state, group), portfolioValueUsd: money(valuation.valueUsd) };
       }
     },
     {

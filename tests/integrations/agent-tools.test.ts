@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAccount, buildPosition } from '../../src/lib/server/agent-tools.ts';
+import { buildAccount, buildPosition, portfolioTools } from '../../src/lib/server/agent-tools.ts';
 import type { Account, Instrument, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
@@ -78,6 +78,7 @@ describe('agent position patches', () => {
   it('refuses closed, synced and unknown positions and archived accounts', async () => {
     await expect(build({ id: positionId, quantity: '1' }, data([cash({ closed: true })]))).rejects.toThrow(/closed/);
     await expect(build({ id: positionId, quantity: '1' }, data([cash({ source: 'debank' })]))).rejects.toThrow(/DeBank/);
+    await expect(build({ id: positionId, quantity: '1' }, data([cash({ source: 'binance' })]))).rejects.toThrow(/Binance/);
     await expect(build({ id: '99999999-9999-4999-8999-999999999999' })).rejects.toThrow(/not found/);
     const archived = { ...data(), accounts: [{ ...bank(), archived: true }] };
     await expect(build({ accountId: bankId, type: 'cash', quantity: '1' }, archived)).rejects.toThrow(/active account/);
@@ -90,6 +91,17 @@ describe('agent position patches', () => {
     await expect(build({ id: positionId, quantity: '1,5' })).rejects.toThrow(/decimal/);
     await expect(build({ id: positionId, quantity: -1 })).rejects.toThrow(/nonnegative/);
   });
+});
+
+it('reports unknown value for a Binance account awaiting its first sync', async () => {
+  const state = data([]);
+  state.accounts = [{ ...bank(), kind: 'exchange', source: 'binance', detailComplete: false, stale: true, syncPaused: true }];
+  const tools = portfolioTools({
+    portfolio: async () => ({ state, version: 1 }),
+    call: async () => { throw new Error('Unexpected mutation'); }
+  }, 'read', () => now);
+  const result = await tools.find(tool => tool.name === 'get_portfolio')!.run({});
+  expect(result).toMatchObject({ accounts: [{ valueUsd: null, syncPaused: true }] });
 });
 
 describe('agent account patches', () => {

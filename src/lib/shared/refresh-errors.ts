@@ -3,7 +3,7 @@
  * update, so most problems only delay fresh data.
  */
 
-export type RefreshProblem = { source: string; code: string; symbol?: string };
+export type RefreshProblem = { source: string; code: string; symbol?: string; accountId?: string; retryAfter?: string | null };
 
 const debank: Record<string, string> = {
   frequency: 'Automatic sync follows its schedule. Manual sync has no fixed cooldown; source retry times still apply.',
@@ -55,7 +55,7 @@ const binance: Record<string, string> = {
   binance_rate_limited: 'Binance limited requests. Sync can resume after the indicated time.',
   binance_invalid_response: 'Binance returned incomplete or invalid balance data. The last recorded balances were kept.',
   binance_unavailable: 'Binance could not complete this balance check. The last recorded balances were kept.',
-  binance_prices_unavailable: 'Balances were updated. Some Binance prices could not be refreshed.'
+  binance_prices_unavailable: 'Binance prices could not be refreshed. Previously saved prices were kept.'
 };
 
 const prices: Record<string, string> = {
