@@ -226,13 +226,24 @@ export function positionName(position: Pick<Position, 'name' | 'kind' | 'protoco
   return position.kind === 'defi' && position.protocol && (position.name === 'DeFi position' || position.name === position.protocol) ? instrument?.name ?? position.protocol : position.name;
 }
 
+/** Intl formatters are slow to build and tables format a value per cell, so each format is built once. */
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+function dateFormat(options: Intl.DateTimeFormatOptions) {
+  const key = JSON.stringify(options);
+  let format = dateFormats.get(key);
+  if (!format) dateFormats.set(key, format = new Intl.DateTimeFormat('en-US', options));
+  return format;
+}
+const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+const compactUsd = new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 });
+
 /** Relative time such as "23 days ago" or "last month". */
 export function relativeTime(value: string, now = Date.now()) {
   const seconds = (Date.parse(value) - now) / 1000;
   const magnitude = Math.abs(seconds);
   if (magnitude < 60) return 'just now';
   const [size, unit] = magnitude < 3600 ? [60, 'minute'] as const : magnitude < 86400 ? [3600, 'hour'] as const : magnitude < 2592000 ? [86400, 'day'] as const : magnitude < 31536000 ? [2592000, 'month'] as const : [31536000, 'year'] as const;
-  return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(Math.trunc(seconds / size), unit);
+  return relativeFormat.format(Math.trunc(seconds / size), unit);
 }
 
 /** Whether an included item should appear in "Worth a quick check". */
@@ -274,7 +285,7 @@ export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' |
 
 /** Midnight on 1 January of the current year in a time zone, as epoch milliseconds. */
 export function startOfYear(timeZone: string, now = Date.now()) {
-  const parts = (instant: number) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+  const parts = (instant: number) => Object.fromEntries(dateFormat({ timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
     .formatToParts(instant).filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
   const guess = Date.UTC(parts(now).year, 0, 1);
   const local = parts(guess);
@@ -283,12 +294,12 @@ export function startOfYear(timeZone: string, now = Date.now()) {
 }
 
 export function dateTime(value: string | null | undefined, settings: Partial<PortfolioSettings> = {}) {
-  return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: settings.timezone ?? 'UTC', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23' }).format(new Date(value)) : 'Not available';
+  return value ? dateFormat({ dateStyle: 'medium', timeStyle: 'short', timeZone: settings.timezone ?? 'UTC', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23' }).format(new Date(value)) : 'Not available';
 }
 
 /** Calendar date without a time, e.g. "Apr 22, 2027". Unlock dates are entered as days and stored at 00:00 UTC. */
 export function calendarDate(value: string | null | undefined) {
-  return value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value)) : 'Not available';
+  return value ? dateFormat({ dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value)) : 'Not available';
 }
 
 /** The viewer's local calendar day (YYYY-MM-DD) of an instant; today when omitted. */
@@ -324,7 +335,7 @@ export function signedMoney(value: string, evidence?: Pick<ValuedItem, 'precisio
 /** Short currency amount for compact labels such as chart centres: $646.8K. */
 export function compactMoney(value: string | null) {
   if (value === null) return '—';
-  return new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 }).format(Number(value));
+  return compactUsd.format(Number(value));
 }
 
 export function englishValidation(event: Event) {
