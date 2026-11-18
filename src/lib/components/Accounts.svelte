@@ -23,7 +23,7 @@
   } = $props();
   let archived = $state(false);
   /** Value comes before share, as in the asset list. Every column but share and actions sorts: names A to Z first, asset counts, values and balance times largest and newest first. */
-  const sortLabels = { name: 'Account', assets: 'Assets', value: 'Value', share: 'Share', updated: 'Balance' };
+  const sortLabels = { name: 'Account', assets: 'Assets', value: 'Value', share: 'Share', updated: 'Updated' };
   type SortColumn = keyof typeof sortLabels;
   const sortColumns = Object.keys(sortLabels) as SortColumn[];
   const isSortColumn = (value: unknown): value is SortColumn => typeof value === 'string' && Object.hasOwn(sortLabels, value);

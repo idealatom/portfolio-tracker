@@ -371,16 +371,16 @@ test('sorts accounts by each displayed column, largest first by default, keeps u
   await sort('Share');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
   await expect(page).toHaveURL(/\/accounts\?sort=share$/);
-  await sort('Balance');
+  await sort('Updated');
   await expect(names).toHaveText(['Alpha', 'Zebra', 'Missing']);
-  await sort('Balance');
+  await sort('Updated');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
   await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
   // The sort stays for the session, also when the page opens without it in the address.
   await page.goto('/accounts');
   await expect(names).toHaveText(['Zebra', 'Alpha', 'Missing']);
   await expect(page).toHaveURL(/\/accounts\?sort=updated&order=asc$/);
-  await expect(page.getByRole('button', { name: 'Balance', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Updated', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
   // A copied address wins over the remembered sort; an unknown column falls back to the largest value first.
   await page.goto('/accounts?sort=name');
   await expect(names).toHaveText(['Alpha', 'Missing', 'Zebra']);
