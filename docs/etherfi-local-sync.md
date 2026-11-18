@@ -35,3 +35,16 @@ reconciles against recorded positions again.
 An expired ether.fi grant requires a new passkey approval. The ETF, token,
 or vault quantities supplied by ether.fi are recorded as reported. When
 ether.fi reports a USD value only, the worker records a USD-valued position.
+
+## Screenshots
+
+The Assets view shows the positions under the existing ether.fi Cash account.
+This screenshot uses sample balances in the tracker demo.
+
+![ether.fi Cash positions in the demo Assets view](images/etherfi-demo-assets.jpg)
+
+The hourly macOS worker writes a success line after verifying the updated
+positions. This rendering shows output from a successful run with the USD
+balance redacted.
+
+![Successful ether.fi worker output with the balance redacted](images/etherfi-sync-run.jpg)
