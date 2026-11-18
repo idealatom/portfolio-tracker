@@ -3,6 +3,8 @@ export { ASSET_TYPES, ASSET_CLASSES, ACCOUNT_KINDS, VALUATION_MODES } from './ty
 export * from './decimal.ts';
 export * from './validation.ts';
 export * from './accounts.ts';
+export * from './sync-sources.ts';
+export * from './sync.ts';
 export * from './records.ts';
 export * from './position-edits.ts';
 export * from './valuation.ts';

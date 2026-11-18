@@ -41,12 +41,14 @@ describe('JSON transfer', () => {
     const invalid = { ...backup(), settings: { ...data.settings, timeFormat: 'bad' } };
     expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.timeFormat', message: 'Invalid timeFormat.' });
   });
-  it('round-trips paused DeBank sync without enabling it on restore', () => {
+  it('restores a backup from when syncs could pause, with the wallet syncing again', () => {
     const data = portfolio();
-    data.accounts.push({ ...data.accounts[0], id: 'wallet', kind: 'evm', source: 'debank', address: `0x${'a'.repeat(40)}`, syncPaused: true });
-    const result = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    data.accounts.push({ ...data.accounts[0], id: 'wallet', kind: 'evm', source: 'debank', address: `0x${'a'.repeat(40)}` });
+    const backup = JSON.parse(exportPortfolioJson(data, 'owner', now));
+    backup.accounts[1].syncPaused = true;
+    const result = validateImport(backup);
     expect(result.issues).toEqual([]);
-    expect(remapImport(result.data!, 'new-owner', () => crypto.randomUUID()).accounts[1].syncPaused).toBe(true);
+    expect(remapImport(result.data!, 'new-owner', () => crypto.randomUUID()).accounts[1]).not.toHaveProperty('syncPaused');
   });
 
   it('restores history that names an account deleted since', () => {

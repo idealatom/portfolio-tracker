@@ -274,7 +274,7 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
   if (attempt.status !== 'acquired') {
     errors.push({ source: 'debank', accountId: account.id, code: attempt.reason ?? 'quota_deferred', retryAfter: attempt.nextAvailableAt });
     // A wallet held back by a browser allowance keeps its turn; one held back by its own schedule or pause does not.
-    return { deferred: { nextAvailableAt: attempt.nextAvailableAt, keepTurn: attempt.reason !== 'frequency' && attempt.reason !== 'sync_paused' } };
+    return { deferred: { nextAvailableAt: attempt.nextAvailableAt, keepTurn: attempt.reason !== 'frequency' } };
   }
   const result = await fetchDeBank(account.address!, { renderer, fetchImpl: transport });
   const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;

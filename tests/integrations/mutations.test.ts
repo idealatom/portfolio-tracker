@@ -50,36 +50,31 @@ describe('shared mutations', () => {
     expect(() => applyMutation(original, 'delete_account', { id: '99999999-9999-4999-8999-999999999999', version: 1 }, owner, now)).toThrow('not found');
   });
 
-  it('keeps manual, paused and archived wallets outside the sync limit and lets users swap slots', () => {
+  it('keeps manual and archived wallets outside the sync limit and frees a slot by turning a wallet manual', () => {
     const wallet = (index: number, options: Partial<Account> = {}): Account => ({
       ...account, id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, kind: 'evm', source: 'debank', address: `0x${String(index).padStart(40, '0')}`, ...options
     });
     const active = Array.from({ length: 10 }, (_, index) => wallet(index + 1));
-    active[0] = { ...active[0], totalValueUsd: '125', totalObservedAt: now };
     const original = { ...state(), accounts: [...active, wallet(11, { archived: true })] };
     const save = (data: PortfolioData, next: Account, configured = true) => applyMutation(data, 'save_account', { account: next }, owner, now, configured ? { walletLimit: 10 } : null).state;
+    // A portfolio already past the limit, after switching to a metered renderer, can still be edited.
     const switchToCloudflare = { ...state(), accounts: [...active, wallet(11), wallet(12), account] };
     const renamed = save(switchToCloudflare, { ...account, name: 'Renamed bank' });
     expect(renamed.accounts[12].name).toBe('Renamed bank');
-    const windingDown = save(renamed, { ...renamed.accounts[0], syncPaused: true });
-    expect(windingDown.accounts[0].syncPaused).toBe(true);
-    expect(windingDown.accounts.filter(row => row.source === 'debank' && !row.syncPaused)).toHaveLength(11);
+    const windingDown = save(renamed, { ...renamed.accounts[0], source: 'manual' });
+    expect(windingDown.accounts.filter(row => row.source === 'debank')).toHaveLength(11);
     expect(save(windingDown, { ...windingDown.accounts[11], name: 'Renamed wallet' }).accounts[11].name).toBe('Renamed wallet');
-    expect(() => save(windingDown, { ...windingDown.accounts[0], syncPaused: false })).toThrow('Pause sync on another wallet');
+    expect(() => save(windingDown, { ...windingDown.accounts[0], source: 'debank' })).toThrow('Switch another wallet to Manual');
 
+    // At the limit, a new or restored DeBank wallet waits for a wallet to turn manual.
     const manual = save(original, wallet(12, { source: 'manual', version: 0 }));
-    const added = save(manual, wallet(13, { syncPaused: true, version: 0 }), false);
-    expect(added.accounts).toHaveLength(13);
-    expect(() => save(added, { ...added.accounts[12], syncPaused: false })).toThrow('Pause sync on another wallet');
-    expect(() => save(added, { ...added.accounts[10], archived: false })).toThrow('Pause sync on another wallet');
+    expect(() => save(manual, wallet(13, { version: 0 }))).toThrow('Switch another wallet to Manual');
+    expect(() => save(manual, { ...manual.accounts[10], archived: false })).toThrow('Switch another wallet to Manual');
+    const freed = save(manual, { ...manual.accounts[0], source: 'manual' });
+    expect(save(freed, { ...freed.accounts[11], source: 'debank' }).accounts.filter(row => row.source === 'debank' && !row.archived)).toHaveLength(10);
     // A browser that nothing meters lets any number of wallets sync.
-    const unmetered = applyMutation(added, 'save_account', { account: { ...added.accounts[12], syncPaused: false } }, owner, now, { walletLimit: null }).state;
-    expect(unmetered.accounts.filter(row => row.source === 'debank' && !row.archived && !row.syncPaused)).toHaveLength(11);
-    const paused = save(added, { ...active[0], syncPaused: true }, false);
-    expect(paused.accounts[0]).toMatchObject({ archived: false, syncPaused: true, totalValueUsd: '125', totalObservedAt: now });
-    const { syncPaused: _, ...olderClientEdit } = paused.accounts[0];
-    expect(save(paused, { ...olderClientEdit, name: 'Renamed' }).accounts[0].syncPaused).toBe(true);
-    expect(save(paused, { ...paused.accounts[12], syncPaused: false }).accounts[12].syncPaused).toBe(false);
+    const unmetered = applyMutation(manual, 'save_account', { account: wallet(13, { version: 0 }) }, owner, now, { walletLimit: null }).state;
+    expect(unmetered.accounts.filter(row => row.source === 'debank' && !row.archived)).toHaveLength(11);
   });
 
   it('rejects editing a record version no longer current', () => {

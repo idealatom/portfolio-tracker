@@ -86,11 +86,6 @@
       if (archived?.archived) { await mutate('save_account', { account: { ...archived, archived: false } }); toasts.success('Account restored.'); }
     }) } });
   }
-  async function toggleAccountSync(account: Account) {
-    const syncPaused = !account.syncPaused;
-    await mutate('save_account', { account: { ...account, syncPaused } });
-    toasts.success(syncPaused ? 'Balance sync paused.' : 'Balance sync resumed.');
-  }
   async function syncAccount(account: Account) {
     syncingAccount = account.id;
     try { if (!await portfolio.refresh(account.id)) throw new Error(portfolio.error); } finally { syncingAccount = null; }
@@ -162,7 +157,6 @@
             <Accounts data={portfolio.data} valuation={portfolio.valuation} rows={accountRows} busy={portfolio.busy || offline} syncing={syncingAccount}
               onadd={() => addAccount()} onselect={showAccount} onedit={editAccount}
               onsync={(account) => run(() => syncAccount(account))}
-              onsyncchange={(account) => run(() => toggleAccountSync(account))}
               onarchive={(account) => run(() => archiveAccount(account))}
               ondelete={(account) => deletingAccount = account} />
           {:else}
@@ -202,7 +196,6 @@
       {#snippet actions()}<AccountActions row={currentAccountRow} busy={portfolio.busy || offline} syncing={syncingAccount}
         onedit={editAccount}
         onsync={(account) => run(() => syncAccount(account))}
-        onsyncchange={(account) => run(() => toggleAccountSync(account))}
         onarchive={(account) => run(() => archiveAccount(account))}
         ondelete={(account) => deletingAccount = account} />{/snippet}
       <AccountDetails row={currentAccountRow} data={portfolio.data} onrange={loadHistory} />

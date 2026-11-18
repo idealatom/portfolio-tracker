@@ -10,7 +10,7 @@ export const BITCOIN_WALLET_LIMIT = 10;
 export const AGENT_TOKEN_LIMIT = 10;
 
 export function canSyncWallet(account: Account): boolean {
-  return account.kind === 'evm' && account.source === 'debank' && !account.archived && account.syncPaused !== true;
+  return account.kind === 'evm' && account.source === 'debank' && !account.archived;
 }
 
 /** A metered renderer uses the first slots in account ID order without changing saved preferences. */

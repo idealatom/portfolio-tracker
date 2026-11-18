@@ -1,6 +1,6 @@
 import { base58 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 test('account rows use balance observation times and the account card keeps wallet details and confirmation accessible', async ({ page }, testInfo) => {
@@ -204,7 +204,19 @@ function debankPortfolio(count: number): PortfolioData {
   return { accounts: wallets, positions: [], observations: [], instruments: [], quotes: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } };
 }
 
-test('adds a wallet with sync paused at capacity, then switches the slot without archiving either wallet', async ({ page }) => {
+/** Switches an account's balance source in its edit form, confirming what that does to the account. */
+async function switchSource(page: Page, name: string, source: string) {
+  await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  await form.getByRole('radio', { name: source, exact: true }).check();
+  await expect(form.getByText('Confirm balance source change')).toBeVisible();
+  await form.getByLabel(/I understand/).check();
+  await form.getByRole('button', { name: 'Save account', exact: true }).click();
+  await expect(form).toBeHidden();
+}
+
+test('adds a wallet as Manual when every DeBank slot is in use, then frees a slot by turning another wallet Manual', async ({ page }) => {
   const data = debankPortfolio(10);
   await page.goto('/accounts');
   await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
@@ -216,35 +228,35 @@ test('adds a wallet with sync paused at capacity, then switches the slot without
   await form.getByLabel('Account name', { exact: true }).fill('Backup wallet');
   await form.getByLabel(/Public EVM address/).fill(`0x${'a'.repeat(40)}`);
   await form.getByRole('radio', { name: 'DeBank sync' }).check();
-  // The form has no pause switch of its own: a full slot list starts the wallet paused and says so.
+  // There is no pause: a sync is on or the wallet is kept by hand, and a full slot list says which to choose.
   await expect(form.getByRole('checkbox', { name: /Check balances/ })).toHaveCount(0);
-  await expect(form.getByText(/All DeBank sync slots are in use, so this wallet starts with sync paused/)).toBeVisible();
+  await expect(form.getByText(/All DeBank sync slots on this server are in use. Add this wallet as Manual/)).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Add account', exact: true })).toBeDisabled();
+  await form.getByRole('radio', { name: 'Manual', exact: true }).check();
   await form.getByRole('button', { name: 'Add account', exact: true }).click();
   const row = (name: string) => page.locator('.account-row').filter({ has: page.getByRole('button', { name, exact: true }) });
-  await expect(row('Backup wallet')).toContainText('DeBank sync paused');
+  await expect(row('Backup wallet')).not.toContainText('DeBank');
+  await page.getByRole('button', { name: 'Actions for Backup wallet', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /Pause|Resume/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
-  const menu = async (name: string, item: string) => {
-    await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
-    await page.getByRole('menuitem', { name: item, exact: true }).click();
-  };
-  await menu('Wallet 1', 'Pause sync');
+  await switchSource(page, 'Wallet 1', 'Manual');
   await expect(page.getByText('9 of 10 DeBank sync slots in use')).toBeVisible();
   await expect(row('Wallet 1')).toContainText('$125');
   await page.getByRole('button', { name: 'Wallet 1', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet 1' });
-  await expect(card.getByRole('button', { name: 'Resume sync', exact: true })).toBeVisible();
+  await expect(card.locator('.summary-line')).toContainText('Entered by hand');
   await expect(card.getByRole('button', { name: 'Sync DeBank', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await menu('Backup wallet', 'Resume sync');
+  await switchSource(page, 'Backup wallet', 'DeBank sync');
   await expect(page.getByText('10 of 10 DeBank sync slots in use')).toBeVisible();
   await page.reload();
-  await expect(row('Wallet 1')).toContainText('DeBank sync paused');
-  await expect(row('Backup wallet')).not.toContainText('sync paused');
+  await expect(row('Wallet 1')).not.toContainText('DeBank');
   await expect(row('Backup wallet')).toContainText('EVM wallet · DeBank');
 });
 
-test('shows why wallets exceed the DeBank cap and promotes the next wallet when a slot opens', async ({ page }) => {
+test('shows why wallets exceed the DeBank cap and promotes the next wallet when one turns Manual', async ({ page }) => {
   const data = debankPortfolio(12);
   data.accounts.reverse();
   await page.goto('/accounts');
@@ -256,14 +268,11 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await expect(wallet.locator('.value-cell')).toContainText('$125');
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet 11' });
-  await expect(card.getByText(/Pause sync on a wallet that has a slot/)).toBeVisible();
+  await expect(card.getByText(/Switch a wallet that has a slot to Manual/)).toBeVisible();
   await expect(card.getByRole('button', { name: 'Sync DeBank' })).toBeDisabled();
   await page.keyboard.press('Escape');
 
-  const first = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet 1', exact: true }) });
-  await page.getByRole('button', { name: 'Actions for Wallet 1', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Pause sync', exact: true }).click();
-  await expect(first.getByText('DeBank sync paused', { exact: true })).toBeVisible();
+  await switchSource(page, 'Wallet 1', 'Manual');
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 1 deferred')).toBeVisible();
   await expect(wallet).not.toContainText('No sync slot');
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();

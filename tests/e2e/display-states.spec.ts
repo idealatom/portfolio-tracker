@@ -4,7 +4,7 @@ import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 test('keeps investment totals within narrow dialogs and explains wallet and FX status', async ({ page }) => {
   const ownerId = '00000000-0000-4000-8000-000000000001';
   const broker = '00000000-0000-4000-8000-000000000002';
-  const paused = '00000000-0000-4000-8000-000000000003';
+  const handKept = '00000000-0000-4000-8000-000000000003';
   const emptyWallet = '00000000-0000-4000-8000-000000000004';
   const archived = '00000000-0000-4000-8000-000000000005';
   const time = new Date().toISOString();
@@ -17,7 +17,7 @@ test('keeps investment totals within narrow dialogs and explains wallet and FX s
   const data: PortfolioData = {
     accounts: [
       { ...base, id: broker, name: 'Investment account', kind: 'broker', address: null, source: 'manual' },
-      { ...base, id: paused, name: 'Paused wallet', kind: 'evm', address: `0x${'2'.repeat(40)}`, source: 'debank', syncPaused: true },
+      { ...base, id: handKept, name: 'Hand-kept wallet', kind: 'evm', address: `0x${'2'.repeat(40)}`, source: 'manual' },
       { ...base, id: emptyWallet, name: 'Empty wallet', kind: 'evm', address: `0x${'3'.repeat(40)}`, source: 'debank', totalValueUsd: '0', totalObservedAt: time, observationId: 'empty-sync' },
       { ...base, id: archived, name: 'Archived wallet', kind: 'evm', address: `0x${'4'.repeat(40)}`, source: 'debank', archived: true },
     ],
@@ -56,7 +56,7 @@ test('keeps investment totals within narrow dialogs and explains wallet and FX s
 
   await page.goto('/settings');
   const sources = page.locator('.source-list > div').filter({ hasText: 'DeBank wallets' });
-  await expect(sources).toContainText('1 enabled · 1 paused');
+  await expect(sources).toContainText('1 syncing · 1 kept by hand');
 
   // A review entry names the account that holds it.
   await page.goto('/');

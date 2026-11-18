@@ -105,7 +105,7 @@ it('stores one priced BTC balance after scanning both branches and retains it wh
   }
 }, 30_000);
 
-it('keeps a Bitcoin wallet by hand like an EVM wallet, then scans it and pauses the scan, keeping its key', async () => {
+it('keeps a Bitcoin wallet by hand like an EVM wallet, then scans it, keeping its key either way', async () => {
   const db = await openTestDatabase([owner]);
   try {
     const rpc: Database = async <T>(name: string, args: Record<string, unknown> = {}) => {
@@ -138,10 +138,10 @@ it('keeps a Bitcoin wallet by hand like an EVM wallet, then scans it and pauses 
     expect(scanned).toMatchObject({ source: 'bitcoin', valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: null, bitcoinXpub: xpub });
     await expect(db.exec(`update accounts set data = jsonb_set(data, '{valuationMode}', '"account_total"') where id = '${manual.id}'`)).rejects.toThrow(/accounts_bitcoin_check/);
 
-    // Paused, it keeps its balance and a manual sync explains why it waits.
-    const paused = await save({ id: manual.id, syncPaused: true }, 'pause-btc');
-    expect(paused.syncPaused).toBe(true);
-    await expect(runRefresh(owner, 'manual', { accountId: manual.id }, rpc, { password: PASSWORD }, fetch)).rejects.toThrow(/paused/i);
+    // There is no pause: a sync is on until the wallet turns manual again, which keeps its key.
+    await expect(db.exec(`update accounts set data = data || '{"syncPaused": true}' where id = '${manual.id}'`)).rejects.toThrow(/accounts_sync_paused_check/);
+    expect(await save({ id: manual.id, sync: 'manual' }, 'manual-again')).toMatchObject({ source: 'manual', bitcoinXpub: xpub });
+    await save({ id: manual.id, sync: 'bitcoin' }, 'scan-again');
 
     // A scanned wallet holds only its scanned balance; manual positions are closed first.
     const portfolio = await load();

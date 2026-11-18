@@ -26,8 +26,6 @@ export interface Account {
   binanceUid?: string;
   valuationMode: 'detailed' | 'account_total';
   source: BalanceSource;
-  /** Pause automatic balance checks while keeping existing holdings and market pricing. Absent means enabled. */
-  syncPaused?: boolean;
   totalValueUsd: DecimalString | null;
   totalObservedAt: string | null;
   observationId: string | null;

@@ -232,7 +232,7 @@ it('imports all Earn pages, rejects repeated rows and closes positions only afte
   expect(evaluatePortfolio(empty.state).items).toHaveLength(0);
 });
 
-it('keeps balances when the USD reference price is missing and retries pricing even with balance sync paused', async () => {
+it('keeps balances when the USD reference price is missing, and keeps pricing them once the account is kept by hand', async () => {
   const account = exchange('Binance');
   expect((await save(account, 'one')).status).toBe(200);
   failure = 'usdt_quote';
@@ -241,19 +241,23 @@ it('keeps balances when the USD reference price is missing and retries pricing e
   expect(first.state.positions).toContainEqual(expect.objectContaining({ accountId: account.id, instrumentId: 'binance:BTC', quantity: '1.25' }));
   expect(first.state.quotes).toHaveLength(0);
 
-  expect((await save({ ...first.state.accounts[0], syncPaused: true })).status).toBe(200);
+  // Turning the account manual hands its balances over and forgets the API key.
+  expect((await save({ ...first.state.accounts[0], source: 'manual' })).status).toBe(200);
+  expect((await db.query('select account_id from binance_connections where account_id=$1', [account.id])).rows).toEqual([]);
   failure = undefined;
   const beforePricing = calls;
   await db.exec("insert into source_refresh_slots(source,next_allowed_at) values ('fx',now() + interval '2 hours')");
   expect(await runCron()).toMatchObject({ status: 'complete' });
   const priced = await read();
-  expect(priced.state.positions).toEqual(first.state.positions);
+  const kept = (positions: { accountId: string; instrumentId: string | null; quantity: string | null; source: string }[]) => positions.filter(position => position.accountId === account.id).map(({ instrumentId, quantity }) => ({ instrumentId, quantity }));
+  expect(kept(priced.state.positions)).toEqual(kept(first.state.positions));
+  expect(priced.state.positions.filter((position: { accountId: string; closed: boolean }) => position.accountId === account.id && !position.closed).every((position: { source: string }) => position.source === 'manual')).toBe(true);
   const btc = priced.state.quotes.find((quote: { instrumentId: string }) => quote.instrumentId === 'binance:BTC');
   expect(btc).toMatchObject({ price: '99000', observedAt: btc.fetchedAt });
   expect(calls - beforePricing).toBe(1);
 });
 
-it('syncs due Binance accounts after a deferred DeBank turn and skips paused accounts', async () => {
+it('syncs due Binance accounts after a deferred DeBank turn and skips accounts kept by hand', async () => {
   const pair = await connectPair();
   server = createHandler({ password: PASSWORD, renderer: {
     name: 'cloudflare', dailyLimitSeconds: 420, walletLimit: 10,
@@ -272,12 +276,12 @@ it('syncs due Binance accounts after a deferred DeBank turn and skips paused acc
   expect((await read()).state.positions.filter((position: { pool: string }) => position.pool === 'Spot')).toHaveLength(2);
   const synced = await read();
   const syncedFirst: Account = synced.state.accounts.find((account: Account) => account.id === pair[0].id);
-  expect((await save({ ...syncedFirst, syncPaused: true })).status).toBe(200);
+  expect((await save({ ...syncedFirst, source: 'manual' })).status).toBe(200);
   await db.exec("update binance_connections set attempted_at = now() - interval '2 hours'");
   await runCron();
   await runCron();
   const result = await read();
-  expect(result.state.accounts.find((account: Account) => account.id === pair[0].id)).toMatchObject({ observationId: syncedFirst.observationId, syncPaused: true });
+  expect(result.state.accounts.find((account: Account) => account.id === pair[0].id)).toMatchObject({ source: 'manual', observationId: null });
   const second: Account = result.state.accounts.find((account: Account) => account.id === pair[1].id);
   expect(second.observationId).not.toBe(synced.state.accounts.find((account: Account) => account.id === second.id).observationId);
 });

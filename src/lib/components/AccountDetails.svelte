@@ -52,7 +52,6 @@
       {#if explained}<span class:warning={!!row.problem || row.withoutSlot}>{explained}</span>{/if}
       {#if row.syncs && row.retryAfter}<span>{nextAttempt}: {dateTime(row.retryAfter, data.settings)}</span>{/if}
       {#if row.lastSync?.sourceAge}<span>DeBank data age: {row.lastSync.sourceAge}</span>{/if}
-      {#if account.syncPaused && !account.archived}<span>The last recorded balances stay in the portfolio. Market prices still update.</span>{/if}
     </div>
   {:else if row.overdue}
     <p class="account-note warning">{row.status.hint} Confirm or edit the balances below to mark them as checked.</p>

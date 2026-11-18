@@ -240,11 +240,11 @@ describe('held stock refresh', () => {
     expect(h.browserAttempts()).toEqual(['wallet-2', 'wallet-1']);
   });
 
-  it('skips a paused wallet in the rotation and refuses a direct balance check', async () => {
+  it('skips a wallet kept by hand in the rotation and explains a direct balance check', async () => {
     const h = harness([]);
     h.addWallets();
-    h.saved.accounts[1].syncPaused = true;
-    await expect(h.run('manual', { accountId: 'wallet-1' })).rejects.toMatchObject({ code: 'SYNC_PAUSED' });
+    h.saved.accounts[1].source = 'manual';
+    expect(await h.run('manual', { accountId: 'wallet-1' })).toMatchObject({ errors: [expect.objectContaining({ accountId: 'wallet-1', code: 'manual_confirmation_required' })] });
     expect(h.browserAttempts()).toEqual([]);
     await h.run('cron');
     expect(h.browserAttempts()).toEqual(['wallet-2']);

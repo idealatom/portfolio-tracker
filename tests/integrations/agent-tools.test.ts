@@ -95,13 +95,13 @@ describe('agent position patches', () => {
 
 it('reports unknown value for a Binance account awaiting its first sync', async () => {
   const state = data([]);
-  state.accounts = [{ ...bank(), kind: 'exchange', source: 'binance', detailComplete: false, stale: true, syncPaused: true }];
+  state.accounts = [{ ...bank(), kind: 'exchange', source: 'binance', detailComplete: false, stale: true }];
   const tools = portfolioTools({
     portfolio: async () => ({ state, version: 1 }),
     call: async () => { throw new Error('Unexpected mutation'); }
   }, 'read', () => now);
   const result = await tools.find(tool => tool.name === 'get_portfolio')!.run({});
-  expect(result).toMatchObject({ accounts: [{ valueUsd: null, syncPaused: true }] });
+  expect(result).toMatchObject({ accounts: [{ valueUsd: null, sync: 'binance' }] });
 });
 
 describe('agent account patches', () => {

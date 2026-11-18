@@ -94,24 +94,24 @@ describe('account deletion and the active wallet limit', () => {
     expect((await stored()).accounts.map(row => row.address)).toContain(ADDRESS);
   });
 
-  it('only counts wallets with DeBank sync enabled toward the ten slots', async () => {
+  it('only reads wallets with DeBank sync on, and a wallet turned manual frees its slot', async () => {
     const current = (await stored()).accounts.filter(row => row.id !== '00000000-0000-4000-8000-000000000013');
     const wallets = (count: number, start: number, extra: Row = {}) => Array.from({ length: count }, (_, index) => wallet(`00000000-0000-4000-8000-0000000002${String(start + index).padStart(2, '0')}`, `0x${String(start + index).padStart(40, '0')}`, extra));
     const existing = (await stored()).accounts.filter(row => row.id === '00000000-0000-4000-8000-000000000013');
     const archived = wallets(3, 1, { source: 'debank', archived: true });
     const active = wallets(10, 4, { source: 'debank' });
-    const [paused] = wallets(1, 14, { source: 'debank', syncPaused: true });
+    const [manual] = wallets(1, 14, { source: 'manual' });
     const positions = [position(CASH, BANK)];
     const otherAccounts = [...current, ...existing, ...archived];
-    await commit('ten-enabled', { accounts: [...otherAccounts, ...active, paused], positions });
-    const resumed = { ...paused, version: 2, syncPaused: false };
+    await commit('ten-enabled', { accounts: [...otherAccounts, ...active, manual], positions });
+    const synced = { ...manual, version: 2, source: 'debank' };
 
     const run = (await db.query<{ result: { runId: string; leaseToken: string } }>("select acquire_refresh($1,'manual') result", [A])).rows[0].result;
-    const reserve = async () => (await db.query<{ result: unknown }>('select reserve_browser_attempt($1,$2,$3,420) result', [run.runId, run.leaseToken, paused.id])).rows[0].result;
-    expect(await reserve()).toEqual({ status: 'deferred', reason: 'sync_paused' });
-    expect((await db.query('select id from browser_attempts where account_id=$1', [paused.id])).rows).toEqual([]);
+    const reserve = async () => (await db.query<{ result: unknown }>('select reserve_browser_attempt($1,$2,$3,420) result', [run.runId, run.leaseToken, manual.id])).rows[0].result;
+    await expect(reserve()).rejects.toThrow(/ACCOUNT_NOT_AUTOMATIC/);
+    expect((await db.query('select id from browser_attempts where account_id=$1', [manual.id])).rows).toEqual([]);
     const [first, ...remaining] = active;
-    await commit('swap-slot', { accounts: [...otherAccounts, { ...first, version: 2, syncPaused: true }, ...remaining, resumed], positions });
+    await commit('swap-slot', { accounts: [...otherAccounts, { ...first, version: 2, source: 'manual' }, ...remaining, synced], positions });
     expect(await reserve()).toMatchObject({ status: 'acquired' });
   });
 

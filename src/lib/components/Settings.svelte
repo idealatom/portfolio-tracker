@@ -33,8 +33,8 @@
   let cryptoQuotes = $derived(quoteProviders.has('defillama'));
   let debankWallets = $derived(portfolio.data?.accounts.filter(account => account.source === 'debank' && !account.archived) ?? []);
   let syncEnabled = $derived(debankWallets.filter(canSyncWallet).length);
-  let syncPaused = $derived(debankWallets.filter(account => account.syncPaused).length);
-  let walletSyncStatus = $derived([syncEnabled ? `${syncEnabled} enabled` : '', syncPaused ? `${syncPaused} paused` : ''].filter(Boolean).join(' · ') || 'Not used');
+  let syncManual = $derived(portfolio.data?.accounts.filter(account => account.kind === 'evm' && account.source === 'manual' && !account.archived).length ?? 0);
+  let walletSyncStatus = $derived([syncEnabled ? `${syncEnabled} syncing` : '', syncManual ? `${syncManual} kept by hand` : ''].filter(Boolean).join(' · ') || 'Not used');
   let sources = $derived([
     { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh' },
     { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly · Yahoo Finance' : 'Manual prices' },

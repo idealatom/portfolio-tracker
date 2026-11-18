@@ -1,7 +1,7 @@
 <script lang="ts">
   import { BITCOIN_FORMATS, bitcoinAccountKey, bitcoinFormatLabels, type BitcoinScanMode } from '#lib/domain/bitcoin.ts';
   import { untrack } from 'svelte';
-  import { accountWithAddress, accountsWithSameName, canSyncWallet, duplicateAddressMessage, evaluatePortfolio, validateAccount } from '#lib/domain/index.ts';
+  import { accountWithAddress, accountsWithSameName, canSyncWallet, duplicateAddressMessage, evaluatePortfolio, isSynced, switchBalanceSource, SYNC_SOURCES, syncSourceFor, validateAccount } from '#lib/domain/index.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
@@ -31,18 +31,20 @@
     if (value === draft.kind) return;
     // A Bitcoin wallet is scanned unless it is kept by hand; other accounts start manual.
     Object.assign(draft, { kind: value as Account['kind'], address: null, source: value === 'bitcoin' ? 'bitcoin' : 'manual', valuationMode: 'detailed', totalValueUsd: null });
-    delete draft.syncPaused;
     apiKey = apiSecret = '';
   }
-  /** Wallets choose where their balance comes from the same way: by hand, or from their sync. */
-  const walletSync = { evm: ['debank', 'DeBank sync'], bitcoin: ['bitcoin', 'Bitcoin sync'] } as const;
+  /** The sync this type of account can use. The demo has no Binance keys to read, so its exchanges stay manual. */
+  let sync = $derived.by(() => { const source = syncSourceFor(draft.kind); return source === 'binance' && portfolio.demo && draft.source !== 'binance' ? null : source; });
+  /** Every account with a sync chooses its balance source the same way: by hand, or from that sync. */
   function chooseSource(value: string) {
     draft.source = value as Account['source'];
-    if (value === 'manual') { delete draft.syncPaused; return; }
-    // A sync values the wallet by what it finds; a full DeBank slot list starts the wallet paused.
-    if (value === 'bitcoin') Object.assign(draft, { valuationMode: 'detailed', totalValueUsd: null });
-    if (value === 'debank' && initial.account?.source !== 'debank' && atLimit) draft.syncPaused = true;
+    // A sync values the account by what it finds.
+    if (value !== 'manual') Object.assign(draft, { valuationMode: 'detailed', totalValueUsd: null });
+    else apiKey = apiSecret = '';
   }
+  /** A metered renderer syncs a limited number of DeBank wallets; a new one past the limit stays manual. */
+  let noDeBankSlot = $derived(draft.source === 'debank' && initial.account?.source !== 'debank' && atLimit);
+  let wallet = $derived(draft.kind === 'evm' || draft.kind === 'bitcoin');
   let savedKey = $derived(account ? accountKey(account) : null);
   let error = $state('');
   /** Why an existing wallet's address or key stays as it is, and what to do instead. */
@@ -51,13 +53,25 @@
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
   const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]));
   $effect(() => { dirty = JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields; });
-  let changingMode = $derived(!!account && (account.kind === 'evm' || account.kind === 'bitcoin') && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
+  let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
+  /** The portfolio after saving, by the same rule the server applies when the balance source changes. */
   let proposed = $derived.by(() => {
-    if (!changingMode || !checkedOn) return null;
-    const next = { ...draft, totalObservedAt: checkedAt(checkedOn, initial.account?.totalObservedAt) };
-    if (next.source === 'manual') delete next.syncPaused;
-    return validateAccount(next, data.accounts).length ? null : evaluatePortfolio({ ...data, accounts: [...data.accounts.filter((item) => item.id !== draft.id), next] });
+    if (!changingMode || !account || !checkedOn) return null;
+    const next = { ...draft, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
+    if (validateAccount(next, data.accounts).length) return null;
+    const after = { ...data, accounts: data.accounts.map((item) => item.id === next.id ? next : item), positions: [...data.positions] };
+    switchBalanceSource(after, account, next, new Date().toISOString());
+    return evaluatePortfolio(after);
+  });
+  let openPositions = $derived(account ? data.positions.filter((position) => position.accountId === account.id && !position.closed) : []);
+  /** What a change of balance source does to the account's positions. */
+  let sourceChange = $derived.by(() => {
+    if (!account || draft.source === account.source) return '';
+    const count = openPositions.length, positions = `${count} ${count === 1 ? 'position' : 'positions'}`;
+    if (isSynced(account)) return `${count ? `Its ${positions} ${count === 1 ? 'becomes' : 'become'} yours to edit` : 'Its balance becomes yours to keep'}, from where ${SYNC_SOURCES[account.source].provider} left ${count === 1 ? 'it' : 'them'}.`;
+    const provider = SYNC_SOURCES[draft.source as keyof typeof SYNC_SOURCES].provider;
+    return `${count ? `Its ${positions} kept by hand ${count === 1 ? 'closes' : 'close'}; ` : ''}${provider} fills the account from its next sync.`;
   });
 
   async function submit(event: SubmitEvent) {
@@ -69,7 +83,6 @@
       next.bitcoinScanMode = next.bitcoinXpub.startsWith('xpub') ? bitcoinScanMode : undefined;
     }
     if (next.source === 'bitcoin') Object.assign(next, { valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: initial.account?.source === 'bitcoin' ? initial.account.totalObservedAt : null });
-    if (next.source === 'manual') delete next.syncPaused;
     const issues = validateAccount(next, data.accounts);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
     const credentials = next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined;
@@ -123,8 +136,17 @@
         </label>
       {/if}
     {/if}
-    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [...walletSync[draft.kind]]], draft.source, chooseSource)}
-    {#if draft.source === 'manual'}
+  {/if}
+  {#if sync}
+    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [sync, `${SYNC_SOURCES[sync].provider} sync`]], draft.source, chooseSource)}
+    {#if draft.source === 'binance' && !portfolio.demo}
+      <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
+      <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>
+    {/if}
+    {#if draft.source !== 'manual'}
+      <small class="source-note" class:form-error={noDeBankSlot}>{noDeBankSlot ? 'All DeBank sync slots on this server are in use. Add this wallet as Manual, or switch another wallet to Manual first.'
+        : `${SYNC_SOURCES[sync].reads}${draft.source === 'binance' ? ` ${account?.source === 'binance' ? 'Enter both fields to replace the key. ' : ''}Use a read-only HMAC key with trading and transfer permissions disabled.` : ''}`}</small>
+    {:else if wallet}
       {@render choice('account-valuation', 'Valuation method', [['detailed', 'Sum of positions'], ['account_total', 'One net value']], draft.valuationMode, (value) => draft.valuationMode = value as Account['valuationMode'])}
       {#if draft.valuationMode === 'account_total'}
         <div class="form-grid">
@@ -132,34 +154,15 @@
           <label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>
         </div>
       {/if}
-    {:else}
-      <small class="source-note">{draft.source === 'bitcoin' ? 'Scans the key’s receive and change addresses for confirmed BTC through a public explorer, which sees those addresses.'
-        : draft.syncPaused && initial.account?.source !== 'debank' ? 'All DeBank sync slots are in use, so this wallet starts with sync paused. Resume it from the account when a slot is free.'
-        : 'Reads the public DeBank portfolio of this address.'} Pause or resume sync from the account.</small>
-    {/if}
-  {:else if draft.kind === 'exchange' && (!portfolio.demo || draft.source === 'binance')}
-    {#if account?.source !== 'binance'}
-      {@render choice('account-source', 'Balance source', [['manual', 'Manual'], ['binance', 'Binance sync']], draft.source, (value) => {
-        draft.source = value as Account['source'];
-        if (value === 'manual') {
-          apiKey = apiSecret = '';
-          delete draft.syncPaused;
-        }
-      })}
-    {/if}
-    {#if draft.source === 'binance' && !portfolio.demo}
-      <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
-      <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>
-      <small>{account?.source === 'binance' ? 'Enter both fields to connect or replace the key. ' : ''}Use a read-only HMAC key with trading and transfer permissions disabled.</small>
     {/if}
   {/if}
   <WebsiteIconField bind:value={draft.websiteUrl} label={draft.name} logo={draft.kind === 'bitcoin' ? tokenIcons.bitcoin : null} fallback={draft.kind === 'evm' ? walletIcon(draft.address) : null} />
   {#if changingMode}
-    <div class="notice warning"><strong>Confirm valuation change</strong><p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
+    <div class="notice warning"><strong>{sourceChange ? 'Confirm balance source change' : 'Confirm valuation change'}</strong>{#if sourceChange}<p>{sourceChange}</p>{/if}<p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
   {#if error}<p class="form-error" role="alert">{error}</p>{/if}
-  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || !!matchingAddress || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
+  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || !!matchingAddress || noDeBankSlot || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
 </form>
 
 <style>

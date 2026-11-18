@@ -12,12 +12,12 @@
   import { accountLabels, compareAmounts, compareKnown, compareNames, knownTime, listMoney } from './display';
   import { accountKey, formatShare, type AccountRow } from './account-rows.ts';
   import CopyButton from './CopyButton.svelte';
-  let { data, valuation, rows, busy, syncing, onadd, onselect, onedit, onsync, onsyncchange, onarchive, ondelete }: {
+  let { data, valuation, rows, busy, syncing, onadd, onselect, onedit, onsync, onarchive, ondelete }: {
     data: PortfolioData; valuation: PortfolioValuation; rows: AccountRow[]; busy: boolean; syncing: string | null;
     onadd: () => void;
     /** Opens the account's card. */
     onselect: (account: Account) => void;
-    onedit: (account: Account) => void; onsync: (account: Account) => void; onsyncchange: (account: Account) => void; onarchive: (account: Account) => void;
+    onedit: (account: Account) => void; onsync: (account: Account) => void; onarchive: (account: Account) => void;
     /** Asks to confirm deleting the account. */
     ondelete: (account: Account) => void;
   } = $props();
@@ -127,7 +127,6 @@
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />Edit</DropdownMenu.Item>
         {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={busy || syncing !== null || row.withoutSlot} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
-        {#if account.source !== 'manual' && !account.archived}<DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onsyncchange(account)}><ActionIcon name={account.syncPaused ? 'resume' : 'pause'} />{account.syncPaused ? 'Resume sync' : 'Pause sync'}</DropdownMenu.Item>{/if}
         <DropdownMenu.Separator class="row-menu-separator" />
         <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>

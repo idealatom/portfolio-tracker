@@ -6,6 +6,7 @@ import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
 import { isWebsiteUrl } from '../shared/icon-origins.ts';
 import { eip55 } from './records.ts';
+import { isSynced, SYNC_SOURCES } from './sync-sources.ts';
 
 export function isDecimal(value: unknown, allowNegative = false): value is string {
   return typeof value === 'string' && value.length <= 160 && (allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/).test(value);
@@ -73,16 +74,14 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   for (const field of ['id', 'ownerId'] as const) if (typeof account[field] !== 'string' || !account[field]) add(field, 'A record identifier is required');
   for (const field of ['detailComplete', 'stale', 'archived'] as const) if (typeof account[field] !== 'boolean') add(field, 'Expected a boolean');
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
-  if (account.syncPaused !== undefined && (typeof account.syncPaused !== 'boolean' || account.source === 'manual')) add('syncPaused', 'Only synced accounts can pause sync');
   if (account.binanceUid !== undefined && (account.source !== 'binance' || typeof account.binanceUid !== 'string'
     || !/^[1-9][0-9]{0,15}$/.test(account.binanceUid))) add('binanceUid', 'Invalid Binance account UID');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
-  // Wallets keep their address or key either way; their balances are synced or entered by hand.
-  if (account.kind === 'bitcoin' ? account.source !== 'bitcoin' && account.source !== 'manual'
-    : account.source !== 'manual' && !(account.source === 'debank' && account.kind === 'evm')
-      && !(account.source === 'binance' && account.kind === 'exchange' && account.totalValueUsd === null)) add('source', 'Invalid account source');
+  // Every account is kept by hand or by the one sync its type can use.
+  if (isSynced(account) ? SYNC_SOURCES[account.source]?.kind !== account.kind || (account.source === 'binance' && account.totalValueUsd !== null)
+    : account.source !== 'manual') add('source', 'Invalid account source');
   if (account.valuationMode === 'account_total' && account.kind !== 'evm' && account.kind !== 'bitcoin') add('valuationMode', 'Account totals are available for wallets only');
   if (account.valuationMode === 'account_total' && account.source === 'bitcoin') add('valuationMode', 'A Bitcoin sync values the wallet by its balance; enter a total by hand instead');
   if (account.kind === 'evm') {

@@ -1,5 +1,5 @@
 import { currencies } from '../catalog.ts';
-import { canSyncWallet, createSnapshot, Decimal, isYahooListing, walletsOutsideSyncLimit } from '../domain/index.ts';
+import { createSnapshot, Decimal, isSynced, isYahooListing, walletsOutsideSyncLimit, type SyncSource } from '../domain/index.ts';
 import type { Account, Observation } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-errors.ts';
@@ -16,8 +16,8 @@ import { storeWalletPrices, walletPriceCandidates, type FetchedPrices } from './
 /** Time a scheduled invocation may spend before its 70-second HTTP budget runs out. */
 const INVOCATION_BUDGET_MS = 62_000;
 
-/** Each source's balance sync. Accounts of any other source are confirmed by hand. */
-const syncers: Partial<Record<Account['source'], (account: Account, context: SyncContext) => Promise<SyncOutcome>>> = {
+/** How each sync reads its service; every source in the registry has one. Manual accounts are confirmed by hand. */
+const syncers: Record<SyncSource, (account: Account, context: SyncContext) => Promise<SyncOutcome>> = {
   binance: refreshBinanceAccount, bitcoin: refreshBitcoinWallet, debank: refreshDeBankWallet
 };
 
@@ -72,10 +72,10 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const initial = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...NO_HISTORY });
     const requested = options.accountId ? initial.accounts.find(account => account.id === options.accountId && !account.archived) : undefined;
     if (options.accountId && !requested) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
-    if (requested?.syncPaused) throw new RequestError('SYNC_PAUSED', refreshProblemMessage({ source: requested.source, code: requested.source === 'binance' ? 'binance_paused' : 'sync_paused' }), 409);
     const outsideSyncLimit = walletsOutsideSyncLimit(initial.accounts, config.renderer?.walletLimit ?? null);
-    const accounts = initial.accounts.filter(account => (canSyncWallet(account) && !outsideSyncLimit.has(account.id))
-      || ((account.source === 'bitcoin' || account.source === 'binance') && !account.archived && !account.syncPaused)).sort((left, right) => left.id.localeCompare(right.id));
+    // Every synced account takes its turn; DeBank wallets beyond a metered renderer's slots wait for one.
+    const accounts = initial.accounts.filter(account => isSynced(account) && !account.archived && !outsideSyncLimit.has(account.id))
+      .sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
     const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
@@ -141,7 +141,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const account = requested ?? accounts[walletIndex];
     if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
       if (!options.accountId) cursor = (walletIndex + 1) * 2;
-      const sync = syncers[account.source];
+      const sync = isSynced(account) ? syncers[account.source] : undefined;
       const outcome = sync ? await sync(account, { state, rpc, config, transport, errors, lease, outsideSyncLimit, deadline, requested: !!options.accountId, manual: trigger === 'manual' }) : {};
       if (!sync) errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
       if (outcome.observation) {

@@ -152,11 +152,11 @@ describe('one persisted refresh coordinator', () => {
     await run('cron');
     expect(reserved).toEqual([accounts[0].id]);
     expect(await run('manual', accounts[10].id)).toMatchObject({
-      status: 'deferred', errors: [{ accountId: accounts[10].id, code: 'wallet_limit', message: expect.stringContaining('Pause') }]
+      status: 'deferred', errors: [{ accountId: accounts[10].id, code: 'wallet_limit', message: expect.stringContaining('Manual') }]
     });
     expect(reserved).toHaveLength(1);
 
-    accounts[0].syncPaused = true;
+    accounts[0].source = 'manual';
     await run('manual', accounts[10].id);
     expect(reserved).toEqual([accounts[0].id, accounts[10].id]);
   });

@@ -1,5 +1,5 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, validatePortfolio } from '../domain/index.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
@@ -8,7 +8,7 @@ export class RequestError extends Error {
 
 /** How wallets sync with DeBank on this server: `walletLimit` is how many may, or null when the browser that reads DeBank is not metered. */
 interface DeBankSync { walletLimit: number | null }
-const walletLimitMessage = (limit: number) => `Up to ${limit} wallets can sync with DeBank. Pause sync on another wallet to free a slot. Manual, paused and archived wallets do not count.`;
+const walletLimitMessage = (limit: number) => `Up to ${limit} wallets can sync with DeBank. Switch another wallet to Manual to free a slot. Manual and archived wallets do not count.`;
 
 export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), debank: DeBankSync | null = null): { state: PortfolioData; reason: Snapshot['reason'] } {
   const state = structuredClone(data);
@@ -60,9 +60,8 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const index = state.accounts.findIndex((row) => row.id === account.id);
       const previous = index < 0 ? undefined : state.accounts[index];
       if (previous && (previous.kind !== account.kind || previous.address !== account.address)) throw new RequestError('INVALID_REQUEST', 'Create a new account to change its type or address.');
-      // Older clients may omit the pause setting on an edit; keep the saved choice.
-      if (account.source === previous?.source && account.syncPaused === undefined && previous.syncPaused !== undefined) account.syncPaused = previous.syncPaused;
-      if (previous?.source === 'binance' && account.source !== 'binance') throw new RequestError('INVALID_REQUEST', 'Pause Binance sync to keep the last recorded balances.');
+      // A synced account turning manual keeps its positions by hand; a sync turning on takes them over.
+      if (previous) switchBalanceSource(state, previous, account, now);
       if (account.source === 'binance') {
         const connected = previous?.source === 'binance' ? previous : undefined;
         Object.assign(account, { binanceUid: connected?.binanceUid, totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
@@ -95,7 +94,8 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (account.source === 'manual' && account.totalValueUsd !== null && (account.totalValueUsd !== previous?.totalValueUsd || account.totalObservedAt !== previous?.totalObservedAt || !previous?.observationId)) {
         if (!account.totalObservedAt || Date.parse(account.totalObservedAt) > Date.parse(now)) throw new RequestError('INVALID_DATA', 'A valid observation date in the past is required.', 422);
         account.observationId = recordTotal(account.id, account.totalObservedAt, account.totalValueUsd).id;
-      } else if (previous && account.source !== 'binance') account.observationId = previous.observationId;
+      // The same source keeps the account's last observation; a new source starts from its own.
+      } else if (previous && account.source === previous.source && account.source !== 'binance') account.observationId = previous.observationId;
       if (index >= 0) {
         if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
         state.accounts[index] = account;
