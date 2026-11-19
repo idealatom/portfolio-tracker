@@ -81,7 +81,7 @@ test('assigns a country to selected assets and lets remaining assets inherit the
   await dialog.getByRole('button', { name: 'Assign country (2)' }).click();
   await expect(dialog).toBeHidden();
   await page.goto('/');
-  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50.00');
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50');
   await expect(table.getByRole('button', { name: 'Assign country' })).toHaveCount(0);
   await table.getByRole('link', { name: 'Unspecified' }).click();
   await expect(page.getByRole('combobox', { name: 'Group by' })).toBeHidden();
@@ -92,7 +92,7 @@ test('assigns a country to selected assets and lets remaining assets inherit the
   await dialog.getByRole('button', { name: 'Assign country (1)' }).click();
   await expect(dialog).toBeHidden();
   await page.goto('/');
-  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50.00');
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$50');
   const emirates = table.getByRole('row', { name: /United Arab Emirates/ });
   await expect(emirates).toContainText('50.0%');
   await expect(emirates.locator('.fi-ae')).toBeVisible();
@@ -106,7 +106,7 @@ test('overview country balances lead to filtered holdings and class tabs switch 
   await addCash(page, 'Pocket cash', '25', 'USD', 'Cash box');
   await page.goto('/');
   const table = page.getByRole('table', { name: 'Portfolio by jurisdiction' });
-  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$75.00');
+  await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('$75');
   await expect(table.getByRole('row', { name: /Cyprus/ })).toContainText('75.0%');
   await expect(table.getByRole('row', { name: /Unspecified/ })).toContainText('25.0%');
   await table.getByRole('link', { name: 'Unspecified' }).click();
@@ -502,22 +502,22 @@ test('the old History page opens the overview, whose chart can show one account'
   await page.goto('/history');
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('link', { name: 'History' })).toHaveCount(0);
-  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await expect(page.locator('.chart-value')).toHaveText('$350');
   await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Second bank', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$50.00');
+  await expect(page.locator('.chart-value')).toHaveText('$50');
   await expect(page.locator('.chart-empty')).toHaveCount(0);
   await page.getByRole('button', { name: 'Reset chart scope', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await expect(page.locator('.chart-value')).toHaveText('$350');
 });
 
 test('manual balance is saved, survives reload, and appears in immutable history', async ({ page }, testInfo) => {
   await addAccount(page);
   await addCash(page, 'Checking balance', '1234.56');
   await page.goto('/');
-  await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('$1,235', { exact: true }).first()).toBeVisible();
   await page.reload();
-  await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('$1,235', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview.png'), fullPage: true });
   expect(await savedValues(page)).toContain(1234.56);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
@@ -601,7 +601,7 @@ test('JSON backup restores into a separate empty browser session', async ({ page
   await fresh.getByRole('button', { name: 'Confirm import', exact: true }).click();
   await expect(fresh.getByText('Import completed.', { exact: true })).toBeVisible();
   await fresh.goto('/');
-  await expect(fresh.getByText('$987.65', { exact: true }).first()).toBeVisible();
+  await expect(fresh.getByText('$988', { exact: true }).first()).toBeVisible();
   expect(await savedValues(fresh)).toContain(987.65);
 });
 
@@ -648,7 +648,7 @@ test('CSV duplicate preview requires selecting rows and appends only selected po
   await page.getByRole('button', { name: 'Confirm import', exact: true }).click();
   await expect(page.getByText('Import completed.', { exact: true })).toBeVisible();
   await page.goto('/');
-  await expect(page.getByText('$100.00', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('$100', { exact: true }).first()).toBeVisible();
 });
 
 test('canceling a DeFi breakdown edit does not alter the saved position', async ({ page }) => {
@@ -684,7 +684,7 @@ test('archiving and restoring an account changes only the current composition', 
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Everyday bank', exact: true })).toHaveCount(0);
   await page.goto('/');
-  await expect(page.getByText('$0.00', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('$0', { exact: true }).first()).toBeVisible();
   await page.goto('/accounts');
   await page.getByLabel('Show archived accounts').check();
   await page.getByRole('button', { name: 'Everyday bank', exact: true }).click();
@@ -693,7 +693,7 @@ test('archiving and restoring an account changes only the current composition', 
   await expect(card.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.goto('/');
-  await expect(page.getByText('$500.00', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('$500', { exact: true }).first()).toBeVisible();
   await page.goto('/');
   await expect(page.locator('.chart-change strong')).toBeVisible();
   await expect(page.locator('.change-percent')).toHaveCount(0);

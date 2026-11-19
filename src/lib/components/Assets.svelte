@@ -10,6 +10,7 @@
   import { chainById } from '#lib/catalog.ts';
   import ActionIcon from './ActionIcon.svelte';
   import CountryFlag from './CountryFlag.svelte';
+  import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import AssignCountryButton from './AssignCountryButton.svelte';
   import { countries, countryName } from '#lib/domain/countries.ts';
   import AssetIcon from './AssetIcon.svelte';
@@ -20,7 +21,7 @@
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import { allColumns, AssetView, settingLabels, sortLabels, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
-  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
+  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, wholeMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, accountId, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
@@ -109,6 +110,7 @@
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
     const account = accountsById.get(position.accountId);
     const country = position.countryCode ?? account?.countryCode;
+    const jurisdiction = jurisdictionKey(position, account);
     const trend = position.closed ? undefined : trends?.get(position.id);
     const assetClass = classOf(position);
     const valueUsd = position.closed ? '0' : value?.valueUsd;
@@ -116,7 +118,7 @@
     const staleAbout = !position.closed && value?.valueUsd != null && value.stale ? staleSubject(value, position) : null;
     return {
       position, instrument, value, valueUsd, share: shareOf(valueUsd, position.direction === 'liability')?.toFixed() ?? null,
-      quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, country, trend,
+      quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, country, jurisdiction, trend,
       change: trend?.change?.percent ?? null,
       investment: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, quotes).investment : undefined,
       availability: positionAvailability(position, account, clock.now),
@@ -139,7 +141,7 @@
       && (!view.types.length || view.types.includes(row.assetClass))
       && (!view.availabilities.length || !position.closed && !row.account?.archived && view.availabilities.includes(row.availability))
       && (!view.selectedNetworks.length || row.chainId !== null && view.selectedNetworks.includes(row.chainId))
-      && (!view.jurisdictions.length || view.jurisdictions.includes(row.country ?? 'unspecified'))
+      && (!view.jurisdictions.length || view.jurisdictions.includes(row.jurisdiction))
       && (!view.selectedProtocols.length || position.protocol !== null && view.selectedProtocols.includes(position.protocol))
       && (!view.hideSmall || amount == null || new Decimal(amount).abs().gte(1))
       && matchesQuality && `${row.name} ${instrument?.symbol ?? ''} ${position.protocol ?? ''}`.toLowerCase().includes(view.search.toLowerCase().trim());
@@ -179,8 +181,8 @@
   let largestShare = $derived(Math.max(1e-9, ...rows.map(row => row.valueUsd != null && row.position.direction === 'asset' && Number(valuation.assetsUsd) > 0 ? Number(row.valueUsd) / Number(valuation.assetsUsd) * 100 : 0)));
   let scopedRows = $derived(allRows.filter(row => !accountId || row.position.accountId === accountId));
   let countryOptions = $derived.by(() => {
-    const used = new Set(scopedRows.map(row => row.country));
-    return [...countries.filter(country => used.has(country.value)), { value: 'unspecified', label: 'Unspecified' }];
+    const used = new Set(scopedRows.map(row => row.jurisdiction));
+    return [...countries.filter(country => used.has(country.value)), ...(used.has('decentralised') ? [{ value: 'decentralised', label: 'Decentralised' }] : []), { value: 'unspecified', label: 'Unspecified' }];
   });
   let networks = $derived([...new Set(scopedRows.map((row) => row.chainId).filter((id): id is string => !!id))]
     .map((id) => ({ value: id, label: chainById(id)?.name ?? `Chain ${id}`, chainId: id })));
@@ -191,7 +193,7 @@
   const qualityOptions = [{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }];
   const groupOptions = [{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }];
   let accountOptions = $derived(data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null })));
-  const countryChoices = [{ value: 'unspecified', label: 'Unspecified' }, ...countries];
+  const countryChoices = [{ value: 'unspecified', label: 'Unspecified' }, { value: 'decentralised', label: 'Decentralised' }, ...countries];
 
   type Chip = { key: string; label: string; countryCode?: string; remove: () => void };
   type Choice = { value: string; label: string; countryCode?: string };
@@ -343,7 +345,7 @@
 {#snippet cell(row: typeof allRows[number], column: Column, index: number)}
   {#if column === 'account'}<td>{@render accountCell(row.account)}<div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
   {:else if column === 'quantity'}<td class="number" title={row.quantity ? formatQuantity(row.quantity) : undefined}><span class="figure">{shortQuantity(row.quantity)}{@render staleMark(row, 'quantity')}</span>{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
-  {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price" title={row.price ? `$${formatQuantity(row.price)}` : undefined}>{shortPrice(row.price)}</span>{@render staleMark(row, 'price')}</span></td>
+  {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price" title={row.price ? `$${formatQuantity(row.price)}` : undefined}>{compact ? wholeMoney(row.price) : shortPrice(row.price)}</span>{@render staleMark(row, 'price')}</span></td>
   {:else if column === 'change'}<td class="number trend-cell"><span class="trend">{#if historyLoading && !row.position.closed}{@render trendSkeleton(index)}{:else}{#if row.trend}<Sparkline points={row.trend.points} />{/if}{@render change(row.trend?.change)}{/if}</span></td>
   {:else if column === 'valueUsd'}<td class="number">{@render valueCell(row)}</td>
   {:else}<td class="number share-cell">{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</td>{/if}
@@ -354,7 +356,7 @@
     {@const delta = new Decimal(value.to).minus(value.from)}
     <!-- Moves under 0.1% (a stablecoin's quote noise) read as flat. -->
     {@const shown = value.percent === null ? delta.toDecimalPlaces(2) : new Decimal(value.percent).abs().lt('0.1') ? new Decimal(0) : new Decimal(value.percent)}
-    <span class="value-change" class:positive={shown.gt(0)} class:negative={shown.lt(0)} title={changeTitle(value)}>{value.percent === null ? signedMoney(delta.toFixed()) : percentLabel(value.percent)}</span>
+    <span class="value-change" class:positive={shown.gt(0)} class:negative={shown.lt(0)} title={changeTitle(value)}>{value.percent === null ? (compact ? `${delta.gt(0) ? '+' : ''}${wholeMoney(delta.toFixed())}` : signedMoney(delta.toFixed())) : percentLabel(value.percent)}</span>
   {:else}<span class="muted" title={`No saved price from ${periodNames[view.period]} ago yet.`}>—</span>{/if}
 {/snippet}
 
@@ -380,7 +382,7 @@
 {/snippet}
 
 {#snippet valueCell(row: typeof allRows[number], card = false)}
-  <span class="figure"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} title={row.value?.stale ? attentionReason(row.value, row.position) : undefined}>{row.status}</small>{/if}
+  <span class="figure"><strong class:negative={row.position.direction === 'liability'}>{compact ? wholeMoney(row.valueUsd ?? null, row.value) : estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} title={row.value?.stale ? attentionReason(row.value, row.position) : undefined}>{row.status}</small>{/if}
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>
@@ -450,7 +452,7 @@
     <div class="mobile-assets">{#if columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label="Change period">{@render periodSwitch()}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{view.isCollapsed(row.group.key) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !view.isCollapsed(row.group.key)}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{view.period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{view.period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price">{shortPrice(row.price)}</span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{view.period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{view.period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price">{compact ? wholeMoney(row.price) : shortPrice(row.price)}</span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>
       {/if}
     {/each}</div>
   {/if}

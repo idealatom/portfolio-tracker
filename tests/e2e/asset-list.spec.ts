@@ -39,6 +39,18 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel('Hide values below $1', { exact: true }).uncheck();
 });
 
+test('shows decentralised crypto on the overview and opens matching holdings', async ({ page }) => {
+  await page.goto('/');
+  const jurisdictions = page.getByRole('table', { name: 'Portfolio by jurisdiction' });
+  const decentralised = jurisdictions.getByRole('row').filter({ hasText: 'Decentralised' });
+  await expect(decentralised).toContainText('$150');
+  await expect(decentralised).not.toContainText('$150.00');
+  await decentralised.getByRole('link', { name: 'Decentralised' }).click();
+  await expect(page).toHaveURL(/country=decentralised/);
+  await expect(page.getByRole('button', { name: /Zeta largest/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Gamma medium/ })).toBeVisible();
+});
+
 test('summarizes collapsed filters and removes one selection without changing the rest', async ({ page }) => {
   await page.goto('/assets?class=crypto&country=CY&country=unspecified&group=account&sort=name&order=asc');
   const summary = page.getByRole('group', { name: 'Active filters and sorting' });
@@ -222,11 +234,11 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   await page.goto('/');
   const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
-  await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200.00');
+  await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200');
   await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Stocks', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$200.00');
-  await expect(page.locator('.chart-change strong')).toContainText('$20.00');
+  await expect(page.locator('.chart-value')).toHaveText('$200');
+  await expect(page.locator('.chart-change strong')).toContainText('$20');
   await expect(page.locator('.change-percent')).toHaveText('+10.00%');
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots[0].summaries.categories.map((group: { key: string }) => group.key))).toEqual(['equity', 'fund', 'cash']);
 });
@@ -468,7 +480,7 @@ test('tiny allocation slices retain their actual area and have interactive legen
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('tooltip')).toContainText('Private investments');
-  await expect(page.getByRole('tooltip')).toContainText('$0.01');
+  await expect(page.getByRole('tooltip')).toContainText('Less than $1');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('tooltip')).toHaveCount(0);
   const svg = panel.locator('svg');

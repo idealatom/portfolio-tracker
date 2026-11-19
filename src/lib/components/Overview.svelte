@@ -11,7 +11,7 @@
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
+  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, wholeMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
   let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
@@ -83,9 +83,9 @@
     {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
-        <div><dt>Assets</dt><dd>{estimateMoney(valuation.assetsUsd, valuation)}</dd></div>
-        <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}>{estimateMoney(valuation.liabilitiesUsd, valuation)}</dd></div>
-        <div><dt>Locked</dt><dd>{locked ? estimateMoney(locked.valueUsd, locked) : '$0.00'}</dd></div>
+        <div><dt>Assets</dt><dd>{wholeMoney(valuation.assetsUsd, valuation)}</dd></div>
+        <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}>{wholeMoney(valuation.liabilitiesUsd, valuation)}</dd></div>
+        <div><dt>Locked</dt><dd>{locked ? wholeMoney(locked.valueUsd, locked) : '$0'}</dd></div>
         <div><dt>Accounts</dt><dd>{activeAccounts.length}{#if valuation.valuedCount < valuation.totalCount} <small>· {valuation.totalCount - valuation.valuedCount} unvalued</small>{/if}</dd></div>
         <div><dt>Last observation</dt><dd>{#if valuation.latestObservedAt}<RelativeTime value={valuation.latestObservedAt} settings={data.settings} />{:else}Not available{/if}</dd></div>
       </dl>

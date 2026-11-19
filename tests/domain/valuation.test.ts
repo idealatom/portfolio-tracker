@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
 import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
-import { jurisdictionBalances } from '../../src/lib/domain/jurisdictions';
+import { jurisdictionBalances, jurisdictionKey } from '../../src/lib/domain/jurisdictions';
 import { Decimal } from '../../src/lib/domain/decimal';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types';
 
@@ -13,6 +13,19 @@ const state = (positions: Position[] = [position]): PortfolioData => structuredC
 const fx = (currency: string, price: string): Quote => ({ id: currency, instrumentId: null, currency, price, kind: 'fx', source: 'Frankfurter', observedAt: now, fetchedAt: now, dataDate: '2026-10-08', stale: false });
 
 describe('portfolio valuation', () => {
+  it('groups unassigned crypto and wallet totals as decentralised, preserving explicit jurisdictions', () => {
+    const crypto = { ...position, assetType: 'crypto' as const };
+    const wallet = { ...account, kind: 'bitcoin' as const };
+    expect(jurisdictionKey(crypto, account)).toBe('decentralised');
+    expect(jurisdictionKey(undefined, wallet)).toBe('decentralised');
+    expect(jurisdictionKey({ ...crypto, countryCode: 'US' }, wallet)).toBe('US');
+    expect(jurisdictionKey(crypto, { ...account, countryCode: 'AE' })).toBe('AE');
+    expect(jurisdictionKey(position, account)).toBe('unspecified');
+    const data = state([{ ...crypto, instrumentId: null }]);
+    const rows = jurisdictionBalances(data, evaluatePortfolio(data, now));
+    expect(rows).toEqual([expect.objectContaining({ key: 'decentralised', label: 'Decentralised' })]);
+  });
+
   it('allocates the net total by country, honoring overrides, unknown countries and account remainders', () => {
     const data = state([
       { ...position, accountId: 'wallet', observationId: 'current', countryCode: 'CY', quantity: '1', manualUnitPrice: '30' },

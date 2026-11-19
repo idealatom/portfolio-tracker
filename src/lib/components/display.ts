@@ -326,6 +326,14 @@ export function estimateMoney(value: string | null, evidence?: Pick<ValuedItem, 
   return `${evidence.precision === 'less_than' ? 'Less than ' : ''}${formatMoney(value, 'USD', decimals)}`;
 }
 
+/** Overview values use whole dollars; retain a visible bound for nonzero amounts below one dollar. */
+export function wholeMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
+  if (value === null) return '—';
+  const amount = new Decimal(value);
+  if (!amount.isZero() && amount.abs().lt(1)) return amount.isNegative() ? 'Greater than -$1' : 'Less than $1';
+  return `${evidence?.precision === 'less_than' ? 'Less than ' : ''}${formatMoney(value, 'USD', 0)}`;
+}
+
 /** Money in a column read top to bottom: whole dollars, with cents only below $10 where they still matter. */
 export function listMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
   if (value === null || new Decimal(value).abs().lt(10)) return estimateMoney(value, evidence);

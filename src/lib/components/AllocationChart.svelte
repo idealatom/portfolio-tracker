@@ -3,7 +3,7 @@
   import { Tooltip } from 'bits-ui';
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
-  import { compactMoney, estimateMoney } from './display';
+  import { compactMoney, wholeMoney } from './display';
   let { groups, label, children, variant = 'donut', colors = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `var(--chart-${index})`), colorByKey, onselect }: {
     groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[];
     /** Fixed colours for known keys, so a meaning keeps its colour whatever the value order. */
@@ -38,7 +38,7 @@
 {#snippet tooltip(segment: typeof segments[number])}
   <Tooltip.Portal><Tooltip.Content role="tooltip" class="allocation-tooltip" sideOffset={8}>
     <span class="allocation-square" style:background={segment.color}></span><strong>{#if children}{@render children(segment.group)}{:else}{segment.group.label}{/if}</strong>
-    <span>{estimateMoney(segment.group.valueUsd, segment.group)} · {segment.percent}</span>
+    <span>{wholeMoney(segment.group.valueUsd, segment.group)} · {segment.percent}</span>
     {#if segment.group.missingCount}<small>{segment.group.missingCount} unvalued</small>{/if}
   </Tooltip.Content></Tooltip.Portal>
 {/snippet}
@@ -67,7 +67,7 @@
 {/if}
 <div class="allocation-list">{#each segments as segment (segment.group.key)}
   {@const { group, color } = segment}
-  <Tooltip.Root><Tooltip.Trigger class={onselect ? 'allocation-row selectable' : 'allocation-row'} onclick={() => onselect?.(group)}><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{estimateMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
+  <Tooltip.Root><Tooltip.Trigger class={onselect ? 'allocation-row selectable' : 'allocation-row'} onclick={() => onselect?.(group)}><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{wholeMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
 {/each}</div>
 </Tooltip.Provider>
 

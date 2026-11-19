@@ -29,9 +29,9 @@ test.beforeEach(async ({ page }) => {
 test('shows an honest availability split and sorted locks that open the existing asset details', async ({ page }, testInfo) => {
   const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
   await expect(chart.getByRole('img')).toBeVisible();
-  await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$600.00');
-  await expect(chart.locator('.allocation-row').filter({ hasText: 'Locked' })).toContainText('$35,179.00');
-  await expect(chart.locator('.allocation-row').filter({ hasText: 'Unknown availability' })).toContainText('$100.00');
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$600');
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Locked' })).toContainText('$35,179');
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Unknown availability' })).toContainText('$100');
   const locks = page.getByRole('region', { name: 'Locked assets', exact: true });
   await expect(locks.getByRole('button')).toHaveCount(2);
   await expect(locks.getByRole('button').first()).toContainText('Listed locked stock');
@@ -146,7 +146,7 @@ test('updates the availability chart, lock list and active filter when a lock ex
   await expect(locks.getByRole('button')).toHaveCount(1);
   await expect(locks).not.toContainText('Unknown-date venture');
   const chart = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Asset availability', exact: true }) });
-  await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$35,600.00');
+  await expect(chart.locator('.allocation-row').filter({ hasText: 'Available' })).toContainText('$35,600');
 });
 
 test('uses a website favicon for a manual asset and falls back past generic placeholders', async ({ page }) => {
