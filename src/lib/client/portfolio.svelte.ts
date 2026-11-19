@@ -64,6 +64,7 @@ export const portfolio = new class {
   private startHistory: { from: number; to: number; snapshots: Promise<Snapshot[]> } | null = null;
   private epoch = 0;
   private started = false;
+  private pendingLoad: { epoch: number; result: Promise<void> } | null = null;
   private positionHistory: { days: number; loadedAt: number; epoch: number; result: Promise<PositionHistory> } | null = null;
   /** Share the valuation across views until portfolio data or the minute clock changes. */
   private currentValuation = $derived(this.data ? evaluatePortfolio(this.data, clock.now) : null);
@@ -167,9 +168,19 @@ export const portfolio = new class {
   async load() {
     if (this.demo || !this.signedIn || !this.online || this.busy) return;
     const epoch = this.epoch;
+    if (this.pendingLoad?.epoch === epoch) return this.pendingLoad.result;
+    const result = this.readPortfolio(epoch).finally(() => {
+      if (this.pendingLoad?.result === result) this.pendingLoad = null;
+    });
+    this.pendingLoad = { epoch, result };
+    return result;
+  }
+
+  private async readPortfolio(epoch: number) {
+    const tag = this.tag;
     try {
-      const response = await this.request('read', this.tag ? { known: this.tag } : {});
-      if (epoch !== this.epoch) return;
+      const response = await this.request('read', tag ? { known: tag } : {});
+      if (epoch !== this.epoch || tag !== this.tag) return;
       this.accept(response);
       if (epoch === this.epoch) { this.error = ''; toasts.resolve('load'); }
     } catch (error) {

@@ -11,6 +11,12 @@ const config = { password: PASSWORD };
 const empty = (): StoredPortfolio => ({ accounts: [], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null }, version: 0 });
 const account = (): Account => ({ id: accountId, ownerId: owner, name: 'Savings', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 0 });
 
+function pollResult(state: StoredPortfolio, known: unknown, revision = 'r1', refresh: Record<string, unknown> | null = null) {
+  if (known === revision) return { unchanged: true, refresh };
+  const history = { snapshots: state.snapshots.length > 0, holdings: state.snapshots.some(snapshot => snapshot.totalCount > 0) };
+  return { revision, portfolio: { ...state, snapshots: [] }, history, refresh };
+}
+
 function harness(state = empty(), options: { signedIn?: boolean; replayAction?: string; config?: ServerConfig; rpc?: (name: string, body: Record<string, unknown>) => Response | undefined } = {}) {
   const writes: { name: string; body: Record<string, unknown> }[] = [];
   const handler = stubHandler(options.config ?? config, async (input, init) => {
@@ -23,7 +29,7 @@ function harness(state = empty(), options: { signedIn?: boolean; replayAction?: 
     if (name === 'create_session') { writes.push({ name, body }); return Response.json({ ownerId: owner }); }
     if (name === 'get_portfolio') return Response.json(state);
     if (name === 'get_refresh_status') return Response.json(null);
-    if (name === 'get_history_status') return Response.json({ snapshots: state.snapshots.length > 0, holdings: state.snapshots.some((snapshot) => snapshot.totalCount > 0) });
+    if (name === 'read_app_portfolio') return Response.json(pollResult(state, body.p_known_revision));
     if (name === 'get_operation_result') return Response.json(options.replayAction ? { action: options.replayAction } : null);
     writes.push({ name, body });
     return Response.json({ version: 1, snapshotId: 'snapshot' });
@@ -119,7 +125,7 @@ describe('authenticated portfolio endpoint', () => {
       const name = String(input).split('/').at(-1);
       if (name === 'resolve_session') return Response.json({ ownerId: owner });
       if (name === 'get_refresh_status') return Response.json(null);
-      if (name === 'get_history_status') return Response.json({ snapshots: false, holdings: false });
+      if (name === 'read_app_portfolio') return Response.json(pollResult(saved, null));
       if (name === 'get_portfolio' || name === 'get_operation_result') {
         const result = name === 'get_portfolio' ? committed ? saved : empty() : committed ? { action: 'save_account' } : null;
         // Another request atomically commits after this read, before the next one.
@@ -170,7 +176,7 @@ describe('authenticated portfolio endpoint', () => {
       const reference = /reference ([\da-f]{8})/.exec(error.message)![1];
       expect(error).toMatchObject({ code: 'DATABASE_ERROR', message: expect.stringContaining('nothing was changed') });
       expect(logged.some(entry => entry.includes(reference) && entry.includes('commit_portfolio'))).toBe(true);
-      const broken = harness(empty(), { rpc: (name) => { if (name === 'get_history_status') throw new TypeError('boom'); return undefined; } });
+      const broken = harness(empty(), { rpc: (name) => { if (name === 'read_app_portfolio') throw new TypeError('boom'); return undefined; } });
       const failed = await (await broken.call({ action: 'read' })).json();
       expect(failed.error).toMatchObject({ code: 'SERVICE_UNAVAILABLE', message: expect.stringMatching(/reference [\da-f]{8}\)\. Reload/) });
     } finally { console.error = original; }
@@ -252,7 +258,7 @@ describe('authenticated portfolio endpoint', () => {
     const { call } = harness(empty(), { rpc: (name) => {
       if (name === 'acquire_refresh') return Response.json({ status: 'acquired', runId: 'open-run', leaseToken: 'lease' });
       if (name === 'claim_quote_refresh') return Response.json(false);
-      if (name === 'get_refresh_status') return Response.json({ status: 'success', runId: 'open-run', errors: [], accountErrors: errors });
+      if (name === 'read_app_portfolio') return Response.json(pollResult(empty(), null, 'r1', { status: 'success', runId: 'open-run', errors: [], accountErrors: errors }));
     } });
     const response = await call({ action: 'refresh', trigger: 'open' });
     expect(response.status).toBe(200);
@@ -402,9 +408,8 @@ describe('fast commits', () => {
       expect(before - from).toBeGreaterThanOrEqual(2 * 86_400_000 - 1000);
       expect(before - from).toBeLessThan(2 * 86_400_000 + 60_000);
       if (!recent) expect(reads[1]).toEqual({ p_owner_id: owner });
-      // The reply carries the new state without history.
-      expect(reads.at(-1)).toEqual({ p_owner_id: owner, p_history_from: 'infinity', p_history_to: '-infinity' });
-      expect(reads).toHaveLength(recent ? 2 : 3);
+      // The reply uses the app-state RPC, so get_portfolio only serves the commit.
+      expect(reads).toHaveLength(recent ? 1 : 2);
       const commit = writes.find(write => write.name === 'commit_portfolio')!;
       expect((commit.body.p_state as { snapshots: unknown[] }).snapshots).toEqual([]);
       expect((commit.body.p_snapshot as { carryOnly: boolean }).carryOnly).toBe(recent);
@@ -413,27 +418,20 @@ describe('fast commits', () => {
 });
 
 describe('the app\'s current state', () => {
-  const NO_HISTORY = { p_history_from: 'infinity', p_history_to: '-infinity' };
-  /** A portfolio whose database read honours the history range, as get_portfolio does, and logs each RPC. */
   function ranged() {
     const state = empty();
     state.accounts = [account()];
     state.snapshots = [createSnapshot(state, { id: crypto.randomUUID(), ownerId: owner, timestamp: new Date().toISOString(), reason: 'manual', idempotencyKey: 'only', detailed: false })];
-    const log: { name: string; body: Record<string, unknown>; event: 'start' | 'end' }[] = [];
+    const log: { name: string; body: Record<string, unknown> }[] = [];
     let refresh: Record<string, unknown> | null = { status: 'success', runId: 'run-1', errors: [] };
+    let revision = 'r1';
     const test = harness(state, { rpc: (name, body) => {
-      log.push({ name, body, event: 'start' });
-      const value = name === 'get_portfolio' ? { ...state, snapshots: body.p_history_from === 'infinity' ? [] : state.snapshots }
-        : name === 'get_refresh_status' ? refresh : undefined;
-      if (value === undefined) return undefined;
-      return new Response(new ReadableStream({ async start(controller) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        log.push({ name, body, event: 'end' });
-        controller.enqueue(new TextEncoder().encode(JSON.stringify(value)));
-        controller.close();
-      } }), { headers: { 'content-type': 'application/json' } });
+      log.push({ name, body });
+      if (name === 'read_app_portfolio') return Response.json(pollResult(state, body.p_known_revision, revision, refresh));
+      if (name === 'get_refresh_status') return Response.json(refresh);
+      return undefined;
     } });
-    return { ...test, state, log, setRefresh: (value: typeof refresh) => { refresh = value; } };
+    return { ...test, state, log, setRefresh: (value: typeof refresh) => { refresh = value; }, revise: () => { revision = 'r2'; } };
   }
 
   it('reads the state without history, with what the app needs to know about it, and a tag', async () => {
@@ -441,32 +439,30 @@ describe('the app\'s current state', () => {
     const body = await (await call({ action: 'read' })).json();
     expect(body.state.snapshots).toEqual([]);
     expect(body.state.accounts).toHaveLength(1);
-    expect(body).toMatchObject({ version: 0, history: { snapshots: true, holdings: false }, profile: { id: owner }, refresh: { runId: 'run-1' }, tag: expect.stringMatching(/^[\da-f]{64}$/) });
-    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'get_portfolio').map((entry) => entry.body)).toEqual([{ p_owner_id: owner, ...NO_HISTORY }]);
+    expect(body).toMatchObject({ version: 0, history: { snapshots: true, holdings: false }, profile: { id: owner }, refresh: { runId: 'run-1' }, tag: expect.stringMatching(/^v1:.*:r1$/) });
+    expect(log).toEqual([
+      { name: 'resolve_session', body: { p_token_hash: expect.any(String) } },
+      { name: 'read_app_portfolio', body: { p_owner_id: owner, p_known_revision: null } }
+    ]);
   });
 
   it('answers a poll that has the current state with the refresh status alone', async () => {
-    const { call, state, setRefresh } = ranged();
+    const { call, state, log, setRefresh, revise } = ranged();
     const first = await (await call({ action: 'read' })).json();
+    log.length = 0;
     const poll = await call({ action: 'read', known: first.tag });
     expect(await poll.json()).toEqual({ unchanged: true, refresh: first.refresh });
+    expect(log.map(entry => entry.name)).toEqual(['resolve_session', 'read_app_portfolio']);
+    expect(log[1].body).toEqual({ p_owner_id: owner, p_known_revision: 'r1' });
     // The refresh status is sent with every poll and does not count as a change.
     setRefresh({ status: 'partial', runId: 'run-2', errors: [{ source: 'fx', code: 'fx_unavailable' }] });
     expect(await (await call({ action: 'read', known: first.tag })).json()).toEqual({ unchanged: true, refresh: { status: 'partial', runId: 'run-2', errors: [{ source: 'fx', code: 'fx_unavailable' }] } });
     state.settings = { ...state.settings, timezone: 'Asia/Bangkok' };
+    revise();
     const changed = await (await call({ action: 'read', known: first.tag })).json();
     expect(changed.state.settings.timezone).toBe('Asia/Bangkok');
     expect(changed.tag).not.toBe(first.tag);
     expect(await (await call({ action: 'read', known: 'some-other-tag' })).json()).toMatchObject({ state: { settings: { timezone: 'Asia/Bangkok' } }, tag: changed.tag });
-  });
-
-  it('reads the state, refresh status and history status in parallel, with the session read once', async () => {
-    const { call, log } = ranged();
-    await call({ action: 'read' });
-    const reads = ['get_portfolio', 'get_refresh_status', 'get_history_status'];
-    const firstEnd = log.findIndex((entry) => entry.event === 'end');
-    expect(log.slice(0, firstEnd).filter((entry) => reads.includes(entry.name)).map((entry) => entry.name).sort()).toEqual([...reads].sort());
-    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'resolve_session')).toHaveLength(1);
   });
 
   it('still reads a chart\'s range with its history, with the session read once', async () => {
@@ -475,15 +471,15 @@ describe('the app\'s current state', () => {
     const body = await (await call({ action: 'read', from })).json();
     expect(body.state.snapshots).toHaveLength(1);
     expect(body).not.toHaveProperty('tag');
-    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'resolve_session')).toHaveLength(1);
+    expect(log.filter((entry) => entry.name === 'resolve_session')).toHaveLength(1);
     expect(log.find((entry) => entry.name === 'get_portfolio')!.body).toEqual({ p_owner_id: owner, p_history_from: from });
   });
 
   it('replies to a change with the new state without history and a tag a later poll can use', async () => {
     const { call, log, state } = ranged();
     const saved = await (await call({ action: 'save_account', account: { ...account(), name: 'Renamed', version: 0 }, expectedVersion: 0, idempotencyKey: 'rename-account' })).json();
-    expect(saved).toMatchObject({ state: { snapshots: [] }, history: { snapshots: true }, tag: expect.stringMatching(/^[\da-f]{64}$/) });
-    expect(log.filter((entry) => entry.event === 'start' && entry.name === 'get_portfolio').at(-1)!.body).toEqual({ p_owner_id: owner, ...NO_HISTORY });
+    expect(saved).toMatchObject({ state: { snapshots: [] }, history: { snapshots: true }, tag: expect.stringMatching(/^v1:.*:r1$/) });
+    expect(log.at(-1)).toEqual({ name: 'read_app_portfolio', body: { p_owner_id: owner, p_known_revision: null } });
     // The mock's stored state did not change, so the reply is the state a poll would get.
     expect(saved.state.accounts).toEqual(state.accounts);
     expect(await (await call({ action: 'read', known: saved.tag })).json()).toMatchObject({ unchanged: true });

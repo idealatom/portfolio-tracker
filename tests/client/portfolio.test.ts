@@ -268,6 +268,25 @@ describe('reading the current state', () => {
     expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'tag-2' });
   });
 
+  it('shares the pending read and releases it after a failure so the next poll can retry', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    let fail!: (error: Error) => void;
+    api.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const first = portfolio.load();
+    const simultaneous = portfolio.load();
+    expect(api).toHaveBeenCalledTimes(1);
+    fail(new Error('Connection lost'));
+    await Promise.all([first, simultaneous]);
+    expect(portfolio.error).toBe('Could not reach the server. Check your connection and try again.');
+
+    api.mockResolvedValueOnce({ state: empty(), version: 1, profile, tag: 'retry-tag' });
+    await portfolio.load();
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(portfolio.version).toBe(1);
+    expect(portfolio.error).toBe('');
+  });
+
   it('leaves the state in place when a reply carries the tag it already has, so charts keep their history', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
     portfolio.signedIn = true;

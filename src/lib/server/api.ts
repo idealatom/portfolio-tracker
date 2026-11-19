@@ -138,15 +138,16 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     const { version, ...data } = stored;
     return { state: data, version, profile: { id: ownerId }, refresh };
   };
-  /**
-   * What the app shows now: the portfolio without snapshots, since every chart loads its own range, and the two facts
-   * about saved history the app needs before it does. The tag identifies everything but the refresh status, so a
-   * poll that already has it gets a reply of a few bytes instead.
-   */
-  const appState = async (ownerId: string) => {
-    const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
-    const reply = { ...body, history, debank };
-    return { ...reply, refresh, tag: sha256Hex(JSON.stringify(reply)) };
+  /** The database returns current state only when the browser's revision differs. */
+  const appState = async (ownerId: string, known?: unknown) => {
+    const prefix = `v1:${ownerId}:${debank ? debank.walletLimit ?? 'unlimited' : 'off'}:`;
+    const result = await rpc<
+      | { unchanged: true; refresh: Record<string, unknown> | null }
+      | { unchanged?: false; revision: string; portfolio: StoredPortfolio; history: { snapshots: boolean; holdings: boolean }; refresh: Record<string, unknown> | null }
+    >('read_app_portfolio', { p_owner_id: ownerId, p_known_revision: typeof known === 'string' && known.startsWith(prefix) ? known.slice(prefix.length) : null });
+    if (result.unchanged) return result;
+    const { version, ...state } = result.portfolio;
+    return { state, version, profile: { id: ownerId }, history: result.history, debank, refresh: result.refresh, tag: prefix + result.revision };
   };
   /** The reply to a change. Neither the app nor an agent needs history in it: the app's charts reload their own range. */
   const updated = (ownerId: string, caller: Caller) => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId);
@@ -268,9 +269,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       if (input.historyDetails === true) range.p_history_details = true;
       if (Object.keys(range).length) return envelope(ownerId, range);
       if (caller.kind === 'agent') return envelope(ownerId, NO_HISTORY);
-      // The app's start and its polls: a poll that already has this state gets only the refresh status.
-      const reply = await appState(ownerId);
-      return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
+      return appState(ownerId, input.known);
     } },
     position_history: { access: 'session', run: async (ownerId, input) => {
       // The change column's history: daily detailed snapshots with trimmed items, and market prices, in one reply.

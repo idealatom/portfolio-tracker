@@ -68,6 +68,37 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(state.rows[0].get_portfolio.version).toBe(1);
   });
 
+  it('invalidates polls for market data and history separately from the edit version', async () => {
+    const owner = crypto.randomUUID();
+    await db.query('insert into profiles(id) values($1)', [owner]);
+    const rpc = createDatabase(db);
+    const read = (known: string | null) => rpc<{ revision: string }>('read_app_portfolio', { p_owner_id: owner, p_known_revision: known });
+    const initial = await read(null);
+    expect(initial).toMatchObject({ portfolio: { version: 0, snapshots: [] }, history: { snapshots: false, holdings: false } });
+
+    const quote = { id: 'fx:GBP:poll-test', kind: 'fx', currency: 'GBP', price: '1.25', observedAt: '2026-11-20T00:00:00Z' };
+    await rpc('store_quotes', { p_quotes: [quote] });
+    const market = await read(initial.revision);
+    expect(market.revision).not.toBe(initial.revision);
+    expect(market).toMatchObject({ portfolio: { version: 0, quotes: [quote] } });
+
+    const point = snapshot(owner, crypto.randomUUID());
+    const insert = 'insert into snapshots(id,owner_id,timestamp,idempotency_key,data) values ($1,$2,$3,$4,$5)';
+    const params = [point.id, owner, point.timestamp, point.idempotencyKey, JSON.stringify(point)];
+    await expect(db.transaction(async (tx) => {
+      await tx.query(insert, params);
+      await tx.exec('set constraints all immediate');
+      throw new Error('rollback');
+    })).rejects.toThrow('rollback');
+    expect(await read(market.revision)).toEqual({ unchanged: true, refresh: null });
+
+    await db.query(insert, params);
+    const history = await read(market.revision);
+    expect(history.revision).not.toBe(market.revision);
+    expect(history).toMatchObject({ portfolio: { version: 0, snapshots: [] }, history: { snapshots: true, holdings: true } });
+    expect(await read(history.revision)).toEqual({ unchanged: true, refresh: null });
+  });
+
   it('rolls back rows when any part of the transaction fails', async () => {
     await expect(commit(B, 0, 'cross-owner', { accounts: [account(B)], positions: [position(B)] }, snapshot(B, '00000000-0000-4000-8000-000000000032'))).rejects.toThrow();
     const rows = await db.query<{ count: number }>('select count(*)::int from accounts where owner_id=$1', [B]);
