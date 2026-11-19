@@ -417,12 +417,23 @@ test('keeps Overview actions compact, reports short history and opens the wallet
   expect(before[1]).toBe(before[3]);
   expect(before[0]).toBeLessThan(before[2]);
   expect(before[1]).toBeGreaterThan((await heading.getByRole('heading').boundingBox())!.y);
+  await page.setViewportSize({ width: 815, height: 897 });
+  const medium = await buttonCoordinates();
+  expect(medium[1]).toBe(medium[3]);
+  expect(medium[0]).toBeLessThan(medium[2]);
+  await page.setViewportSize({ width: 727, height: 897 });
   await refresh.click();
   await expect(refresh).toBeEnabled();
   expect(await buttonCoordinates()).toEqual(before);
   await page.getByRole('button', { name: 'Dismiss notification' }).click();
 
   const scope = page.getByRole('button', { name: 'Show chart scope options' });
+  const arrow = scope.locator('.select-chevron');
+  await expect(arrow).toBeVisible();
+  const triggerBox = (await scope.boundingBox())!;
+  const arrowBox = (await arrow.boundingBox())!;
+  expect(Math.abs((triggerBox.x + triggerBox.width / 2) - (arrowBox.x + arrowBox.width / 2))).toBeLessThan(2);
+  expect(Math.abs((triggerBox.y + triggerBox.height / 2) - (arrowBox.y + arrowBox.height / 2))).toBeLessThan(3);
   await scope.click();
   await expect(page.getByRole('option', { name: 'Net worth', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
