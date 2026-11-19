@@ -17,7 +17,7 @@
         {#each rows as row (row.key)}
           <tr>
             <td>
-              <a href={`/assets?country=${row.key}`}>{#if row.key !== 'unspecified' && row.key !== 'decentralised'}<CountryFlag code={row.key} /> {/if}{row.label}</a>
+              <a href={`/assets?country=${row.key}`}>{#if row.key !== 'unspecified'}<CountryFlag code={row.key} /> {/if}{row.label}</a>
             </td>
             <td>{wholeMoney(row.value?.toFixed() ?? null, row)}{#if row.missing}<small>{row.missing} unvalued</small>{/if}</td>
             <td>{row.share === null ? '—' : row.share.abs().gt(0) && row.share.abs().lt('0.1') ? (row.share.isNegative() ? '−<0.1%' : '<0.1%') : `${row.share.toFixed(1)}%`}</td>
