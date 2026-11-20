@@ -336,6 +336,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     close_position: mutation('write'),
     confirm_position: mutation('write'),
     confirm_account_positions: mutation('session'),
+    assign_country: mutation('session'),
     save_settings: mutation('write'),
     import_csv: mutation('write'),
     save_observation: mutation('session')

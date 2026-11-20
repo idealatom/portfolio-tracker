@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { newPosition } from '../../src/lib/domain/records.ts';
 import { applyMutation } from '../../src/lib/shared/operations.ts';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
@@ -8,6 +9,22 @@ const now = '2026-10-09T12:00:00.000Z';
 const state = (): PortfolioData => ({ accounts: [account], positions: [], instruments: [], quotes: [], observations: [], snapshots: [], settings: { timezone: 'UTC', observationStartedAt: null } });
 
 describe('shared mutations', () => {
+  it('assigns only unspecified records and rejects a stale selection as a unit', () => {
+    const wallet = { ...account, id: 'wallet', kind: 'evm' as const, address: `0x${'1'.repeat(40)}` };
+    const cash = newPosition({ id: '44444444-4444-4444-8444-444444444444', accountId: account.id, ownerId: owner, name: 'Cash', quantity: '10', observedAt: now });
+    const crypto = { ...cash, id: 'crypto', assetType: 'crypto' as const };
+    const original = { ...state(), accounts: [account, wallet], positions: [cash, crypto] };
+    const assign = (target: string, ids: string[]) => applyMutation(original, 'assign_country', { target, ids, countryCode: 'CY' }, owner, now);
+    expect(() => assign('accounts', [account.id, wallet.id])).toThrow('no longer unspecified');
+    expect(() => assign('assets', [cash.id, crypto.id])).toThrow('no longer unspecified');
+    expect(original.positions[0].countryCode).toBeUndefined();
+    // Use a valid portfolio for the successful write.
+    const valid = { ...original, accounts: [account], positions: [cash] };
+    const assigned = applyMutation(valid, 'assign_country', { target: 'assets', ids: [cash.id], countryCode: 'decentralised' }, owner, now);
+    expect(assigned.state.positions[0].countryCode).toBe('decentralised');
+    expect(assigned.state.positions[0].observedAt).toBe(now);
+  });
+
   it('persists clock preferences, preserves them on timezone-only saves and rejects invalid formats', () => {
     const saved = applyMutation(state(), 'save_settings', { settings: { timezone: 'Asia/Kolkata', timeFormat: '24h' } }, owner, now).state;
     expect(saved.settings).toMatchObject({ timezone: 'Asia/Kolkata', timeFormat: '24h' });

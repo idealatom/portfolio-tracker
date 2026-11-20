@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
 import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
+import { jurisdictionBalances } from '../../src/lib/domain/jurisdictions';
 import { Decimal } from '../../src/lib/domain/decimal';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types';
 
@@ -12,6 +13,22 @@ const state = (positions: Position[] = [position]): PortfolioData => structuredC
 const fx = (currency: string, price: string): Quote => ({ id: currency, instrumentId: null, currency, price, kind: 'fx', source: 'Frankfurter', observedAt: now, fetchedAt: now, dataDate: '2026-10-08', stale: false });
 
 describe('portfolio valuation', () => {
+  it('attributes valued account totals once and suppresses shares at nonpositive net value', () => {
+    const data = state([
+      { ...position, accountId: 'wallet', observationId: 'current', countryCode: 'CY', quantity: '1', manualUnitPrice: '30' },
+      { ...position, id: 'old', accountId: 'wallet', observationId: 'previous', countryCode: 'FR' },
+      { ...position, id: 'loan', direction: 'liability', quantity: '1', manualUnitPrice: '20' }
+    ]);
+    data.accounts.push({ ...account, id: 'wallet', kind: 'evm', countryCode: 'AE', valuationMode: 'account_total',
+      totalValueUsd: '100', totalObservedAt: now, observationId: 'current' });
+    const balances = () => jurisdictionBalances(data, evaluatePortfolio(data, now)).map(row => [row.key, row.value?.toFixed(), row.share?.toFixed() ?? null]);
+    expect(balances()).toEqual([['AE', '70', '87.5'], ['CY', '30', '37.5'], ['unspecified', '-20', '-25']]);
+    data.positions[2].manualUnitPrice = '150';
+    expect(balances().every(([, , share]) => share === null)).toBe(true);
+    data.accounts[1].totalValueUsd = null;
+    expect(balances()).toEqual([['unspecified', '-150', null], ['AE', undefined, null]]);
+  });
+
   it('groups independent assets by availability without treating debt as spendable capital', () => {
     const base: Position = { ...position, instrumentId: null, assetType: 'other', quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '200' };
     const data = state([

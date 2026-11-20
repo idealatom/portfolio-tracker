@@ -1,3 +1,4 @@
+import { isCountryCode, unspecifiedJurisdictions } from '../domain/countries.ts';
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
 import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
@@ -55,6 +56,23 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       state.positions.push(...positions.map((position) => ({ ...position, id: crypto.randomUUID(), ownerId, version: 1 })));
       checkPositionLimit();
       reason = 'import';
+      break;
+    }
+    case 'assign_country': {
+      const { target, ids, countryCode } = payload;
+      if ((target !== 'accounts' && target !== 'assets') || typeof countryCode !== 'string' || !isCountryCode(countryCode)
+        || !Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === 'string') || new Set(ids).size !== ids.length) {
+        throw new RequestError('INVALID_REQUEST', 'Select accounts or assets and a valid country.');
+      }
+      const selected = new Set(ids);
+      const records = unspecifiedJurisdictions(state, ownerId)[target].filter(record => selected.has(record.id));
+      if (records.length !== selected.size) {
+        throw new RequestError('VERSION_CONFLICT', 'A selection changed or is no longer unspecified. Reopen the list and try again.', 409);
+      }
+      for (const record of records) {
+        record.countryCode = countryCode;
+        record.version += 1;
+      }
       break;
     }
     case 'save_account': {

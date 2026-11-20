@@ -70,7 +70,7 @@ test('a position inherits its account jurisdiction until it is overridden', asyn
   await accountDialog.getByRole('button', { name: 'Add account', exact: true }).click();
   await expect(accountDialog).toBeHidden();
   await addCash(page, 'Reserve', '100');
-  const reserve = page.getByRole('button', { name: /^Reserve/ }).filter({ visible: true });
+  const reserve = page.getByText('Reserve', { exact: true }).filter({ visible: true });
   await reserve.click();
   await page.getByRole('button', { name: 'Edit position' }).click();
   const positionCountry = page.getByRole('dialog', { name: 'Edit asset' }).getByRole('combobox', { name: 'Country / jurisdiction' });
@@ -86,6 +86,35 @@ test('a position inherits its account jurisdiction until it is overridden', asyn
   await page.reload();
   await expect(reserve).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('asset-jurisdiction.png') });
+});
+
+test('drills down from jurisdiction totals and protects unfinished assignments', async ({ page }, testInfo) => {
+  await addAccount(page, 'Household');
+  await addCash(page, 'Savings', '30');
+  await addCash(page, 'Reserve', '70');
+  await page.goto('/');
+  const overview = page.getByRole('table', { name: 'Portfolio by jurisdiction' });
+  await overview.getByRole('link', { name: 'Unspecified' }).click();
+  await page.getByRole('button', { name: 'Assign country', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Assign country' });
+  await dialog.getByRole('button', { name: 'Assets', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Savings/ }).check();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Keep editing' }).click();
+  await expect(dialog.getByRole('checkbox', { name: /Savings/ })).toBeChecked();
+  await dialog.getByRole('combobox', { name: 'Country / jurisdiction' }).fill('Cyprus');
+  await page.getByRole('option', { name: 'Cyprus', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('assign-country.png') });
+  await dialog.getByRole('button', { name: 'Assign country (1)' }).click();
+  await expect(dialog).toBeHidden();
+  await page.goto('/');
+  await expect(overview.getByRole('row', { name: /Cyprus/ })).toContainText('30.0%');
+  await expect(overview.getByRole('row', { name: /Unspecified/ })).toContainText('70.0%');
+  await overview.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('jurisdiction-overview.png') });
+  await overview.getByRole('link', { name: 'Cyprus' }).click();
+  await expect(page.getByText('Savings', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('Reserve', { exact: true }).filter({ visible: true })).toHaveCount(0);
 });
 
 test('metadata edits preserve balance freshness while amount changes and explicit confirmation update it', async ({ page }) => {

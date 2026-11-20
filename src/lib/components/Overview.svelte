@@ -7,6 +7,7 @@
   import AllocationChart from './AllocationChart.svelte';
   import Assets from './Assets.svelte';
   import HistoryChart from './HistoryChart.svelte';
+  import JurisdictionBalances from './JurisdictionBalances.svelte';
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
@@ -124,6 +125,7 @@
       <div class="section-heading"><h2>Asset allocation</h2></div>
       {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
     </section>
+    <JurisdictionBalances {data} {valuation} />
     <section class="allocation-panel">
       <div class="section-heading"><h2>By account</h2><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>
       {#if accountAllocation.length}

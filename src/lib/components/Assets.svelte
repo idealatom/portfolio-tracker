@@ -14,6 +14,7 @@
   import AssetIcon from './AssetIcon.svelte';
   import EntityIcon from './EntityIcon.svelte';
   import SearchSelect from './SearchSelect.svelte';
+  import AssignCountryButton from './AssignCountryButton.svelte';
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
   import Sparkline from './Sparkline.svelte';
@@ -356,6 +357,7 @@
     </div>
   {/if}
   <div class="asset-toolbar" class:expanded={view.filtersOpen}>
+    {#if !accountId && view.countries.length === 1 && view.countries[0] === 'unspecified'}<div class="assign-jurisdiction"><AssignCountryButton {data} /></div>{/if}
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters{view.filterCount ? ` · ${view.filterCount}` : ''}</button>
     <div class="asset-view-options">
@@ -400,6 +402,7 @@
 </Tooltip.Provider>
 
 <style>
+  .assign-jurisdiction { grid-column: 1 / -1; }
   .position-roi { display: table; margin: 4px 0 0 auto; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
   .position-roi.positive { background: var(--accent-soft); color: var(--accent-dark); }
   .position-roi.negative { background: var(--red-soft); color: var(--red); }
