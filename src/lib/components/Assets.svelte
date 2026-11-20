@@ -294,7 +294,7 @@
 {/snippet}
 
 {#snippet sortHeading(column: SortColumn)}
-  <button class="table-sort" aria-pressed={sortKey === column} title={sortKey === column ? `Sorted ${sortDescending ? 'descending' : 'ascending'}. Activate to reverse order.` : textSorts.includes(column) ? 'Sort A to Z.' : 'Sort view.descending.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortKey === column} <span aria-hidden="true">{sortDescending ? '↓' : '↑'}</span>{/if}</button>
+  <button class="table-sort" aria-pressed={sortKey === column} title={sortKey === column ? `Sorted ${sortDescending ? 'descending' : 'ascending'}. Activate to reverse order.` : textSorts.includes(column) ? 'Sort A to Z.' : 'Sort highest to lowest.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortKey === column} <span aria-hidden="true">{sortDescending ? '↓' : '↑'}</span>{/if}</button>
 {/snippet}
 
 <!-- A clock beside an outdated price or synced amount; the tooltip says what is outdated and since when. -->
