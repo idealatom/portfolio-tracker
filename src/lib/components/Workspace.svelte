@@ -90,6 +90,10 @@
     syncingAccount = account.id;
     try { if (!await portfolio.refresh(account.id)) throw new Error(portfolio.error); } finally { syncingAccount = null; }
   }
+  async function confirmAccountPositions(account: Account) {
+    if (await portfolio.mutate('confirm_account_positions', { accountId: account.id })) toasts.success('Balances confirmed.');
+    else toasts.error(portfolio.error || 'The balances could not be confirmed.');
+  }
   async function deleteAccount(account: Account) {
     await mutate('delete_account', { id: account.id, version: account.version });
     deletingAccount = undefined;
@@ -196,6 +200,7 @@
       {#snippet actions()}<AccountActions row={currentAccountRow} busy={portfolio.busy || offline} syncing={syncingAccount}
         onedit={editAccount}
         onsync={(account) => run(() => syncAccount(account))}
+        onconfirm={confirmAccountPositions}
         onarchive={(account) => run(() => archiveAccount(account))}
         ondelete={(account) => deletingAccount = account} />{/snippet}
       <AccountDetails row={currentAccountRow} data={portfolio.data} onrange={loadHistory} />

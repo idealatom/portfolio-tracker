@@ -36,6 +36,12 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     record.version += 1;
     return record;
   };
+  const confirmBalance = (position: Position) => {
+    position.observedAt = now;
+    // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
+    if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total') position.priceObservedAt = now;
+    position.stale = false;
+  };
 
   switch (action) {
     case 'import_csv': {
@@ -144,10 +150,19 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     case 'confirm_position': {
       const position = existing(state.positions);
       if (position.source !== 'manual' || position.closed) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
-      position.observedAt = now;
-      // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
-      if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total') position.priceObservedAt = now;
-      position.stale = false;
+      confirmBalance(position);
+      break;
+    }
+    case 'confirm_account_positions': {
+      const account = state.accounts.find(row => row.id === payload.accountId && row.ownerId === ownerId);
+      if (!account) throw new RequestError('NOT_FOUND', 'Account not found.', 404);
+      if (account.archived || account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Choose an active manual account.');
+      const positions = state.positions.filter(row => row.accountId === account.id && row.ownerId === ownerId && row.source === 'manual' && !row.closed);
+      if (!positions.length) throw new RequestError('INVALID_REQUEST', 'This account has no open manual positions to confirm.');
+      for (const position of positions) {
+        confirmBalance(position);
+        position.version += 1;
+      }
       break;
     }
     case 'save_observation': {

@@ -74,6 +74,18 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect(replay.status).toBe(200);
     expect((await replay.json()).version).toBe(2);
     expect(await history()).toHaveLength(2);
+    const confirm = { action: 'confirm_account_positions', accountId, expectedVersion: 2, idempotencyKey: 'confirm-account' };
+    const confirmation = await call(confirm);
+    expect(confirmation.status, JSON.stringify(await confirmation.clone().json())).toBe(200);
+    const confirmed = await confirmation.json();
+    expect(confirmed.version).toBe(3);
+    expect(confirmed.state.positions[0]).toMatchObject({ id: positionId, quantity: '100.25', version: 2, priceObservedAt: null });
+    const confirmationReplay = await call(confirm);
+    expect(confirmationReplay.status).toBe(200);
+    expect((await confirmationReplay.json()).version).toBe(3);
+    expect((await call({ ...confirm, idempotencyKey: 'stale-confirmation' })).status).toBe(409);
+    expect(await history()).toHaveLength(3);
+
     const obsolete = await call({ action: 'close_position', id: positionId, version: 1, expectedVersion: 1, idempotencyKey: 'stale-position' });
     expect(obsolete.status).toBe(409);
     const exported = await (await call({ action: 'export_json' })).json();
@@ -82,7 +94,7 @@ describe('HTTP to real PostgreSQL persistence', () => {
     expect(JSON.stringify(backup)).not.toContain('secret');
     const preview = (await (await call({ action: 'preview_import', backup })).json()).preview;
     expect(preview.valid, JSON.stringify(preview.issues)).toBe(true);
-    expect((await call({ action: 'import_json', backup, expectedVersion: 2, idempotencyKey: 'blocked-replace' })).status).toBe(409);
+    expect((await call({ action: 'import_json', backup, expectedVersion: 3, idempotencyKey: 'blocked-replace' })).status).toBe(409);
     const current = (await (await call({ action: 'read' })).json()).state;
     expect(current.positions[0].quantity).toBe('100.25');
     const daily = createSnapshot(current, { id: crypto.randomUUID(), ownerId: owner, timestamp: new Date().toISOString(), reason: 'daily', idempotencyKey: 'detailed-export', detailed: true });

@@ -8,9 +8,15 @@ test('account rows use balance observation times and the account card keeps wall
   const bank: Account = { id: '00000000-0000-4000-8000-000000000002', ownerId, name: 'Everyday bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: '2026-10-09T16:00:00Z', observationId: null, detailComplete: true, stale: false, archived: false, version: 1 };
   const wallet: Account = { ...bank, id: '00000000-0000-4000-8000-000000000003', name: 'Public wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'account_total', totalValueUsd: '125', totalObservedAt: '2026-10-08T07:00:00Z', detailComplete: false, observationId: 'wallet-observation' };
   const balance: Position = { id: '00000000-0000-4000-8000-000000000004', ownerId, accountId: bank.id, instrumentId: null, name: 'Current balance', assetType: 'cash', kind: 'standard', direction: 'asset', quantity: '50', valuationMode: 'fx', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-10-08T08:00:00Z', priceObservedAt: null, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+  const savings: Account = { ...bank, id: '00000000-0000-4000-8000-000000000007', name: 'Savings' };
   const data: PortfolioData = {
-    accounts: [bank, wallet],
-    positions: [balance, { ...balance, id: '00000000-0000-4000-8000-000000000005', observedAt: '2026-10-09T08:00:00Z' }, { ...balance, id: '00000000-0000-4000-8000-000000000006', observedAt: '2026-10-09T17:00:00Z', closed: true }],
+    accounts: [bank, wallet, savings],
+    positions: [
+      balance,
+      { ...balance, id: '00000000-0000-4000-8000-000000000005', name: 'Manual investment', assetType: 'private', quantity: null, valuationMode: 'manual_total', manualTotalValue: '25', observedAt: '2026-10-09T08:00:00Z', priceObservedAt: '2026-10-09T08:00:00Z', stale: true },
+      { ...balance, id: '00000000-0000-4000-8000-000000000006', observedAt: '2026-10-09T17:00:00Z', closed: true },
+      { ...balance, id: '00000000-0000-4000-8000-000000000008', accountId: savings.id }
+    ],
     observations: [{ id: 'wallet-observation', ownerId, accountId: wallet.id, positionId: null, source: 'manual', observedAt: '2026-10-08T12:00:00Z', fetchedAt: '2026-10-09T18:00:00Z', sourceAge: null, parserVersion: 'fixture', totalValueUsd: '125', detailComplete: false }],
     instruments: [], quotes: [], snapshots: [], settings: { timezone: 'Asia/Dubai', timeFormat: '12h', observationStartedAt: null }
   };
@@ -36,6 +42,7 @@ test('account rows use balance observation times and the account card keeps wall
   await page.getByRole('button', { name: wallet.name, exact: true }).press('Enter');
   const card = page.getByRole('dialog', { name: wallet.name });
   await expect(card.getByRole('link', { name: /DeBank/ })).toHaveAttribute('href', `https://debank.com/profile/${wallet.address}`);
+  await expect(card.getByRole('button', { name: 'Confirm all unchanged', exact: true })).toHaveCount(0);
   await card.getByRole('button', { name: 'Confirm value manually', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Edit account' });
   await expect(form.getByLabel('Account name', { exact: true })).toHaveValue(wallet.name);
@@ -46,6 +53,26 @@ test('account rows use balance observation times and the account card keeps wall
   await page.keyboard.press('Escape');
   await expect(card).toBeHidden();
   await expect(walletRow.locator('time')).toHaveAttribute('datetime', '2026-10-08T12:00:00Z');
+
+  await bankRow.getByRole('button', { name: bank.name, exact: true }).click();
+  const bankCard = page.getByRole('dialog', { name: bank.name });
+  const confirmAll = bankCard.getByRole('button', { name: 'Confirm all unchanged', exact: true });
+  await expect(confirmAll).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('account-confirm-all.png') });
+  await bankCard.getByRole('searchbox', { name: 'Search assets' }).fill('No matching name');
+  await confirmAll.click();
+  await expect(bankCard.getByText('Balances confirmed.', { exact: true })).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state as PortfolioData);
+  const checkedAt = saved.positions[0].observedAt;
+  expect(Date.parse(checkedAt)).toBeGreaterThan(Date.now() - 60_000);
+  expect(saved.positions).toEqual([
+    { ...data.positions[0], observedAt: checkedAt, version: 2 },
+    { ...data.positions[1], observedAt: checkedAt, priceObservedAt: checkedAt, stale: false, version: 2 },
+    data.positions[2],
+    data.positions[3]
+  ]);
+  expect(saved.accounts).toEqual(data.accounts);
+  expect(saved.snapshots).toHaveLength(1);
 });
 
 test('a click anywhere on a row opens the account, and its menu acts on the row without opening it', async ({ page }) => {
