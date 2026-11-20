@@ -32,7 +32,7 @@ function savedHiddenColumns(): Column[] {
 /**
  * How the asset list is shown: search, filters, grouping, sorting and collapsed groups, which the full list keeps for the
  * browser session and mirrors in the address bar, and the preferences this browser keeps (hidden columns, small values,
- * the phone filter toggle and the change period).
+ * the filter toggle and the change period).
  */
 export class AssetView {
   search = $state('');
@@ -48,7 +48,7 @@ export class AssetView {
   descending = $state(true);
   showClosed = $state(false);
   collapsed = $state<string[]>([]);
-  /** Filters are always shown on wide screens; on phones they fold behind a toggle that remembers its state. */
+  /** Keep the panel in the state the user last chose. */
   filtersOpen = $state(false);
   hideSmall = $state(true);
   /** Columns this browser hid; one choice serves the overview, the Assets page and account dialogs. */
@@ -56,6 +56,8 @@ export class AssetView {
   period = $state<TrendPeriod>('7D');
   filterCount = $derived(this.types.length + this.accounts.length + this.selectedNetworks.length + this.selectedProtocols.length + this.qualities.length + this.availabilities.length);
   hasFilters = $derived(!!this.search.trim() || this.filterCount > 0);
+  hasSort = $derived(this.sortColumn !== 'valueUsd' || !this.descending);
+  hasViewChanges = $derived(this.hasFilters || this.hasSort || this.grouping !== 'none' || this.showClosed);
 
   /** Reads this browser's preferences; storage is read only once the list is in the page. */
   loadPreferences() {
@@ -106,7 +108,7 @@ export class AssetView {
     return params;
   }
 
-  /** Takes filters, grouping and sorting from an address; collapsed groups and the phone filter toggle stay as they are. */
+  /** Takes filters, grouping and sorting from an address; collapsed groups and the filter toggle stay as they are. */
   applyParams(params: URLSearchParams) {
     const list = (name: string, allowed?: (value: string) => boolean) => [...new Set(params.getAll(name).filter(value => value && (!allowed || allowed(value))))];
     this.search = params.get('q') ?? '';
@@ -122,11 +124,12 @@ export class AssetView {
     const sort = params.get('sort');
     this.sortColumn = sort && sort in sortLabels ? sort as SortColumn : 'valueUsd';
     this.descending = params.get('order') !== 'asc';
-    this.filtersOpen ||= this.filterCount > 0;
   }
 
   clearFilters() {
     this.search = ''; this.types = []; this.accounts = []; this.selectedNetworks = []; this.selectedProtocols = []; this.qualities = []; this.availabilities = [];
+    this.grouping = 'none'; this.collapsed = [];
+    this.sortColumn = 'valueUsd'; this.descending = true; this.showClosed = false;
   }
 
   setHideSmall(value: boolean) {

@@ -32,6 +32,8 @@
   let formDirty = $state(false);
   let editingAccount = $state<Account | undefined>();
   let newAccountKind = $state<Account['kind']>('bank');
+  let selectedAssetClass = $state<string | undefined>();
+  let initialAssetType = $state<string | undefined>();
   let editingPosition = $state<Position | undefined>();
   let selectedAccount = $state<Account | undefined>();
   let selectedPosition = $state<Position | undefined>();
@@ -68,6 +70,7 @@
       addAccount();
       return;
     }
+    initialAssetType = active.id === 'assets' && modal !== 'account_detail' ? selectedAssetClass : undefined;
     if (modal !== 'account_detail') selectedAccount = undefined;
     editingPosition = undefined;
     modal = 'asset';
@@ -156,7 +159,7 @@
             <Overview data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={() => addAccount()} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
 
           {:else if active.id === 'assets'}
-            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} />
+            <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onclasschange={(type) => selectedAssetClass = type} />
           {:else if active.id === 'accounts'}
             <Accounts data={portfolio.data} valuation={portfolio.valuation} rows={accountRows} busy={portfolio.busy || offline} syncing={syncingAccount}
               onadd={() => addAccount()} onselect={showAccount} onedit={editAccount}
@@ -181,7 +184,7 @@
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
-      {#snippet children(close)}<AssetForm position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}<AssetForm initialType={initialAssetType} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}

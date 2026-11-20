@@ -59,6 +59,27 @@ test('clears search and filters from an empty result while keeping the small-bal
   await expect(page.getByLabel('Hide values below $1', { exact: true })).toBeChecked();
 });
 
+test('collapsed controls show both selected classes and preserve the view via the sidebar', async ({ page }, testInfo) => {
+  const classes = page.getByRole('combobox', { name: 'Asset class', exact: true });
+  for (const label of ['Crypto', 'Stocks']) {
+    await classes.fill(label);
+    await page.getByRole('option', { name: label, exact: true }).click();
+  }
+  await classes.press('Escape');
+  const toggle = page.getByRole('button', { name: /^Filters & sorting/ });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.screenshot({ path: testInfo.outputPath('filters-open.png') });
+  await toggle.click();
+  await expect(classes).toBeHidden();
+  await page.getByRole('link', { name: 'Assets', exact: true }).click();
+  await expect(page).toHaveURL(/class=crypto&class=equity/);
+  await expect(page.getByRole('button', { name: 'Remove Class · Crypto' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('filters-closed.png') });
+  await page.getByRole('button', { name: 'Remove Class · Stocks' }).click();
+  await expect(page).toHaveURL(/class=crypto$/);
+  await expect(page.getByRole('button', { name: 'Remove Class · Crypto' })).toBeVisible();
+});
+
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
   await page.goto('/accounts');
   const card = page.getByRole('dialog', { name: 'Wallet' });
@@ -694,6 +715,7 @@ test('hides columns from the table settings, keeps the choice and marks an outda
     await expect(page.locator('.stale-tooltip')).toContainText('Last price 3 days ago');
   }
 
+  await openAssetFilters(page);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await expect(page.getByLabel('Value', { exact: true })).toBeDisabled();
   await page.getByLabel('Price', { exact: true }).uncheck();
@@ -708,6 +730,7 @@ test('hides columns from the table settings, keeps the choice and marks an outda
   await page.reload();
   await expect(visible('Price (USD)')).toHaveCount(0);
   await expect(visible('Amount')).toHaveCount(1);
+  await openAssetFilters(page);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Show all columns' }).click();
   await expect(visible('Price (USD)')).toHaveCount(1);

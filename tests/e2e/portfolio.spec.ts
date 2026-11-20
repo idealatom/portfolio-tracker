@@ -58,6 +58,25 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
 
+test('starts a custom crypto asset from a single class filter with a valid identity', async ({ page }) => {
+  await addAccount(page);
+  await page.goto('/assets?class=crypto');
+  await page.getByRole('button', { name: 'Add asset', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add asset' });
+  await expect(dialog.getByRole('radio', { name: 'Crypto', exact: true })).toBeChecked();
+  await dialog.getByRole('combobox', { name: 'Coin', exact: true }).fill('Other token');
+  await page.getByRole('option', { name: 'Other token — enter details' }).click();
+  await expect(dialog.getByRole('combobox', { name: 'Instrument identity' })).toHaveValue('Crypto provider ID');
+  await dialog.getByLabel('Asset name').fill('Custom crypto');
+  await dialog.getByLabel('Symbol').fill('XYZ');
+  await dialog.getByLabel('Exact CoinGecko ID').fill('test-token');
+  await dialog.getByLabel('Quantity').fill('2');
+  await dialog.getByLabel('Unit price (USD)').fill('3');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: /^Custom crypto/ }).filter({ visible: true })).toBeVisible();
+});
+
 test('metadata edits preserve balance freshness while amount changes and explicit confirmation update it', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'Old reserve', '100');
