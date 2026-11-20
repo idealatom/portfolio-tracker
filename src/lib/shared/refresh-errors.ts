@@ -39,6 +39,16 @@ const debank: Record<string, string> = {
   source_redirect: 'DeBank redirected the wallet page elsewhere, so it was not read. Previous values were kept; try again later.'
 };
 
+const etherfi: Record<string, string> = {
+  etherfi_unavailable: 'The Optimism node could not read ether.fi Cash debt. The previous wallet value was kept.',
+  etherfi_rate_limited: 'The Optimism node limited requests. The previous wallet value was kept.',
+  etherfi_invalid_response: 'The Optimism node returned an unreadable Cash debt reply. The previous wallet value was kept.',
+  etherfi_wrong_chain: 'The configured RPC must be on OP Mainnet. The previous wallet value was kept.',
+  etherfi_not_a_safe: 'ether.fi did not recognise the configured address as a Cash vault. The previous wallet value was kept.',
+  etherfi_overlap: 'The DeBank valuation might already include this Cash debt or omit its collateral. The previous wallet value was kept.',
+  etherfi_missing_config: 'Restore the Cash vault configuration to update the previously recorded debt.'
+};
+
 const bitcoin: Record<string, string> = {
   bitcoin_unavailable: 'Bitcoin address lookup failed. The last confirmed balance was kept.',
   bitcoin_rate_limited: 'The Bitcoin explorer limited requests. The last confirmed balance was kept.',
@@ -96,7 +106,7 @@ const stocks: Record<string, string> = {
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
-  const known = [debank, bitcoin, binance, romanson, prices].find(messages => problem.code in messages);
+  const known = [debank, etherfi, bitcoin, binance, romanson, prices].find(messages => problem.code in messages);
   if (known) return known[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
   if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';
