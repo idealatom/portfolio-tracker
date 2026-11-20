@@ -59,15 +59,16 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
 }
 
 test('a position inherits its account jurisdiction until it is overridden', async ({ page }, testInfo) => {
-  await addAccount(page, 'Household');
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit account', exact: true }).click();
-  const country = page.getByRole('dialog', { name: 'Edit account' }).getByRole('combobox', { name: 'Country / jurisdiction' });
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  const accountDialog = page.getByRole('dialog', { name: 'Add account' });
+  await accountDialog.getByLabel('Account name').fill('Household');
+  const country = accountDialog.getByRole('combobox', { name: 'Country / jurisdiction' });
   await country.fill('France');
   await page.getByRole('option', { name: 'France', exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath('account-jurisdiction.png') });
-  await page.getByRole('dialog', { name: 'Edit account' }).getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('dialog', { name: 'Edit account' })).toBeHidden();
+  await accountDialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(accountDialog).toBeHidden();
   await addCash(page, 'Reserve', '100');
   const reserve = page.getByRole('button', { name: /^Reserve/ }).filter({ visible: true });
   await reserve.click();
