@@ -58,6 +58,35 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
 
+test('a position inherits its account jurisdiction until it is overridden', async ({ page }, testInfo) => {
+  await addAccount(page, 'Household');
+  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit account', exact: true }).click();
+  const country = page.getByRole('dialog', { name: 'Edit account' }).getByRole('combobox', { name: 'Country / jurisdiction' });
+  await country.fill('France');
+  await page.getByRole('option', { name: 'France', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('account-jurisdiction.png') });
+  await page.getByRole('dialog', { name: 'Edit account' }).getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit account' })).toBeHidden();
+  await addCash(page, 'Reserve', '100');
+  const reserve = page.getByRole('button', { name: /^Reserve/ }).filter({ visible: true });
+  await reserve.click();
+  await page.getByRole('button', { name: 'Edit position' }).click();
+  const positionCountry = page.getByRole('dialog', { name: 'Edit asset' }).getByRole('combobox', { name: 'Country / jurisdiction' });
+  await expect(positionCountry).toHaveValue('Account country · France');
+  await positionCountry.fill('Cyprus');
+  await page.getByRole('option', { name: 'Cyprus', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Edit asset' }).getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit asset' })).toBeHidden();
+  await page.goto('/assets?country=FR');
+  await expect(reserve).toHaveCount(0);
+  await page.goto('/assets?country=CY');
+  await expect(reserve).toBeVisible();
+  await page.reload();
+  await expect(reserve).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('asset-jurisdiction.png') });
+});
+
 test('metadata edits preserve balance freshness while amount changes and explicit confirmation update it', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'Old reserve', '100');

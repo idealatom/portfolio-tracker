@@ -9,6 +9,7 @@
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
+  import CountryField from './CountryField.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
   let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
@@ -294,6 +295,7 @@
     {/if}
   {/if}
 
+  <CountryField bind:value={draft.countryCode} inherited={data.accounts.find(account => account.id === draft.accountId)?.countryCode} />
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
   <details class="form-details more-options" bind:open={moreOpen}>

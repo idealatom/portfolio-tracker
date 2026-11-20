@@ -1,3 +1,4 @@
+import { isCountryCode } from '#lib/domain/countries.ts';
 import { availabilityLabels, classLabels, savedTrendPeriod, saveTrendPeriod, type TrendPeriod } from './display';
 
 /** Columns after Asset, in table order. Asset and Value always show; the others can be hidden in the table settings. */
@@ -39,6 +40,7 @@ export class AssetView {
   /** Selected asset classes (the "Asset class" filter). */
   types = $state<string[]>([]);
   accounts = $state<string[]>([]);
+  countries = $state<string[]>([]);
   selectedNetworks = $state<string[]>([]);
   selectedProtocols = $state<string[]>([]);
   qualities = $state<string[]>([]);
@@ -54,7 +56,7 @@ export class AssetView {
   /** Columns this browser hid; one choice serves the overview, the Assets page and account dialogs. */
   hiddenColumns = $state<Column[]>(savedHiddenColumns());
   period = $state<TrendPeriod>('7D');
-  filterCount = $derived(this.types.length + this.accounts.length + this.selectedNetworks.length + this.selectedProtocols.length + this.qualities.length + this.availabilities.length);
+  filterCount = $derived(this.types.length + this.accounts.length + this.countries.length + this.selectedNetworks.length + this.selectedProtocols.length + this.qualities.length + this.availabilities.length);
   hasFilters = $derived(!!this.search.trim() || this.filterCount > 0);
 
   /** Reads this browser's preferences; storage is read only once the list is in the page. */
@@ -68,8 +70,8 @@ export class AssetView {
 
   /** The part of the view a browser session keeps. */
   private session() {
-    const { search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = this;
-    return { search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen };
+    const { search, types, accounts, countries, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = this;
+    return { search, types, accounts, countries, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen };
   }
 
   /** Restores what this session last showed under `key`, keeping only fields of the expected kind. */
@@ -97,7 +99,7 @@ export class AssetView {
   params() {
     const params = new URLSearchParams();
     if (this.search.trim()) params.set('q', this.search.trim());
-    const lists: [string, string[]][] = [['class', this.types], ['account', this.accounts], ['availability', this.availabilities], ['status', this.qualities], ['network', this.selectedNetworks], ['protocol', this.selectedProtocols]];
+    const lists: [string, string[]][] = [['class', this.types], ['account', this.accounts], ['country', this.countries], ['availability', this.availabilities], ['status', this.qualities], ['network', this.selectedNetworks], ['protocol', this.selectedProtocols]];
     for (const [name, values] of lists) for (const value of values) params.append(name, value);
     if (this.grouping !== 'none') params.set('group', this.grouping);
     if (this.showClosed) params.set('closed', '1');
@@ -112,6 +114,7 @@ export class AssetView {
     this.search = params.get('q') ?? '';
     this.types = list('class', value => value in classLabels);
     this.accounts = list('account');
+    this.countries = list('country', value => value === 'unspecified' || isCountryCode(value));
     this.availabilities = list('availability', value => value in availabilityLabels);
     this.qualities = list('status', value => qualityValues.includes(value));
     this.selectedNetworks = list('network');
@@ -126,7 +129,7 @@ export class AssetView {
   }
 
   clearFilters() {
-    this.search = ''; this.types = []; this.accounts = []; this.selectedNetworks = []; this.selectedProtocols = []; this.qualities = []; this.availabilities = [];
+    this.search = ''; this.types = []; this.accounts = []; this.countries = []; this.selectedNetworks = []; this.selectedProtocols = []; this.qualities = []; this.availabilities = [];
   }
 
   setHideSmall(value: boolean) {

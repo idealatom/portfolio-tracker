@@ -18,6 +18,7 @@ export interface Account {
   id: string;
   ownerId: string;
   name: string;
+  countryCode?: string | null;
   websiteUrl?: string | null;
   kind: AccountKind;
   address: string | null;
@@ -61,6 +62,8 @@ export interface Position {
   privateInstrument?: Instrument;
   iconUrl?: string | null;
   protocolIconUrl?: string | null;
+  /** Optional jurisdiction override; otherwise the asset uses its account country. */
+  countryCode?: string | null;
   /** Website whose favicon replaces the automatic icon of a manual position. */
   websiteUrl?: string | null;
   name: string;

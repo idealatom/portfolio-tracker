@@ -7,6 +7,8 @@
   import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, formatMoney, formatQuantity, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
+  import { countryName, jurisdictionKey, jurisdictionOptions } from '#lib/domain/countries.ts';
+  import CountryFlag from './CountryFlag.svelte';
   import { chainById } from '#lib/catalog.ts';
   import ActionIcon from './ActionIcon.svelte';
   import AssetIcon from './AssetIcon.svelte';
@@ -106,6 +108,7 @@
     const staleAbout = !position.closed && value?.valueUsd != null && value.stale ? staleSubject(value, position) : null;
     return {
       position, instrument, value, valueUsd, share: shareOf(valueUsd, position.direction === 'liability')?.toFixed() ?? null,
+      country: jurisdictionKey(position, account),
       quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, trend,
       change: trend?.change?.percent ?? null,
       investment: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, quotes).investment : undefined,
@@ -126,6 +129,7 @@
     return (view.showClosed || !position.closed && !row.account?.archived)
       && (!accountId || position.accountId === accountId)
       && (!view.accounts.length || view.accounts.includes(position.accountId))
+      && (!view.countries.length || view.countries.includes(row.country))
       && (!view.types.length || view.types.includes(row.assetClass))
       && (!view.availabilities.length || !position.closed && !row.account?.archived && view.availabilities.includes(row.availability))
       && (!view.selectedNetworks.length || row.chainId !== null && view.selectedNetworks.includes(row.chainId))
@@ -172,6 +176,11 @@
   let protocols = $derived([...new Set(scopedRows.map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
   /** Asset class choices; class keys are also asset type keys, so each keeps its type icon. */
   const typeOptions = Object.entries(classLabels).map(([value, label]) => ({ value, label, type: value }));
+  let countryOptions = $derived.by(() => {
+    const present = new Set(scopedRows.map(row => row.country));
+    return [{ value: 'unspecified', label: 'Unspecified' }, ...jurisdictionOptions].filter(option =>
+      present.has(option.value) || view.countries.includes(option.value));
+  });
   /** Wallet totals can exceed the holdings listed under them; that remainder has unknown availability too. */
 
 
@@ -234,6 +243,8 @@
 </script>
 
 {#snippet location(chainId: string | null, position: Position)}
+  {@const country = jurisdictionKey(position, accountsById.get(position.accountId))}
+  {#if country !== 'unspecified'}<span class="asset-location"><CountryFlag code={country} />{countryName(country)}</span>{/if}
   {#if chainId}<span class="asset-location"><EntityIcon {chainId} label={chainById(chainId)?.name ?? chainId} />{chainById(chainId)?.name ?? `Chain ${chainId}`}</span>{/if}
   {#if position.protocol}<span class="asset-location" title="DeFi protocol"><EntityIcon url={position.protocolIconUrl ?? (!position.privateInstrument && !position.instrumentId ? position.iconUrl : null)} label={position.protocol} />{position.protocol}</span>{/if}
 {/snippet}
@@ -357,6 +368,7 @@
     <div class="asset-filter-fields">
       <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
       {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null }))} />{/if}
+      {#if countryOptions.length}<SearchSelect label="Country / jurisdiction" hideLabel bind:value={view.countries} placeholder="All jurisdictions" options={countryOptions} />{/if}
       <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={[{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }]} />
       <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={[{ value: 'current', label: 'Current' }, { value: 'stale', label: 'Stale' }, { value: 'missing', label: 'Unvalued' }]} />
       {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}

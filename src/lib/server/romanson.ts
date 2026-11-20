@@ -280,7 +280,7 @@ export async function applyRomansonBalances(state: PortfolioData, account: Accou
     const old = previous.get(balance.id);
     const instrument = balance.listing ? listings.get(balance.listing.symbol) : undefined;
     const terms = balance.terms;
-    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), ownerId, accountId, name: balance.name,
+    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), countryCode: old?.countryCode, ownerId, accountId, name: balance.name,
       instrumentId: instrument?.id ?? null, assetType: instrument ? 'equity' : 'private',
       valuationMode: instrument ? 'market' : terms ? 'manual_price' : 'manual_total',
       manualUnitPrice: terms && !instrument ? terms.unitPriceUsd : null, manualTotalValue: terms ? null : balance.investedUsd,
