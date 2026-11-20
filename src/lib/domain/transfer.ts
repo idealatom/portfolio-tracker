@@ -30,7 +30,7 @@ const schemas: Record<string, Record<string, string>> = {
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     listingDate: '~day', unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', websiteUrl: '~?url',
-    sourceValueUsd: '~decimal'
+    sourceValueUsd: '~decimal', valueSource: '~etherfi_cashlens'
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',

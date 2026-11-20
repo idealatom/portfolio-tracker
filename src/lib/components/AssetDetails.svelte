@@ -30,7 +30,8 @@
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? quoteIndex(data.quotes).market(position.instrumentId) : undefined);
   let staleAbout = $derived(item?.stale ? staleSubject(item, position) : null);
   let missingFx = $derived(item?.valueUsd === null && item.priceKind === 'fx' && item.fxRate === null);
-  let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
+  let cashLens = $derived(position.valueSource === 'etherfi_cashlens');
+  let sourceLabel = $derived(cashLens ? 'ether.fi CashLens · OP Mainnet' : position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
     : position.source === 'romanson' ? quote ? `Romanson sync · Price: ${quote.source}` : 'Romanson sync'
     : item?.priceKind === 'fx' ? `Balance in ${position.currency}`
@@ -39,7 +40,7 @@
   let profitFeePercent = $derived(Number(position.profitFeePercent ?? 0));
   let feePercent = $derived(Number(position.feePercent ?? 0));
   let valueLabel = $derived(position.direction === 'liability' ? 'Liability' : feePercent || profitFeePercent ? 'Value after exit commissions' : 'Current value');
-  let modeLabel = $derived(position.source === 'debank'
+  let modeLabel = $derived(cashLens ? 'On-chain debt at the last sync' : position.source === 'debank'
     ? item?.source === 'market' ? `Market price · ${quote?.source ?? 'market quote'}` : position.valuationMode === 'market' ? 'DeBank value · no market price yet' : 'DeBank value at the last sync'
     : position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted'
     : position.source === 'romanson' && position.valuationMode !== 'market' ? position.valuationMode === 'manual_price' ? 'Romanson price' : 'Romanson allocation'

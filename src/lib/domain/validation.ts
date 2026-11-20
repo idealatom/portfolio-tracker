@@ -151,6 +151,9 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
   }
   if (position.sourceValueUsd !== undefined && (!isDecimal(position.sourceValueUsd) || position.source !== 'debank' || position.valuationMode !== 'market')) add('sourceValueUsd', 'A source value belongs to a market-priced wallet holding');
+  if (position.valueSource !== undefined && (position.valueSource !== 'etherfi_cashlens' || position.source !== 'debank'
+    || position.direction !== 'liability' || position.chainId !== '10' || position.kind !== 'defi' || position.valuationMode !== 'manual_total'
+    || position.currency !== 'USD')) add('valueSource', 'CashLens values belong to synced Optimism liabilities in USD');
   if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');
   if (position.manualUnitPrice !== null && !isDecimal(position.manualUnitPrice)) add('manualUnitPrice', 'Unit price must be a nonnegative decimal string');
   if (position.manualTotalValue !== null && !isDecimal(position.manualTotalValue, position.kind === 'defi' && position.direction === 'asset')) add('manualTotalValue', 'Enter a valid decimal value; debt magnitudes must be nonnegative');

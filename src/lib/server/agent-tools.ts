@@ -146,7 +146,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
       investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
-    synced: position.source !== 'manual', closed: position.closed, version: position.version
+    synced: position.source !== 'manual', valueSource: position.valueSource, closed: position.closed, version: position.version
   });
 }
 

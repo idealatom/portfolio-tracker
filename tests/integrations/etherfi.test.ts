@@ -3,6 +3,7 @@ import type { Account } from '../../src/lib/domain/types.ts';
 import type { Database } from '../../src/lib/server/database.ts';
 import { refreshDeBankWallet } from '../../src/lib/server/debank.ts';
 import { fetchEtherFiCashDebt } from '../../src/lib/server/etherfi.ts';
+import { exportPortfolioJson, validateImport } from '../../src/lib/domain/transfer.ts';
 import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
 import type { StoredPortfolio, SyncContext } from '../../src/lib/server/types.ts';
 
@@ -91,7 +92,10 @@ describe('ether.fi Cash debt', () => {
     expect((await sync(12_500_000n)).observation).toBeDefined();
     expect(evaluatePortfolio(state)).toMatchObject({ valueUsd: '87.5', liabilitiesUsd: '12.5' });
     const loan = state.positions.find(position => position.direction === 'liability')!;
-    expect(loan).toMatchObject({ protocol: 'ether.fi Cash', manualTotalValue: '12.5', source: 'debank', closed: false });
+    expect(loan).toMatchObject({ protocol: 'ether.fi Cash', manualTotalValue: '12.5', source: 'debank', valueSource: 'etherfi_cashlens', closed: false });
+    const restored = validateImport(JSON.parse(exportPortfolioJson(state, loan.ownerId)));
+    expect(restored.issues).toEqual([]);
+    expect(restored.data?.positions.find(position => position.id === loan.id)?.valueSource).toBe('etherfi_cashlens');
 
     const previous = structuredClone(state);
     expect((await sync(0n, { unavailable: true })).observation).toBeUndefined();
