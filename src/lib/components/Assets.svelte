@@ -19,11 +19,12 @@
   import { allColumns, AssetView, settingLabels, sortLabels, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
   import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
-  let { data, valuation, onselect, onadd, onaccount, accountId, limit }: {
+  let { data, valuation, onselect, onadd, onaccount, accountId, onconfirmall, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
     /** Opens an account from its name in a row. */
     onaccount?: (account: Account) => void;
     accountId?: string;
+    onconfirmall?: () => void;
     /** Compact overview list: top holdings by value, without filters. */
     limit?: number;
   } = $props();
@@ -330,7 +331,19 @@
   {#if compact}
     <div class="section-heading"><h2>Top holdings</h2><div class="heading-actions">{@render tableSettings()}<a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div></div>
   {:else}
-  {#if accountId}<div class="section-heading"><h2>Account positions</h2>{#if mayAdd}<button class="button primary" onclick={onadd}><ActionIcon name="add" />Add asset</button>{/if}</div>{/if}
+  {#if accountId}
+    <div class="section-heading">
+      <h2>Account positions</h2>
+      {#if mayAdd}
+        <div class="heading-actions">
+          {#if onconfirmall}
+            <button class="button secondary" disabled={portfolio.busy || !portfolio.online} onclick={onconfirmall}><ActionIcon name="confirm" />Confirm all unchanged</button>
+          {/if}
+          <button class="button primary" onclick={onadd}><ActionIcon name="add" />Add asset</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
   <div class="asset-toolbar" class:expanded={view.filtersOpen}>
     <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters{view.filterCount ? ` · ${view.filterCount}` : ''}</button>

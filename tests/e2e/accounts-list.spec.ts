@@ -56,8 +56,11 @@ test('account rows use balance observation times and the account card keeps wall
 
   await bankRow.getByRole('button', { name: bank.name, exact: true }).click();
   const bankCard = page.getByRole('dialog', { name: bank.name });
-  const confirmAll = bankCard.getByRole('button', { name: 'Confirm all unchanged', exact: true });
+  const positionsHeading = bankCard.locator('.section-heading', { hasText: 'Account positions' });
+  const confirmAll = positionsHeading.getByRole('button', { name: 'Confirm all unchanged', exact: true });
+  await expect(positionsHeading.getByRole('button', { name: 'Add asset', exact: true })).toBeVisible();
   await expect(confirmAll).toBeVisible();
+  await confirmAll.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('account-confirm-all.png') });
   await bankCard.getByRole('searchbox', { name: 'Search assets' }).fill('No matching name');
   await confirmAll.click();
