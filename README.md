@@ -29,7 +29,7 @@ The server applies the migrations in `db/migrations` when it starts. Without `DA
 
 ## Contributing
 
-Work on a branch and open a pull request against `main`. GitHub Actions runs the type check, the tests and the desktop browser tests on every pull request. Only the owner lands work on `main` and deploys. [`AGENTS.md`](AGENTS.md) describes the workflow for people and their AI agents: branches and worktrees, the checks to run, pull requests and releases.
+Work on a branch and run the checks locally before opening a pull request against `main`. Only the owner lands work on `main` and deploys. [`AGENTS.md`](AGENTS.md) describes the workflow for people and their AI agents: branches and worktrees, the checks to run, pull requests and releases.
 
 ## Verify
 
