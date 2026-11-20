@@ -57,6 +57,10 @@ Run these before landing or opening a pull request. GitHub Actions (`.github/wor
 * For changes to `Dockerfile`, `compose.yaml`, `db/migrations` or the server's start-up (`src/lib/server/runtime.ts`, `src/hooks.server.ts`), also start the stack once: `docker compose -p portfolio-check --env-file <a scratch env file> up -d --build`, check that `app` becomes healthy and that signing in works, then remove it with `docker compose -p portfolio-check down -v`. Use another port than a running instance's.
 * Node must be 22.17 or newer. Non-interactive shells may not have `node` on the path; on the owner's machine Node is managed by mise (`~/.local/share/mise/installs/node/<version>/bin`).
 
+## UI changes
+
+For every UI change, open the updated app in a browser, capture screenshots of the changed screens or states, and show the screenshots to the user in the thread before marking the task complete. Include desktop and mobile views when both layouts are affected.
+
 ## Deploy (owner only)
 
 Deploy only when the owner asks, and only from `main`. The owner's instance is the Docker Compose project of this repository (`compose.yaml`) on the owner's server. Its `.env` and its database live there, not in this repository, and contributors have no access to them. `README.md` describes the stack, its settings, backups and restores.
