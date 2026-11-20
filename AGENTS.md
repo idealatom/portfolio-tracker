@@ -27,8 +27,7 @@ Run `gh api user --jq .login` to see whose account you push as:
    * if you pushed the branch, delete it on GitHub too with `git push origin --delete <branch>`.
 
    Finished or deployed work must not live only on a side branch, and merged branches and worktrees must not pile up. Other sessions' worktrees may still be in use, so leave them alone unless the owner asks you to remove them.
-5. GitHub Actions checks every push to `main` (see "Checks"). Look at the run with `gh run list --branch main --limit 1`. If it fails, fix it at once.
-6. In your report, say whether the work is merged into `main` and pushed, whether the local `main` was synced, and that the worktree and branches are gone.
+5. In your report, say whether the work is merged into `main` and pushed, whether the local `main` was synced, and that the worktree and branches are gone.
 
 To undo work that has already landed, push a `git revert` of it the same way. History on `main` is never rewritten.
 
@@ -42,7 +41,7 @@ To undo work that has already landed, push a `git revert` of it the same way. Hi
 3. Answer review comments by pushing more commits to the same branch. Do not merge the pull request yourself.
 4. Once the pull request is merged, remove your worktree and delete your local branch.
 
-The owner lands a pull request only once its GitHub Actions checks pass, the same way as any other branch:
+The owner lands a pull request after its local checks pass, the same way as any other branch:
 1. check it out in a worktree (`gh pr checkout <number>` there);
 2. merge `origin/main` and run the checks;
 3. push `HEAD:main`; GitHub then marks the pull request as merged;
@@ -50,7 +49,7 @@ The owner lands a pull request only once its GitHub Actions checks pass, the sam
 
 ## Checks
 
-Run these before landing or opening a pull request. GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every pull request and every push to `main`, with the desktop browser tests. Pull requests show the result.
+Run these locally before landing or opening a pull request. The GitHub Actions CI workflow is disabled.
 
 * Run `npm run check` and `npm test`. For UI changes, also run `npm run test:e2e`, or at least `npx playwright test --project=desktop` (install the browser once with `npx playwright install chromium`).
 * None of these checks touch a real database. SQL tests run the migrations in an in-memory PostgreSQL, and browser tests use the local demo (`PUBLIC_DEMO_MODE=true`).

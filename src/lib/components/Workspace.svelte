@@ -195,16 +195,18 @@
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed.', closePosition)} />
     </Modal>
   {:else if modal === 'account_detail' && currentAccount && currentAccountRow}
-    <Modal title={currentAccount.name} wide onclose={closeAccount}>
-      {#snippet icon()}<AccountIcon account={currentAccount} />{/snippet}
+    {@const account = currentAccount}
+    {@const canConfirmPositions = account.source === 'manual' && !account.archived && currentAccountRow.positions.some(position => position.source === 'manual')}
+    <Modal title={account.name} wide onclose={closeAccount}>
+      {#snippet icon()}<AccountIcon {account} />{/snippet}
       {#snippet actions()}<AccountActions row={currentAccountRow} busy={portfolio.busy || offline} syncing={syncingAccount}
         onedit={editAccount}
         onsync={(account) => run(() => syncAccount(account))}
-        onconfirm={confirmAccountPositions}
         onarchive={(account) => run(() => archiveAccount(account))}
         ondelete={(account) => deletingAccount = account} />{/snippet}
       <AccountDetails row={currentAccountRow} data={portfolio.data} onrange={loadHistory} />
-      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={currentAccount.id} />
+      <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={account.id}
+        onconfirmall={canConfirmPositions ? () => confirmAccountPositions(account) : undefined} />
     </Modal>
   {/if}
   <!-- Opened last, so it stacks over an account's card. -->
