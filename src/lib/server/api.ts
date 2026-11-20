@@ -217,7 +217,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
           }
           account.romansonLogin = result.login;
           const checkedAt = new Date().toISOString();
-          const observation = applyRomansonBalances(next.state, account, result.balances, checkedAt);
+          const observation = await applyRomansonBalances(next.state, account, result.balances, checkedAt, rpc, transport);
           return rpc('save_romanson_account', { ...args(checkedAt), p_account_id: account.id,
             p_observations: [observation], p_encrypted_password: sealRomansonPassword(credentials.password, config.password, account.id) });
         }

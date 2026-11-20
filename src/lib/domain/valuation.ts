@@ -135,6 +135,7 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
   if (value !== null && position.direction === 'liability') value = value.negated();
   const manualPrice = entryFallback || position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total';
+  const romansonValue = position.source === 'romanson' && position.valuationMode !== 'market';
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
   const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
@@ -162,8 +163,8 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   return {
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale,
-    priceKind: (debankValue || position.source === 'romanson' ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
-    source: (debankValue ? 'debank' : manualPrice && position.source !== 'romanson' ? 'manual' : 'market') as ValuedItem['source'],
+    priceKind: (debankValue || romansonValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
+    source: (debankValue ? 'debank' : manualPrice && !romansonValue ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,
   };
 }

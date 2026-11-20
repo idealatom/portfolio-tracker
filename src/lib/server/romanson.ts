@@ -1,8 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { Decimal, isDecimal, newObservation, newPosition } from '../domain/index.ts';
-import type { Account, PortfolioData } from '../domain/types.ts';
+import { Decimal, isDecimal, isIsoDay, isYahooListing, mergeQuotes, newObservation, newPosition, quoteIndex, yahooSymbolPattern } from '../domain/index.ts';
+import type { Account, Instrument, PortfolioData, Quote } from '../domain/types.ts';
 import { ownItIconOrigin, safeIconUrl } from '../shared/icon-origins.ts';
+import type { Database } from './database.ts';
 import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
+import { fetchFx } from './prices.ts';
+import { fetchStock, stockQuoteForPortfolio } from './stocks.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 
 const source = 'romanson';
@@ -12,7 +15,16 @@ const invalid = () => new SourceError('romanson_invalid_response');
 const object = (value: unknown) => jsonObject(value, source);
 type Doc = ReturnType<typeof object>;
 interface Credentials { login: string; password: string }
-interface Balance { id: string; name: string; valueUsd: string; iconUrl?: string }
+interface Balance {
+  id: string;
+  name: string;
+  investedUsd: string;
+  listingDate?: string;
+  unlockAt: string | null;
+  iconUrl?: string;
+  terms?: { entryPrice: string; feePercent: string; profitFeePercent: string; unitPriceUsd: string };
+  listing?: { symbol: string; currency: string };
+}
 
 export function parseRomansonCredentials(value: unknown): Credentials | undefined {
   if (!value || typeof value !== 'object') return;
@@ -96,13 +108,22 @@ function applyAllocations(positions: Map<string, Doc>, deals: Map<string, Doc>, 
 
 const fxFields: Record<string, string> = { CNY: 'fxNow', HKD: 'fxHkd', INR: 'fxInr' };
 
-function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, market: Doc): Balance[] {
+function unlockAt(listingDate: string | undefined, months: unknown) {
+  if (!listingDate || typeof months !== 'number' || !Number.isSafeInteger(months) || months < 0) return null;
+  const date = new Date(`${listingDate}T00:00:00Z`);
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, market: Doc, today: string): Balance[] {
   const balances: Balance[] = [];
   for (const [id, row] of positions) {
     if (id.startsWith('_')) continue;
     const deal = typeof row.dealId === 'string' ? deals.get(row.dealId) : undefined;
     if (!deal || typeof deal.name !== 'string' || !deal.name.trim() || deal.name.length > 200) throw invalid();
-    // The same active filter and net USD valuation as “Мои инвестиции”.
+    // The active filter from “Мои инвестиции”. The tracker applies its own position fees.
     if (deal.phase === 'refunded' || row.receivedDate || amount(row.exitPriceOverride) !== null || amount(deal.exitPrice) !== null) continue;
     const invested = amount(row.invested);
     if (!invested) throw invalid();
@@ -110,19 +131,23 @@ function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, ma
     if (net.isZero()) continue;
     const fee = amount(deal.flatFeePct) ?? new Decimal(0), carry = amount(deal.carryPct) ?? new Decimal(0);
     if (fee.gt(100) || carry.gt(100)) throw invalid();
-    const current = amount(deal.currentPrice), entryOverride = amount(row.entryPriceOverride);
-    const fxEntry = amount(deal.fxEntry);
-    const fxNow = typeof deal.currency === 'string' && Object.hasOwn(fxFields, deal.currency) ? amount(market[fxFields[deal.currency]]) : null;
-    const entry = entryOverride && row.pxCcy === 'USD' && deal.currency !== 'USD'
-      ? entryOverride.times([fxEntry, fxNow].find(rate => rate?.gt(0)) ?? 1) : entryOverride ?? amount(deal.entryPrice);
-    let multiple = new Decimal(1);
-    if (entry?.gt(0) && current?.gt(0)) {
-      multiple = current.div(entry);
-      if (deal.currency !== 'USD' && fxEntry?.gt(0) && fxNow?.gt(0)) multiple = multiple.times(fxEntry).div(fxNow);
+    const listingDate = isIsoDay(deal.listingDate) ? deal.listingDate : undefined;
+    const balance: Balance = { id, name: deal.name.trim(), investedUsd: net.toFixed(), listingDate, unlockAt: unlockAt(listingDate, deal.lockupMonths) };
+    const currency = typeof deal.currency === 'string' ? deal.currency : '';
+    const entryOverride = amount(row.entryPriceOverride);
+    const entry = entryOverride ?? amount(deal.entryPrice);
+    const fxEntry = currency === 'USD' || (entryOverride && row.pxCcy === 'USD') ? new Decimal(1) : amount(deal.fxEntry);
+    if (entry?.gt(0) && fxEntry?.gt(0)) {
+      const entryUsd = entry.div(fxEntry).toSignificantDigits(16);
+      const listed = listingDate !== undefined && listingDate <= today;
+      const symbol = typeof deal.yahooSymbol === 'string' ? deal.yahooSymbol.trim().toUpperCase() : '';
+      if (listed && currency && yahooSymbolPattern.test(symbol)) balance.listing = { symbol, currency };
+      const current = amount(deal.currentPrice);
+      const fxNow = currency === 'USD' ? new Decimal(1) : Object.hasOwn(fxFields, currency) ? amount(market[fxFields[currency]]) : null;
+      const unitPrice = listed && current?.gt(0) && fxNow?.gt(0) ? current.div(fxNow).toSignificantDigits(16) : entryUsd;
+      balance.terms = { entryPrice: entryUsd.toFixed(), feePercent: fee.toFixed(), profitFeePercent: carry.toFixed(), unitPriceUsd: unitPrice.toFixed() };
     }
-    const gross = net.times(new Decimal(1).minus(fee.div(100))).times(multiple);
-    const value = gross.minus(Decimal.max(0, gross.minus(net)).times(carry.div(100)));
-    balances.push({ id, name: deal.name.trim(), valueUsd: value.toDecimalPlaces(2).toFixed() });
+    balances.push(balance);
   }
   return balances;
 }
@@ -196,27 +221,80 @@ export async function fetchRomansonBalances(credentials: Credentials, transport:
       applyAllocations(positions, deals, allocations, wallets, new Set(list(meta.ignored ?? [])));
     }
   }
-  const balances = activeBalances(positions, deals, object(catalogData['meta/market']));
+  const balances = activeBalances(positions, deals, object(catalogData['meta/market']), new Date().toISOString().slice(0, 10));
   await addOwnItIcons(balances, transport);
   return { login: user.login, balances };
 }
 
-export function applyRomansonBalances(state: PortfolioData, account: Account, balances: Balance[], now: string) {
+/** Reuse the portfolio's verified listing and price; seed new listings through the standard quote provider. */
+async function linkListings(balances: Balance[], state: PortfolioData, rpc: Database, transport: typeof fetch) {
+  const requested = new Map(balances.flatMap(({ listing }) => listing ? [[listing.symbol, listing.currency] as const] : []));
+  const linked = new Map<string, Instrument>();
+  if (!requested.size) return linked;
+  const lookup = quoteIndex(state.quotes);
+  const existing = new Map(state.instruments.filter(isYahooListing).map(instrument => [instrument.symbol, instrument]));
+  const missingQuotes = [...requested.keys()].flatMap(symbol => {
+    const instrument = existing.get(symbol);
+    return instrument && !lookup.market(instrument.id) ? [instrument.id] : [];
+  });
+  if (missingQuotes.length) state.quotes = mergeQuotes(state.quotes, await rpc<Quote[]>('get_instrument_quotes', { p_instrument_ids: missingQuotes }));
+  const prices = quoteIndex(state.quotes);
+  const request = withBudget(transport, 12_000);
+  const fetched = await Promise.all([...requested].map(async ([symbol, currency]) => {
+    const old = existing.get(symbol);
+    let result: Awaited<ReturnType<typeof fetchStock>> | undefined;
+    if (!old || !prices.market(old.id)) {
+      const live = await fetchStock(symbol, request).catch((error: unknown) => {
+        if (error instanceof SourceError && error.code === 'stock_not_found') return null;
+        throw error;
+      });
+      if (!live) return;
+      if (old) live.instrument.id = live.quote.id = live.quote.instrumentId = old.id;
+      result = stockQuoteForPortfolio(live, state);
+    }
+    const instrument = result?.instrument ?? old!;
+    if (instrument.assetType !== 'equity' || instrument.currency !== currency) throw new SourceError('stock_identity_changed');
+    linked.set(symbol, instrument);
+    return result;
+  }));
+  const stock = fetched.filter(result => result !== undefined);
+  const currencies = [...new Set([...linked.values()].map(instrument => instrument.currency))]
+    .filter(currency => currency !== 'USD' && !prices.fx(currency));
+  const fx = currencies.length ? await fetchFx(currencies, request) : [];
+  if (fx.length !== currencies.length) throw new SourceError('fx_unavailable');
+  if (stock.length || fx.length) {
+    await rpc('store_quotes', { p_instruments: stock.map(row => row.instrument), p_quotes: [...stock.map(row => row.quote), ...fx] });
+    state.quotes = mergeQuotes(state.quotes, [...fx, ...stock.map(row => row.quote)]);
+    state.instruments.push(...stock.filter(row => !existing.has(row.instrument.symbol)).map(row => row.instrument));
+  }
+  return linked;
+}
+
+export async function applyRomansonBalances(state: PortfolioData, account: Account, balances: Balance[], now: string, rpc: Database, transport: typeof fetch) {
+  const listings = await linkListings(balances, state, rpc, transport);
   const { id: accountId, ownerId } = account;
   const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId, source, observedAt: now, fetchedAt: now,
-    parserVersion: 'romanson-v1', detailComplete: true });
+    parserVersion: 'romanson-v2', detailComplete: true });
   const previous = new Map(state.positions.filter(row => row.accountId === accountId && row.source === source).map(row => [row.pool, row]));
   for (const balance of balances) {
     const old = previous.get(balance.id);
+    const instrument = balance.listing ? listings.get(balance.listing.symbol) : undefined;
+    const terms = balance.terms;
     const next = newPosition({ id: old?.id ?? crypto.randomUUID(), ownerId, accountId, name: balance.name,
-      assetType: 'private', valuationMode: 'manual_total', manualTotalValue: balance.valueUsd, source, pool: balance.id,
-      iconUrl: balance.iconUrl ?? old?.iconUrl, locked: true,
+      instrumentId: instrument?.id ?? null, assetType: instrument ? 'equity' : 'private',
+      valuationMode: instrument ? 'market' : terms ? 'manual_price' : 'manual_total',
+      manualUnitPrice: terms && !instrument ? terms.unitPriceUsd : null, manualTotalValue: terms ? null : balance.investedUsd,
+      ...(terms ? { quantity: new Decimal(balance.investedUsd).div(terms.entryPrice).toSignificantDigits(16).toFixed(),
+        entryPrice: terms.entryPrice, feePercent: terms.feePercent, profitFeePercent: terms.profitFeePercent } : {}),
+      source, pool: balance.id, iconUrl: balance.iconUrl ?? old?.iconUrl, locked: true,
+      listingDate: balance.listingDate, unlockAt: balance.unlockAt,
       observedAt: now, priceObservedAt: now, observationId: observation.id, version: (old?.version ?? 0) + 1 });
-    if (old) Object.assign(old, next); else state.positions.push(next);
+    if (old) state.positions[state.positions.indexOf(old)] = next; else state.positions.push(next);
     previous.delete(balance.id);
   }
   for (const row of previous.values()) {
-    if (!row.closed) Object.assign(row, { closed: true, manualTotalValue: '0', observedAt: now,
+    if (!row.closed) Object.assign(row, { closed: true, quantity: row.quantity === null ? null : '0',
+      manualTotalValue: row.valuationMode === 'manual_total' ? '0' : null, observedAt: now,
       priceObservedAt: now, observationId: observation.id, version: row.version + 1 });
   }
   Object.assign(account, { totalObservedAt: now, observationId: observation.id, detailComplete: true, stale: false });
@@ -242,7 +320,7 @@ export async function refreshRomansonAccount(account: Account, { state, rpc, con
     const password = openPassword(claim.encryptedPassword, config.password, account.id);
     const result = await fetchRomansonBalances({ login: claim.login, password }, transport);
     if (result.login !== claim.login) throw new SourceError('romanson_identity_changed');
-    const observation = applyRomansonBalances(state, current, result.balances, new Date().toISOString());
+    const observation = await applyRomansonBalances(state, current, result.balances, new Date().toISOString(), rpc, transport);
     current.version++;
     return { observation };
   } catch (error) {

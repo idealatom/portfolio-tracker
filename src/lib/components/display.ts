@@ -262,7 +262,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
-  if (position?.source === 'romanson') return `Last Romanson sync ${ago(item.observedAt)}`;
+  if (position?.source === 'romanson' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Romanson sync ${ago(item.observedAt)}`;
   if (position?.source === 'binance' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Binance sync ${ago(item.observedAt)}`;
   if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
@@ -272,8 +272,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
 
 /** What made a stale value stale: a synced amount, a market price, or a hand-entered value awaiting confirmation. */
 export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' {
-  if (position?.source === 'romanson') return 'amount';
-  if ((position?.source === 'bitcoin' || position?.source === 'binance') && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
+  if ((position?.source === 'bitcoin' || position?.source === 'binance' || position?.source === 'romanson') && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   return item.source === 'manual' ? 'value' : 'price';
 }

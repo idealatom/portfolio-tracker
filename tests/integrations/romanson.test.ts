@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
-import type { Account } from '../../src/lib/domain/types.ts';
+import { evaluatePortfolio, evaluatePosition } from '../../src/lib/domain/valuation.ts';
+import type { Account, Position } from '../../src/lib/domain/types.ts';
 import { createHandler } from '../../src/lib/server/api.ts';
 import { openTestDatabase } from '../database/harness.ts';
 import { PASSWORD, realDatabase } from './support.ts';
@@ -9,14 +9,31 @@ import { PASSWORD, realDatabase } from './support.ts';
 const ownerId = '11111111-1111-4111-8111-111111111111';
 const credentials = { login: 'ipo-owner', password: 'romanson-test-credential' };
 const wallet = '0x1111111111111111111111111111111111111111';
-const initial = { name: 'Private Pre-IPO', entryPrice: 10, currentPrice: 20, currency: 'USD', flatFeePct: 1, carryPct: 20 };
+const initial = { name: 'Private Pre-IPO', entryPrice: 50, currentPrice: 100, currency: 'CNY', fxEntry: 5, flatFeePct: 1, carryPct: 20,
+  listingDate: '2026-08-19', lockupMonths: 12, yahooSymbol: '688836.SS' };
 const iconPath = '/images/84365cf4-ddb2-42ed-bcca-1f84c8720aee.png';
 const iconUrl = `https://ownitmarkets.com${iconPath}`;
 let refund: number;
-let failure: 'auth' | 'origin' | 'denied' | 'partial' | 'icons' | undefined;
+let failure: 'auth' | 'origin' | 'denied' | 'partial' | 'icons' | 'stock_missing' | undefined;
 let loginCalls: number;
+let stockCalls: number;
+let currentPrice: number;
+let deal: Record<string, unknown>;
 const transport: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
+  if (url.hostname === 'query1.finance.yahoo.com') {
+    stockCalls++;
+    expect(url.pathname).toBe('/v8/finance/chart/688836.SS');
+    if (failure === 'stock_missing') return new Response(null, { status: 404 });
+    const tradedAt = Math.floor(Date.now() / 1000) - 10 + stockCalls;
+    return Response.json({ chart: { result: [{ meta: {
+      symbol: '688836.SS', instrumentType: 'EQUITY', currency: 'CNY', exchangeName: 'SHH',
+      regularMarketPrice: currentPrice, regularMarketTime: tradedAt
+    }, timestamp: [tradedAt], indicators: { quote: [{ close: [currentPrice] }] } }], error: null } });
+  }
+  if (url.hostname === 'api.frankfurter.dev') {
+    return Response.json([{ base: 'USD', quote: 'CNY', rate: 5, date: new Date().toISOString().slice(0, 10) }]);
+  }
   if (url.origin === 'https://api.ownitmarkets.com') {
     expect(url.pathname).toBe('/ui/opportunities');
     expect(new Headers(init?.headers).has('cookie')).toBe(false);
@@ -51,8 +68,8 @@ const transport: typeof fetch = async (input, init) => {
   }
   expect(url.searchParams.get('since')).toBe('{}');
   return Response.json({ out: {
-    deals: [['pre', initial], ['sold', { ...initial, name: 'Closed IPO', exitPrice: 20 }]],
-    'meta/market': {}
+    deals: [['pre', deal], ['sold', { ...initial, name: 'Closed IPO', exitPrice: 20 }]],
+    'meta/market': { fxNow: 5 }
   } });
 };
 
@@ -78,6 +95,9 @@ beforeEach(async () => {
   failure = undefined;
   refund = 200;
   loginCalls = 0;
+  stockCalls = 0;
+  currentPrice = 100;
+  deal = initial;
   cookie = '';
   db = await openTestDatabase([ownerId]);
   server = createHandler({ password: PASSWORD }, realDatabase(db), transport);
@@ -85,17 +105,23 @@ beforeEach(async () => {
 });
 afterEach(async () => { await db?.close(); });
 
-it('connects with current positions and removes a fully refunded position on sync', async () => {
+it('links listed positions to one live ticker with gross value, separate fees and listing and unlock dates', async () => {
   const next = account();
   const connected = await save(next);
   expect(connected.status, await connected.clone().text()).toBe(200);
   const { state } = await connected.json();
   expect(state.positions).toHaveLength(2);
-  expect(state.positions).toEqual(expect.arrayContaining([
-    expect.objectContaining({ name: initial.name, source: 'romanson', manualTotalValue: '1427.2', iconUrl, locked: true }),
-    expect.objectContaining({ name: initial.name, source: 'romanson', manualTotalValue: '446', iconUrl })
-  ]));
-  expect(evaluatePortfolio(state).valueUsd).toBe('1873.2');
+  const walletPosition = state.positions.find((row: Position) => row.quantity === '80');
+  const manualPosition = state.positions.find((row: Position) => row.quantity === '25');
+  expect(walletPosition).toMatchObject({ name: initial.name, source: 'romanson', instrumentId: 'yahoo:688836.SS',
+    assetType: 'equity', valuationMode: 'market', currency: 'USD', entryPrice: '10', feePercent: '1', profitFeePercent: '20',
+    listingDate: '2026-08-19', unlockAt: '2027-08-19T00:00:00.000Z', manualTotalValue: null, iconUrl, locked: true });
+  expect(manualPosition).toMatchObject({ instrumentId: 'yahoo:688836.SS', iconUrl });
+  expect(evaluatePosition(walletPosition, state.instruments, state.quotes).investment).toMatchObject({
+    invested: '800', grossValue: '1600', fee: '8', profitFee: '160', netValue: '1432'
+  });
+  expect(evaluatePortfolio(state).valueUsd).toBe('1879.5');
+  expect(stockCalls).toBe(1);
   expect(loginCalls).toBe(1);
   expect(JSON.stringify(state)).not.toContain(credentials.password);
   const backup = (await (await post({ action: 'export_json' })).json()).backup;
@@ -107,11 +133,46 @@ it('connects with current positions and removes a fully refunded position on syn
   failure = 'icons';
   const changed = await refresh(next.id);
   expect(changed.refresh.status).toBe('complete');
-  const walletPosition = state.positions.find((row: { manualTotalValue: string }) => row.manualTotalValue === '1427.2');
-  const manualPosition = state.positions.find((row: { manualTotalValue: string }) => row.manualTotalValue === '446');
-  expect(changed.state.positions.find((row: { id: string }) => row.id === walletPosition.id).closed).toBe(true);
+  expect(changed.state.positions.find((row: Position) => row.id === walletPosition.id)).toMatchObject({ closed: true, quantity: '0', manualTotalValue: null });
   expect(changed.state.positions.find((row: { id: string }) => row.id === manualPosition.id)).toMatchObject({ closed: false, iconUrl });
-  expect(evaluatePortfolio(changed.state).valueUsd).toBe('446');
+  expect(evaluatePortfolio(changed.state).valueUsd).toBe('447.5');
+  expect(stockCalls).toBe(1);
+});
+
+it('keeps the gross allocation with no implied shares when the listing is scheduled and entry is unknown', async () => {
+  deal = { ...initial, entryPrice: null, currentPrice: null, listingDate: '2030-01-31', lockupMonths: 1 };
+  const result = await save(account());
+  expect(result.status, await result.clone().text()).toBe(200);
+  const { state } = await result.json();
+  expect(state.positions).toEqual(expect.arrayContaining([
+    expect.objectContaining({ listingDate: '2030-01-31', unlockAt: '2030-02-28T00:00:00.000Z',
+      assetType: 'private', instrumentId: null, quantity: null, manualTotalValue: '800' })
+  ]));
+  expect(stockCalls).toBe(0);
+});
+
+it('keeps investment terms when Yahoo does not carry a listing', async () => {
+  failure = 'stock_missing';
+  const result = await save(account());
+  expect(result.status, await result.clone().text()).toBe(200);
+  const { state } = await result.json();
+  expect(state.positions.find((row: Position) => row.quantity === '80')).toMatchObject({
+    instrumentId: null, valuationMode: 'manual_price', manualUnitPrice: '20', entryPrice: '10',
+    feePercent: '1', profitFeePercent: '20', listingDate: '2026-08-19'
+  });
+  expect(evaluatePortfolio(state).valueUsd).toBe('1879.5');
+});
+
+it('reprices synced shares through the same quote refresh as manually held stocks', async () => {
+  const saved = await save(account());
+  expect(saved.status, await saved.clone().text()).toBe(200);
+  const before = (await saved.json()).state;
+  await db.exec(`update quotes set data=jsonb_set(data,'{fetchedAt}',to_jsonb(now()-interval '2 minutes')) where id='yahoo:688836.SS'`);
+  currentPrice = 125;
+  const refreshed = await (await post({ action: 'refresh' })).json();
+  expect(refreshed.refresh.status).toBe('complete');
+  expect(refreshed.state.positions).toEqual(before.positions);
+  expect(evaluatePortfolio(refreshed.state).valueUsd).toBe('2299.5');
 });
 
 it('keeps the last positions on an incomplete response and rejects bad credentials at connection', async () => {

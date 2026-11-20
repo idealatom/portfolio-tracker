@@ -20,6 +20,10 @@ export function isIsoDate(value: unknown): value is string {
   return new Date(Date.UTC(year, month - 1, date)).toISOString().slice(0, 10) === day;
 }
 
+export function isIsoDay(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && isIsoDate(`${value}T00:00:00Z`);
+}
+
 export function normalizeAddress(value: string): string {
   if (typeof value !== 'string' || !/^0x[\da-fA-F]{40}$/.test(value)) throw new Error('Enter a 20-byte EVM address (0x plus 40 hexadecimal characters)');
   return value.toLowerCase();
@@ -134,12 +138,13 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
+  if (position.listingDate !== undefined && !isIsoDay(position.listingDate)) add('listingDate', 'Use YYYY-MM-DD for the listing date');
   if (position.unlockAt !== null && !isIsoDate(position.unlockAt)) add('unlockAt', 'Use an ISO date with a timezone offset');
   if (position.locked !== undefined && typeof position.locked !== 'boolean') add('locked', 'Expected a boolean');
   if (position.locked === false && position.unlockAt !== null) add('unlockAt', 'An available position cannot have an unlock date');
   if (position.entryPrice !== undefined) {
     if (!isDecimal(position.entryPrice) || new Decimal(position.entryPrice).lte(0)) add('entryPrice', 'Entry price must be positive');
-    if (position.quantity === null || position.direction !== 'asset' || position.source !== 'manual') add('entryPrice', 'Entry price requires a quantity and a manually recorded asset');
+    if (position.quantity === null || position.direction !== 'asset' || !['manual', 'romanson'].includes(position.source)) add('entryPrice', 'Entry price requires an asset quantity and a source that provides investment terms');
   }
   for (const field of ['feePercent', 'profitFeePercent'] as const) if (position[field] !== undefined) {
     if (!isDecimal(position[field]) || new Decimal(position[field]).gt(100)) add(field, 'Commission must be between 0 and 100 percent');

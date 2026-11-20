@@ -9,7 +9,7 @@
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
+  import { calendarDate, dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
     position: Position;
     data: PortfolioData;
@@ -32,7 +32,7 @@
   let missingFx = $derived(item?.valueUsd === null && item.priceKind === 'fx' && item.fxRate === null);
   let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
-    : position.source === 'romanson' ? 'Romanson sync · estimated USD value'
+    : position.source === 'romanson' ? quote ? `Romanson sync · Price: ${quote.source}` : 'Romanson sync'
     : item?.priceKind === 'fx' ? `Balance in ${position.currency}`
     : item?.priceKind === 'missing' ? 'Market quote unavailable'
     : item?.source === 'market' ? `Market quote · ${item.priceKind}` : 'Manual entry');
@@ -41,7 +41,9 @@
   let valueLabel = $derived(position.direction === 'liability' ? 'Liability' : feePercent || profitFeePercent ? 'Value after exit commissions' : 'Current value');
   let modeLabel = $derived(position.source === 'debank'
     ? item?.source === 'market' ? `Market price · ${quote?.source ?? 'market quote'}` : position.valuationMode === 'market' ? 'DeBank value · no market price yet' : 'DeBank value at the last sync'
-    : position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted' : modeLabels[position.valuationMode]);
+    : position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted'
+    : position.source === 'romanson' && position.valuationMode !== 'market' ? position.valuationMode === 'manual_price' ? 'Romanson price' : 'Romanson allocation'
+    : modeLabels[position.valuationMode]);
   let quantity = $derived(position.closed ? '0' : position.quantity);
   let unitPrice = $derived(item?.unitPrice ? new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed() : null);
   let quantityUnit = $derived(position.assetType === 'cash' ? position.currency : position.assetType === 'crypto' ? instrument?.symbol : undefined);
@@ -64,7 +66,7 @@
         {#if account}
           <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} title="Open account" onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
         {/if}
-        {#if quantity !== null}<div><dt>Confirmed amount</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
+        {#if quantity !== null}<div><dt>{position.source === 'romanson' ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
         {#if position.valuationMode === 'fx'}
           {#if position.currency !== 'USD'}<div><dt>USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
         {:else if unitPrice || position.valuationMode !== 'manual_total'}
@@ -72,6 +74,7 @@
         {:else}
           <div><dt>Valuation</dt><dd>{modeLabel}</dd></div>
         {/if}
+        {#if position.listingDate}<div><dt>Listing date</dt><dd>{calendarDate(position.listingDate)}</dd></div>{/if}
         <div><dt>Availability</dt><dd><PositionAvailability {position} settings={data.settings} /></dd></div>
         <div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>
         {#if position.withdrawalRestriction}<div class="wide"><dt>Withdrawal restrictions</dt><dd>{position.withdrawalRestriction}</dd></div>{/if}
