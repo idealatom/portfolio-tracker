@@ -6,9 +6,9 @@ import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 
 const source = 'romanson';
-const api = 'https://romansoninvest.com/ipo/api';
+const origin = 'https://romansoninvest.com';
+const api = origin + '/ipo/api';
 const invalid = () => new SourceError('romanson_invalid_response');
-const authStatus = (status: number) => [400, 401, 403].includes(status) ? 'romanson_auth' : undefined;
 const object = (value: unknown) => jsonObject(value, source);
 type Doc = ReturnType<typeof object>;
 interface Credentials { login: string; password: string }
@@ -167,15 +167,19 @@ export async function fetchRomansonBalances(credentials: Credentials, transport:
     return response;
   };
   const login = object(await fetchJson(signIn, api + '/auth', {
-    source, maxBytes: 8192, status: authStatus, init: {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'login', ...credentials })
+    source, maxBytes: 8192,
+    status: status => status === 403 ? 'romanson_sign_in_refused' : [400, 401].includes(status) ? 'romanson_auth' : undefined,
+    init: {
+      method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ action: 'login', ...credentials })
     }
   }));
   const user = object(login.user);
   if (typeof user.login !== 'string' || !user.login.trim() || user.login.length > 128 || !cookie) throw invalid();
 
   const get = (params: Record<string, string>) => fetchJson(request, api + '/db?' + new URLSearchParams(params), {
-    source, maxBytes: 4 * 1024 * 1024, status: authStatus, init: { headers: { cookie }, cache: 'no-store' }
+    source, maxBytes: 4 * 1024 * 1024,
+    status: status => [401, 403].includes(status) ? 'romanson_positions_denied' : undefined,
+    init: { headers: { cookie }, cache: 'no-store' }
   });
   const [portfolio, catalog] = await Promise.all([
     get({ col: 'positions' }), get({ watch: 'deals,meta/market', since: '{}' })

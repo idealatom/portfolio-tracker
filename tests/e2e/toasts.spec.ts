@@ -41,3 +41,17 @@ test('a finished action shows a toast without moving the page and the toast clos
   expect(box.y + box.height).toBeGreaterThan(viewport.height / 2);
   await expect(saved).toBeHidden({ timeout: 8000 });
 });
+
+test('an account form error uses a toast and keeps the draft open', async ({ page }) => {
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add account', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add account' });
+  const name = dialog.getByLabel('Account name', { exact: true });
+  await name.fill('   ');
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  const error = dialog.getByRole('region', { name: 'Notifications' }).getByRole('alert');
+  await expect(error).toContainText('Enter an account name');
+  await error.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(name).toHaveValue('   ');
+});

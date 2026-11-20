@@ -13,7 +13,7 @@ const initial = { name: 'Private Pre-IPO', entryPrice: 10, currentPrice: 20, cur
 const iconPath = '/images/84365cf4-ddb2-42ed-bcca-1f84c8720aee.png';
 const iconUrl = `https://ownitmarkets.com${iconPath}`;
 let refund: number;
-let failure: 'auth' | 'partial' | 'icons' | undefined;
+let failure: 'auth' | 'origin' | 'denied' | 'partial' | 'icons' | undefined;
 let loginCalls: number;
 const transport: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -29,7 +29,10 @@ const transport: typeof fetch = async (input, init) => {
     loginCalls++;
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toEqual({ action: 'login', ...credentials });
-    return failure === 'auth' ? Response.json({}, { status: 401 })
+    if (failure === 'origin' || new Headers(init?.headers).get('origin') !== url.origin) {
+      return Response.json({ code: 'origin' }, { status: 403 });
+    }
+    return failure === 'auth' ? Response.json({ code: 'bad_credentials' }, { status: 400 })
       : Response.json({ user: { login: credentials.login } }, { headers: { 'set-cookie': 'site_session=valid; Path=/ipo; HttpOnly' } });
   }
   expect(url.pathname).toBe('/ipo/api/db');
@@ -39,6 +42,7 @@ const transport: typeof fetch = async (input, init) => {
     return Response.json({ docs: [['pre', { rows: [[wallet, 0, 0, 1000, refund, 1000 - refund, 'ok']] }]] });
   }
   if (url.searchParams.get('col') === 'positions') {
+    if (failure === 'denied') return Response.json({}, { status: 401 });
     return Response.json(failure === 'partial' ? {} : { docs: [
       ['_wallets', { wallets: [wallet], ignored: [] }],
       ['closed', { dealId: 'sold', invested: 500 }],
@@ -112,7 +116,9 @@ it('connects with current positions and removes a fully refunded position on syn
 
 it('keeps the last positions on an incomplete response and rejects bad credentials at connection', async () => {
   failure = 'auth';
-  expect((await save(account())).status).toBe(422);
+  const rejected = await save(account());
+  expect(rejected.status).toBe(422);
+  expect(await rejected.json()).toMatchObject({ error: { code: 'romanson_auth' } });
   expect((await read()).state.accounts).toEqual([]);
   failure = undefined;
   const next = account();
@@ -122,4 +128,15 @@ it('keeps the last positions on an incomplete response and rejects bad credentia
   const after = await refresh(next.id);
   expect(after.refresh.errors).toEqual([expect.objectContaining({ accountId: next.id, code: 'romanson_invalid_response' })]);
   expect(after.state.positions).toEqual(before.state.positions);
+});
+
+it.each([
+  ['origin', 'romanson_sign_in_refused'],
+  ['denied', 'romanson_positions_denied']
+] as const)('reports Romanson %s without blaming the credentials', async (kind, code) => {
+  failure = kind;
+  const rejected = await save(account());
+  expect(rejected.status).toBe(503);
+  expect(await rejected.json()).toMatchObject({ error: { code } });
+  expect((await read()).state.accounts).toEqual([]);
 });

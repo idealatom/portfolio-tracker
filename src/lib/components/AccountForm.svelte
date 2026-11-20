@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { accountWithAddress, accountsWithSameName, canSyncWallet, duplicateAddressMessage, evaluatePortfolio, isSynced, switchBalanceSource, SYNC_SOURCES, syncSourceFor, validateAccount } from '#lib/domain/index.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
+  import { toasts } from '#lib/client/toasts.svelte.ts';
   import type { Account, PortfolioData } from '#lib/domain/types.ts';
   import { accountLabels, checkedAt, englishValidation, estimateMoney, localDay, walletIcon } from './display';
   import { tokenIcons } from './icons';
@@ -53,7 +54,7 @@
   let noDeBankSlot = $derived(draft.source === 'debank' && initial.account?.source !== 'debank' && atLimit);
   let wallet = $derived(draft.kind === 'evm' || draft.kind === 'bitcoin');
   let savedKey = $derived(account ? accountKey(account) : null);
-  let error = $state('');
+  const saveError = (message: string) => toasts.error(message, { title: 'Account could not be saved' });
   /** Why an existing wallet's address or key stays as it is, and what to do instead. */
   const fixedKey = (what: string) => `The ${what} can’t be changed: the wallet’s balances and history belong to it. To track another one, add a new account and archive this one.`;
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
@@ -87,7 +88,6 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    error = '';
     const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
     if (next.kind === 'bitcoin' && !initial.account) {
       next.bitcoinXpub = bitcoinXpub.trim();
@@ -95,12 +95,12 @@
     }
     if (next.source === 'bitcoin') Object.assign(next, { valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: initial.account?.source === 'bitcoin' ? initial.account.totalObservedAt : null });
     const issues = validateAccount(next, data.accounts);
-    if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
+    if (issues.length) { saveError(issues.map((issue) => issue.message).join(' ')); return; }
     const credentials = {
       binanceCredentials: next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined,
       romansonCredentials: next.source === 'romanson' && (!romansonConnected || password) ? { login: login.trim(), password } : undefined
     };
-    try { await onsave(next, credentials); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
+    try { await onsave(next, credentials); } catch (cause) { saveError(cause instanceof Error ? cause.message : 'Try again.'); }
   }
 </script>
 
@@ -132,11 +132,11 @@
       {#if matchingAddress}<p class="form-error" role="status">{duplicateAddressMessage(matchingAddress)}</p>{/if}
     {:else}
       <label>Bitcoin account public key
-        <input bind:value={bitcoinXpub} oninput={() => error = ''} required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
+        <input bind:value={bitcoinXpub} required placeholder="xpub, ypub or zpub" spellcheck="false" autocomplete="off" class="monospace" />
         <small>Use the mainnet account public key. Keep private keys and seed phrases in your wallet.</small>
         {#if bitcoinKeyInfo?.parsed?.format}
           <small aria-live="polite">Detected address format: {bitcoinFormatLabels[bitcoinKeyInfo.parsed.format]}{bitcoinKeyInfo.parsed.normalizedChecksum ? ' · Original xpub checksum verified' : ''}</small>
-        {:else if bitcoinKeyInfo?.error && !error}
+        {:else if bitcoinKeyInfo?.error}
           <small class="form-error" aria-live="polite">{bitcoinKeyInfo.error}</small>
         {/if}
       </label>
@@ -186,7 +186,6 @@
     <div class="notice warning"><strong>{sourceChange ? 'Confirm balance source change' : 'Confirm valuation change'}</strong>{#if sourceChange}<p>{sourceChange}</p>{/if}<p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
-  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
   <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || !!matchingAddress || noDeBankSlot || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
 </form>
 

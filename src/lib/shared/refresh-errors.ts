@@ -61,6 +61,8 @@ const binance: Record<string, string> = {
 
 const romanson: Record<string, string> = {
   romanson_auth: 'Romanson could not sign in. Check the account login and password.',
+  romanson_sign_in_refused: 'Romanson refused the sign-in request. Try again later.',
+  romanson_positions_denied: 'Romanson refused access to positions after sign-in. Try connecting again.',
   romanson_not_configured: 'Edit this A2DAO account and enter its Romanson login and password to connect again.',
   romanson_identity_changed: 'Romanson returned a different login. The last recorded positions were kept.',
   romanson_account_changed: 'The A2DAO account changed during refresh. Sync it again.',
