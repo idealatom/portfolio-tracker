@@ -10,7 +10,8 @@
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   import CopyButton from './CopyButton.svelte';
-  let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account, binanceCredentials?: { apiKey: string; secret: string }) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  type Credentials = { binanceCredentials?: { apiKey: string; secret: string }; romansonCredentials?: { login: string; password: string } };
+  let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account, credentials: Credentials) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId, kind: initialKind }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.kind, address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
   const atLimit = untrack(() => { const limit = portfolio.debank?.walletLimit ?? null; return limit !== null && data.accounts.filter(canSyncWallet).length >= limit; });
@@ -27,22 +28,26 @@
   });
   let apiKey = $state('');
   let apiSecret = $state('');
+  let login = $state(initial.account?.romansonLogin ?? '');
+  let password = $state('');
+  let romansonConnected = $derived(!!account?.romansonLogin && account.source === 'romanson');
   function chooseKind(value: string) {
     if (value === draft.kind) return;
-    // A Bitcoin wallet is scanned unless it is kept by hand; other accounts start manual.
-    Object.assign(draft, { kind: value as Account['kind'], address: null, source: value === 'bitcoin' ? 'bitcoin' : 'manual', valuationMode: 'detailed', totalValueUsd: null });
-    apiKey = apiSecret = '';
+    const source = value === 'bitcoin' ? 'bitcoin' : value === 'a2dao' && !portfolio.demo ? 'romanson' : 'manual';
+    Object.assign(draft, { kind: value as Account['kind'], address: null, source, valuationMode: 'detailed', totalValueUsd: null });
+    apiKey = apiSecret = login = password = '';
   }
-  /** The sync this type of account can use. The demo has no Binance keys to read, so its exchanges stay manual. */
   let sync = $derived(syncSourceFor(draft.kind));
-  /** The demo has no server to read Binance with, so it shows the choice without offering it. */
-  let syncOffered = $derived(!(sync === 'binance' && portfolio.demo));
+  let syncOffered = $derived(!((sync === 'binance' || sync === 'romanson') && portfolio.demo));
   /** Every account with a sync chooses its balance source the same way: by hand, or from that sync. */
   function chooseSource(value: string) {
     draft.source = value as Account['source'];
     // A sync values the account by what it finds.
     if (value !== 'manual') Object.assign(draft, { valuationMode: 'detailed', totalValueUsd: null });
-    else apiKey = apiSecret = '';
+    else {
+      apiKey = apiSecret = password = '';
+      delete draft.romansonLogin;
+    }
   }
   /** A metered renderer syncs a limited number of DeBank wallets; a new one past the limit stays manual. */
   let noDeBankSlot = $derived(draft.source === 'debank' && initial.account?.source !== 'debank' && atLimit);
@@ -52,12 +57,12 @@
   /** Why an existing wallet's address or key stays as it is, and what to do instead. */
   const fixedKey = (what: string) => `The ${what} can’t be changed: the wallet’s balances and history belong to it. To track another one, add a new account and archive this one.`;
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
-  const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', other: 'e.g. AngelList' };
-  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]));
+  const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', a2dao: 'e.g. OwnIt IPOs', other: 'e.g. AngelList' };
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret, login, password]));
   // A new account counts as a draft once something is typed into it; picking its type alone is not worth asking about.
   $effect(() => {
-    dirty = initial.account ? JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret]) !== initialFields
-      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || draft.websiteUrl || draft.totalValueUsd);
+    dirty = initial.account ? JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret, login, password]) !== initialFields
+      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || login || password || draft.websiteUrl || draft.totalValueUsd);
   });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
@@ -91,7 +96,10 @@
     if (next.source === 'bitcoin') Object.assign(next, { valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: initial.account?.source === 'bitcoin' ? initial.account.totalObservedAt : null });
     const issues = validateAccount(next, data.accounts);
     if (issues.length) { error = issues.map((issue) => issue.message).join(' '); return; }
-    const credentials = next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined;
+    const credentials = {
+      binanceCredentials: next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined,
+      romansonCredentials: next.source === 'romanson' && (!romansonConnected || password) ? { login: login.trim(), password } : undefined
+    };
     try { await onsave(next, credentials); } catch (cause) { error = cause instanceof Error ? cause.message : 'The account could not be saved.'; }
   }
 </script>
@@ -145,10 +153,20 @@
   {/if}
   {#if sync}
     {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [sync, `${SYNC_SOURCES[sync].provider} sync`, !syncOffered]], draft.source, chooseSource)}
-    {#if !syncOffered}<small class="source-note">Binance sync connects on your own server, where you enter a read-only API key. The demo keeps exchanges manual.</small>{/if}
+    {#if !syncOffered}
+      <small class="source-note">{sync === 'binance'
+        ? 'Binance sync connects on your own server, where you enter a read-only API key. The demo keeps exchanges manual.'
+        : 'Romanson sync is available on your own server.'}</small>
+    {/if}
     {#if draft.source === 'binance' && !portfolio.demo}
       <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
       <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>
+    {/if}
+    {#if draft.source === 'romanson' && !portfolio.demo}
+      <label>Romanson login<input bind:value={login} required readonly={romansonConnected} maxlength="128" autocomplete="off" spellcheck="false" /></label>
+      <label>Romanson password<input type="password" bind:value={password} required={!romansonConnected} maxlength="256" autocomplete="new-password" />
+        {#if romansonConnected}<small>Enter the password again to reconnect.</small>{/if}
+      </label>
     {/if}
     {#if draft.source !== 'manual'}
       <small class="source-note" class:form-error={noDeBankSlot}>{noDeBankSlot ? 'All DeBank sync slots on this server are in use. Add this wallet as Manual, or switch another wallet to Manual first.'

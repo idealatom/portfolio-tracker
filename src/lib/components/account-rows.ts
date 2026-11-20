@@ -43,7 +43,7 @@ export interface AccountRow {
 
 const DAY = 86_400_000;
 /** Codes that only say the attempt waits its turn; the balance is as fresh as the last sync says. */
-const waits = new Set(['frequency', 'quota_deferred', 'daily_budget', 'executor_busy', 'provider_rate_limited', 'binance_cooldown', 'binance_rate_limited']);
+const waits = new Set(['frequency', 'quota_deferred', 'daily_budget', 'executor_busy', 'provider_rate_limited', 'binance_cooldown', 'binance_rate_limited', 'romanson_cooldown', 'romanson_rate_limited']);
 const problemLabels: Record<string, string> = { price_mismatch: 'Price mismatch', details_incomplete: 'Partial breakdown' };
 
 const newest = (values: (string | null | undefined)[]) => values.filter((value): value is string => !!value).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
@@ -61,8 +61,8 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     // A wallet with nothing left in it was still observed at its last sync.
     const updated = account.valuationMode === 'account_total' ? observations.find(item => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt ?? undefined
       : newest(positions.map(position => position.observedAt)) ?? lastSync?.observedAt;
-    const countsOnSync = account.source === 'bitcoin' || account.source === 'binance';
-    const shownValue = account.archived || (countsOnSync && value?.missingCount) ? null : value?.valueUsd ?? (account.source === 'binance' && account.totalObservedAt ? '0' : null);
+    const countsOnSync = account.source === 'bitcoin' || account.source === 'binance' || account.source === 'romanson';
+    const shownValue = account.archived || (countsOnSync && value?.missingCount) ? null : value?.valueUsd ?? (countsOnSync && account.totalObservedAt ? '0' : null);
 
     const currentError = refresh?.errors?.find(error => error.accountId === account.id);
     const lastError = currentError ?? refresh?.accountErrors?.find(error => error.accountId === account.id);

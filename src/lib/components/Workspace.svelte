@@ -177,7 +177,7 @@
 {#if portfolio.data && portfolio.valuation}
   {#if modal === 'account'}
     <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={closeAccountForm}>
-      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, binanceCredentials) => done('save_account', { account, binanceCredentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, credentials) => done('save_account', { account, ...credentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />{/snippet}
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>

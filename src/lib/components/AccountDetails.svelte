@@ -14,7 +14,7 @@
   let account = $derived(row.account);
   let synced = $derived(account.source !== 'manual');
   let key = $derived(accountKey(account));
-  let source = $derived(account.source === 'debank' ? 'DeBank sync' : account.source === 'bitcoin' ? 'Bitcoin mainnet sync' : account.source === 'binance' ? 'Binance sync' : 'Entered by hand');
+  let source = $derived(account.source === 'bitcoin' ? 'Bitcoin mainnet sync' : row.provider ? `${row.provider} sync` : 'Entered by hand');
   let holdings = $derived(account.valuationMode === 'account_total' && account.source === 'manual' && !row.positions.length ? 'One net value'
     : `${row.positions.length} ${row.positions.length === 1 ? 'asset' : 'assets'}`);
   let checkedAt = $derived(synced ? row.lastSync?.fetchedAt : row.updated);

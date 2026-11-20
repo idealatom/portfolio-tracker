@@ -10,6 +10,7 @@ import { randomHex, sha256Hex } from './hash.ts';
 import { readBoundedText, SourceError } from './http.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 import { runRefresh } from './refresh.ts';
+import { applyRomansonBalances, fetchRomansonBalances, parseRomansonCredentials, sealRomansonPassword } from './romanson.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
 import type { ServerConfig, StoredPortfolio } from './types.ts';
 
@@ -51,6 +52,10 @@ const sourceFailure = (error: SourceError): [number, string] => {
     const status = error.code === 'binance_rate_limited' ? 429 : ['binance_auth', 'binance_read_only_required'].includes(error.code) ? 422 : 503;
     return [status, refreshProblemMessage({ source: 'binance', code: error.code })];
   }
+  if (error.code.startsWith('romanson_')) {
+    const status = error.code === 'romanson_auth' ? 422 : error.code === 'romanson_rate_limited' ? 429 : 503;
+    return [status, refreshProblemMessage({ source: 'romanson', code: error.code })];
+  }
   return stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'];
 };
 
@@ -70,7 +75,8 @@ const databaseRefusals: Record<string, [message: string, status?: number]> = {
 const duplicateRecords: [string, string, string][] = [
   ['normalized_address', 'ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.'],
   ['accounts_owner_bitcoin_xpub', 'ADDRESS_EXISTS', 'This Bitcoin wallet is already tracked. Restore or delete it if archived.'],
-  ['accounts_owner_binance_uid', 'BINANCE_ALREADY_CONNECTED', 'This Binance account is already connected in this portfolio, possibly in an archived account.']
+  ['accounts_owner_binance_uid', 'BINANCE_ALREADY_CONNECTED', 'This Binance account is already connected in this portfolio, possibly in an archived account.'],
+  ['accounts_owner_romanson_login', 'ROMANSON_ALREADY_CONNECTED', 'This Romanson login is already connected. Check active and archived accounts.']
 ];
 /** A short code that ties an error the user reports to its entry in the server's log. */
 const failureReference = () => crypto.randomUUID().slice(0, 8);
@@ -178,14 +184,15 @@ export function createHandler(config: ServerConfig, database: Database, transpor
         const instrumentIds = [...new Set(next.state.positions.filter(position => position.valuationMode === 'market' && position.instrumentId && !position.closed && !next.state.quotes.some(quote => quote.instrumentId === position.instrumentId)).map(position => position.instrumentId!))];
         if (instrumentIds.length) next.state.quotes.push(...await rpc<Quote[]>('get_instrument_quotes', { p_instrument_ids: instrumentIds }));
       }
-      const snapshot = createSnapshot(next.state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: next.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
-      // The commit stores accounts, positions and settings; history is added only as p_snapshot.
-      const args = { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...next.state, snapshots: [] }, p_snapshot: snapshot };
-      if (action === 'delete_account') return rpc('delete_account', { ...args, p_account_id: input.id });
+      const args = (timestamp = now) => {
+        const snapshot = createSnapshot(next.state, { id: crypto.randomUUID(), ownerId, timestamp, reason: next.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
+        return { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...next.state, snapshots: [] }, p_snapshot: snapshot };
+      };
+      if (action === 'delete_account') return rpc('delete_account', { ...args(), p_account_id: input.id });
       if (action === 'save_account') {
         const incoming = input.account as Account;
-        if (['apiKey', 'secret', 'binanceCredentials'].some(field => Object.hasOwn(incoming, field))) {
-          throw new RequestError('INVALID_DATA', 'Provide Binance keys separately from account details.', 422);
+        if (['apiKey', 'secret', 'binanceCredentials', 'password', 'romansonCredentials'].some(field => Object.hasOwn(incoming, field))) {
+          throw new RequestError('INVALID_DATA', 'Provide sign-in details separately from account details.', 422);
         }
         const account = next.state.accounts.find(row => row.id === incoming.id)!;
         if (input.binanceCredentials !== undefined) {
@@ -196,13 +203,29 @@ export function createHandler(config: ServerConfig, database: Database, transpor
             throw new RequestError('BINANCE_ACCOUNT_MISMATCH', 'These keys belong to a different Binance account. Add a separate exchange account to connect it.', 409);
           }
           account.binanceUid = uid;
-          return rpc('save_binance_account', { ...args, p_account_id: account.id, p_credentials: credentials });
+          return rpc('save_binance_account', { ...args(), p_account_id: account.id, p_credentials: credentials });
         }
         if (account.source === 'binance' && !current.accounts.some(row => row.id === account.id && row.source === 'binance')) {
           throw new RequestError('INVALID_DATA', 'Enter the read-only Binance API key and secret to enable sync.', 422);
         }
+        if (input.romansonCredentials !== undefined) {
+          const credentials = parseRomansonCredentials(input.romansonCredentials);
+          if (account.source !== 'romanson' || !credentials) throw new RequestError('INVALID_DATA', 'Enter the Romanson login and password to enable sync.', 422);
+          const result = await fetchRomansonBalances(credentials, transport);
+          if (account.romansonLogin && account.romansonLogin !== result.login) {
+            throw new RequestError('ROMANSON_ACCOUNT_MISMATCH', 'This login belongs to a different Romanson account. Add a separate account to connect it.', 409);
+          }
+          account.romansonLogin = result.login;
+          const checkedAt = new Date().toISOString();
+          const observation = applyRomansonBalances(next.state, account, result.balances, checkedAt);
+          return rpc('save_romanson_account', { ...args(checkedAt), p_account_id: account.id,
+            p_observations: [observation], p_encrypted_password: sealRomansonPassword(credentials.password, config.password, account.id) });
+        }
+        if (account.source === 'romanson' && !current.accounts.some(row => row.id === account.id && row.source === 'romanson')) {
+          throw new RequestError('INVALID_DATA', 'Enter the Romanson login and password to enable sync.', 422);
+        }
       }
-      return rpc('commit_portfolio', { ...args, p_action: action, p_observations: next.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
+      return rpc('commit_portfolio', { ...args(), p_action: action, p_observations: next.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
     });
     return updated(ownerId, caller);
   } });
@@ -327,6 +350,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       throw new RequestError('FORBIDDEN', entry?.access === 'write' ? READ_ONLY_TOKEN : 'This operation is only available in the web app.', 403);
     if (input.binanceCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
       throw new RequestError('FORBIDDEN', 'Manage Binance keys from the account form in the web app.', 403);
+    }
+    if (input.romansonCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
+      throw new RequestError('FORBIDDEN', 'Manage Romanson sign-in details from the account form in the web app.', 403);
     }
     if (!entry) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
     return entry.run(ownerId, input, caller);

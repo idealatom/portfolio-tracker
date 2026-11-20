@@ -76,11 +76,14 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
   if (account.binanceUid !== undefined && (account.source !== 'binance' || typeof account.binanceUid !== 'string'
     || !/^[1-9][0-9]{0,15}$/.test(account.binanceUid))) add('binanceUid', 'Invalid Binance account UID');
+  if (account.romansonLogin !== undefined && (account.source !== 'romanson' || typeof account.romansonLogin !== 'string'
+    || !account.romansonLogin.trim() || account.romansonLogin.length > 128)) add('romansonLogin', 'Invalid Romanson login');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
   // Every account is kept by hand or by the one sync its type can use.
-  if (isSynced(account) ? SYNC_SOURCES[account.source]?.kind !== account.kind || (account.source === 'binance' && account.totalValueUsd !== null)
+  if (isSynced(account) ? SYNC_SOURCES[account.source]?.kind !== account.kind
+    || ((account.source === 'binance' || account.source === 'romanson') && account.totalValueUsd !== null)
     : account.source !== 'manual') add('source', 'Invalid account source');
   if (account.valuationMode === 'account_total' && account.kind !== 'evm' && account.kind !== 'bitcoin') add('valuationMode', 'Account totals are available for wallets only');
   if (account.valuationMode === 'account_total' && account.source === 'bitcoin') add('valuationMode', 'A Bitcoin sync values the wallet by its balance; enter a total by hand instead');
@@ -197,6 +200,10 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
     if (account && ((position.source === 'binance' && account.source !== 'binance')
       || (account.source === 'binance' && position.source !== 'binance' && !position.closed))) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Binance sync' });
+    }
+    if (account && ((position.source === 'romanson' && account.kind !== 'a2dao')
+      || (account.source === 'romanson' && position.source !== 'romanson' && !position.closed))) {
+      issues.push({ path: `positions.${position.id}.source`, message: 'Romanson sync owns the current positions of this A2DAO account' });
     }
     if (position.source === 'bitcoin') {
       if (bitcoinPositions.has(position.accountId)) {

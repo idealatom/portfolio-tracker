@@ -10,6 +10,7 @@ import { refreshDeBankWallet } from './debank.ts';
 import { sourceProblem, withBudget } from './http.ts';
 import { fetchCryptoHistory, fetchCryptoPrices, fetchFx } from './prices.ts';
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
+import { refreshRomansonAccount } from './romanson.ts';
 import type { ServerConfig, StoredPortfolio, SyncContext, SyncOutcome } from './types.ts';
 import { storeWalletPrices, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
 
@@ -18,7 +19,7 @@ const INVOCATION_BUDGET_MS = 62_000;
 
 /** How each sync reads its service; every source in the registry has one. Manual accounts are confirmed by hand. */
 const syncers: Record<SyncSource, (account: Account, context: SyncContext) => Promise<SyncOutcome>> = {
-  binance: refreshBinanceAccount, bitcoin: refreshBitcoinWallet, debank: refreshDeBankWallet
+  binance: refreshBinanceAccount, bitcoin: refreshBitcoinWallet, debank: refreshDeBankWallet, romanson: refreshRomansonAccount
 };
 
 /** Loads about a month of price history for newly held tokens and tickers, so their change column starts complete. */
@@ -151,8 +152,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       if (outcome.deferred) {
         deferred = true;
         nextAvailableAt = outcome.deferred.nextAvailableAt;
-        // Keep the deferred wallet queued unless that would block Binance on a browser-only limit.
-        if (!options.accountId && outcome.deferred.keepTurn && !accounts.some(row => row.source === 'binance')) cursor = walletIndex * 2;
+        // Keep the deferred wallet queued unless that would block a sync that does not need its browser slot.
+        if (!options.accountId && outcome.deferred.keepTurn && !accounts.some(row => row.source === 'binance' || row.source === 'romanson')) cursor = walletIndex * 2;
       }
     }
     if (changed || options.dailyDue) {

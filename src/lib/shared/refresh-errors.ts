@@ -59,6 +59,17 @@ const binance: Record<string, string> = {
   binance_prices_unavailable: 'Binance prices could not be refreshed. Previously saved prices were kept.'
 };
 
+const romanson: Record<string, string> = {
+  romanson_auth: 'Romanson could not sign in. Check the account login and password.',
+  romanson_not_configured: 'Edit this A2DAO account and enter its Romanson login and password to connect again.',
+  romanson_identity_changed: 'Romanson returned a different login. The last recorded positions were kept.',
+  romanson_account_changed: 'The A2DAO account changed during refresh. Sync it again.',
+  romanson_cooldown: 'Romanson was checked less than a minute ago. Try again after the indicated time.',
+  romanson_rate_limited: 'Romanson is limiting requests. Try again later.',
+  romanson_invalid_response: 'Romanson returned incomplete position data. The last recorded positions were kept.',
+  romanson_unavailable: 'Romanson could not complete this check. The last recorded positions were kept.'
+};
+
 const prices: Record<string, string> = {
   fx_unavailable: 'Exchange rates could not be updated right now; the last rates are used.',
   fx_rate_limited: 'The exchange rate provider is busy; the last rates are used until the next refresh.',
@@ -83,7 +94,7 @@ const stocks: Record<string, string> = {
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
-  const known = [debank, bitcoin, binance, prices].find(messages => problem.code in messages);
+  const known = [debank, bitcoin, binance, romanson, prices].find(messages => problem.code in messages);
   if (known) return known[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
   if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';

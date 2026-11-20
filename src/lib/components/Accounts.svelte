@@ -96,7 +96,7 @@
     const next = `${window.location.pathname}${query ? `?${query}` : ''}`;
     if (next !== `${window.location.pathname}${window.location.search}`) replaceState(next, page.state);
   });
-  const sourceLabel = (account: Account) => account.source === 'debank' ? ' · DeBank' : account.source === 'binance' ? ' · Binance' : '';
+  const sourceLabel = (account: Account) => account.source === 'debank' ? ' · DeBank' : account.source === 'binance' ? ' · Binance' : account.source === 'romanson' ? ' · Romanson' : '';
   /** A click anywhere on a row opens the account, except on its own controls. */
   function openRow(event: MouseEvent, account: Account) {
     if (!(event.target as HTMLElement).closest('button, a')) onselect(account);

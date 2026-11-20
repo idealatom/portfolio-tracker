@@ -32,6 +32,7 @@
   let missingFx = $derived(item?.valueUsd === null && item.priceKind === 'fx' && item.fxRate === null);
   let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
+    : position.source === 'romanson' ? 'Romanson sync · estimated USD value'
     : item?.priceKind === 'fx' ? `Balance in ${position.currency}`
     : item?.priceKind === 'missing' ? 'Market quote unavailable'
     : item?.source === 'market' ? `Market quote · ${item.priceKind}` : 'Manual entry');
@@ -90,8 +91,8 @@
     {:else if staleAbout === 'value'}
       <strong>Is this value still right?</strong>
       <p>Last confirmed {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}).</p>
-    {:else if staleAbout === 'amount' && (position.source === 'bitcoin' || position.source === 'binance')}
-      <strong>{position.source === 'bitcoin' ? 'Bitcoin' : 'Binance'} balance is out of date</strong>
+    {:else if staleAbout === 'amount' && (position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson')}
+      <strong>{position.source === 'bitcoin' ? 'Bitcoin' : position.source === 'binance' ? 'Binance' : 'Romanson'} balance is out of date</strong>
       <p>Last synced {dateTime(position.observedAt, data.settings)}.</p>
     {:else if staleAbout === 'amount'}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>

@@ -2,11 +2,11 @@ import type { BitcoinFormat, BitcoinScanMode } from './bitcoin.ts';
 
 export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
-export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'other'] as const;
+export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'a2dao', 'other'] as const;
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
-export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance'] as const;
+export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'romanson'] as const;
 type BalanceSource = typeof BALANCE_SOURCES[number];
 export type AssetType = typeof ASSET_TYPES[number];
 export type AssetClass = typeof ASSET_CLASSES[number];
@@ -24,6 +24,7 @@ export interface Account {
   bitcoinXpub?: string;
   bitcoinScanMode?: BitcoinScanMode;
   binanceUid?: string;
+  romansonLogin?: string;
   valuationMode: 'detailed' | 'account_total';
   source: BalanceSource;
   totalValueUsd: DecimalString | null;

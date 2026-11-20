@@ -73,6 +73,11 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         Object.assign(account, { binanceUid: connected?.binanceUid, totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
           observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
       }
+      if (account.source === 'romanson') {
+        const connected = previous?.source === 'romanson' ? previous : undefined;
+        Object.assign(account, { romansonLogin: connected?.romansonLogin, valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
+          observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
+      }
       const gainsSync = canSyncWallet(account) && !(previous && canSyncWallet(previous));
       if (gainsSync && !debank) throw new RequestError('SOURCE_UNVERIFIED', 'Automatic DeBank sync is not configured. Save with sync paused or use manual confirmation.', 409);
       if (account.kind === 'bitcoin') {

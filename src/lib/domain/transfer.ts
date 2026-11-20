@@ -15,7 +15,7 @@ const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id',
+    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', romansonLogin: '~id',
     detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
   },
   instruments: {
@@ -342,7 +342,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const item = Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]]));
     const account = data.accounts.filter((candidate) => candidate.name === item.account_name && candidate.kind === item.account_kind && !candidate.archived);
     if (account.length !== 1) { issues.push({ path, message: 'Choose one existing, active account by name and kind.' }); return; }
-    if (account[0].source === 'bitcoin' || account[0].source === 'binance') {
+    if (account[0].source === 'bitcoin' || account[0].source === 'binance' || account[0].source === 'romanson') {
       issues.push({ path, message: 'This account’s balances are updated by sync.' }); return;
     }
     let observedAt = item.observed_at;

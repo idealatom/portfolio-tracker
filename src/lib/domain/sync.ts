@@ -41,6 +41,7 @@ export function switchBalanceSource(state: PortfolioData, previous: Account, nex
     }
     // A sync's total and connection belong to the sync; an account valued by one total gets it from the form instead.
     delete next.binanceUid;
+    delete next.romansonLogin;
     Object.assign(next, { observationId: null, detailComplete: false, stale: false });
     if (next.valuationMode === 'detailed') Object.assign(next, { totalValueUsd: null, totalObservedAt: null });
     return;

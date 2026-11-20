@@ -1,4 +1,5 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
+import { ACCOUNT_KINDS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
 import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
@@ -151,7 +152,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
 
 function describeAccount(account: Account, data: PortfolioData, value: ValuationGroup | undefined) {
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
-  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin') && value?.missingCount;
+  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'romanson') && value?.missingCount;
   return compact({
     id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
@@ -189,7 +190,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (positionId && !existing) fail('Position not found. Use an id from get_portfolio.', 'NOT_FOUND', 404);
   if (existing?.closed) fail('This position is closed. Create a new position instead.');
   if (existing && existing.source !== 'manual') {
-    const provider = existing.source === 'binance' ? 'Binance' : existing.source === 'bitcoin' ? 'Bitcoin' : 'DeBank';
+    const provider = SYNC_SOURCES[existing.source].provider;
     fail(`This position is synced from ${provider} and cannot be edited.`);
   }
   const type = choice(args, 'type', POSITION_TYPES) ?? (existing ? positionType(existing) : fail('type is required to create a position.'));
@@ -201,7 +202,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (!next.accountId) fail('accountId is required to create a position.');
   const account = data.accounts.find(row => row.id === next.accountId && !row.archived);
   if (!account) fail('Choose an active account from get_portfolio.', 'INVALID_ACCOUNT', 422);
-  if (account!.source === 'binance' || account!.source === 'bitcoin') fail('This account’s positions come from balance sync.');
+  if (account!.source === 'binance' || account!.source === 'bitcoin' || account!.source === 'romanson') fail('This account’s positions come from balance sync.');
   if (account!.source !== 'manual') fail('This account is synced from DeBank. To add or edit its positions, first switch it to manual with save_account and sync: "manual".');
   next.ownerId = account!.ownerId;
 
@@ -349,7 +350,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
     id: crypto.randomUUID(), ownerId: '', name: '', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual',
     totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0
   };
-  const kind = choice(args, 'kind', ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'other'] as const);
+  const kind = choice(args, 'kind', ACCOUNT_KINDS);
   const address = optionalText(args, 'address', 42);
   const bitcoinXpub = text(args, 'bitcoinXpub', 111);
   const bitcoinScanMode = choice(args, 'bitcoinScanMode', ['auto', ...BITCOIN_FORMATS] as const);
@@ -373,6 +374,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const sync = choice(args, 'sync', ['manual', ...SYNC_SOURCE_IDS] as const);
   if (sync && sync !== 'manual' && SYNC_SOURCES[sync].kind !== next.kind) fail(`${SYNC_SOURCES[sync].provider} sync keeps ${SYNC_SOURCES[sync].kind} accounts only.`);
   if (sync === 'binance' && next.source !== 'binance') fail('Turn Binance sync on in the app, where it takes the read-only API key.');
+  if (sync === 'romanson' && next.source !== 'romanson') fail('Turn Romanson sync on in the app, where it takes the Romanson login and password.');
   if (sync) next.source = sync;
   if (next.kind === 'bitcoin') {
     if (!existing && !bitcoinXpub) fail('A Bitcoin wallet needs a mainnet account public key.');
@@ -515,13 +517,13 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
       inputSchema: { type: 'object', additionalProperties: false, properties: {
         id: idSchema('Account to change. Omit to create a new account.'),
         name: { type: 'string', maxLength: 200, description: 'Display name, e.g. "Interactive Brokers". Required when creating.' },
-        kind: { type: 'string', enum: ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'other'], description: 'Account type; set only when creating. Default "bank".' },
+        kind: { type: 'string', enum: ACCOUNT_KINDS, description: 'Account type; set only when creating. Default "bank".' },
         address: { type: 'string', description: 'EVM wallet address (0x…); required for kind "evm", set only when creating.' },
         bitcoinXpub: { type: 'string', description: 'Bitcoin mainnet account public key (xpub, ypub or zpub). Required for Bitcoin accounts on creation.' },
         bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
-        sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. A sync keeps one account type: "debank" an EVM wallet (if this server has a browser for it), "bitcoin" a Bitcoin wallet (the default for one), "binance" an exchange (turned on in the app, with its API key).' },
+        sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and Romanson sync are configured in the web app.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }
       } },

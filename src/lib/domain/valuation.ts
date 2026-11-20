@@ -139,7 +139,7 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
-    || ((position.source === 'bitcoin' || position.source === 'binance') && olderThan(position.observedAt, now, 1))
+    || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson') && olderThan(position.observedAt, now, 1))
     || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType) : 1))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
@@ -162,8 +162,8 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   return {
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale,
-    priceKind: (debankValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
-    source: (debankValue ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
+    priceKind: (debankValue || position.source === 'romanson' ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
+    source: (debankValue ? 'debank' : manualPrice && position.source !== 'romanson' ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,
   };
 }
@@ -245,7 +245,8 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, now) : null;
     if (remainder) accountItems.push(remainder);
     const pendingSync = account.source === 'bitcoin' ? 'Bitcoin'
-      : account.source === 'binance' && account.totalObservedAt === null ? 'Binance' : null;
+      : account.totalObservedAt === null && account.source === 'binance' ? 'Binance'
+        : account.totalObservedAt === null && account.source === 'romanson' ? 'Romanson' : null;
     if (pendingSync && !accountItems.length) {
       accountItems.push({ ...cryptoRemainder(account), name: `Awaiting ${pendingSync} sync`, direction: 'asset', availability: 'unknown',
         valueUsd: null, observedAt: null, priceObservedAt: null, priceKind: 'missing', source: 'market', stale: true });
