@@ -1,6 +1,7 @@
 const duckDuckGo = 'https://icons.duckduckgo.com';
 const google = 'https://t1.gstatic.com';
-export const iconOrigins = ['https://static.debank.com', 'https://assets.coingecko.com', 'https://coin-images.coingecko.com', 'https://tokens.1inch.io', duckDuckGo, google, 'https://images.financialmodelingprep.com'] as const;
+export const ownItIconOrigin = 'https://ownitmarkets.com';
+export const iconOrigins = ['https://static.debank.com', 'https://assets.coingecko.com', 'https://coin-images.coingecko.com', 'https://tokens.1inch.io', duckDuckGo, google, 'https://images.financialmodelingprep.com', ownItIconOrigin] as const;
 
 /** Hostname of an HTTPS website; only it is sent to the favicon services. */
 function websiteHost(websiteUrl: unknown): string | null {
@@ -28,6 +29,7 @@ export function safeIconUrl(value: string | null | undefined): string | null {
   if (typeof value !== 'string' || !value) return null;
   try {
     const url = new URL(value, 'https://static.debank.com');
+    if (url.origin === ownItIconOrigin && (!/^\/images\/[\da-f-]{36}\.png$/i.test(url.pathname) || url.search || url.hash)) return null;
     return url.protocol === 'https:' && !url.username && !url.password && iconOrigins.some((origin) => origin === url.origin) ? url.href : null;
   } catch { return null; }
 }

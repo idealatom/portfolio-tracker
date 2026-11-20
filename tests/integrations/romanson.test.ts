@@ -10,11 +10,20 @@ const ownerId = '11111111-1111-4111-8111-111111111111';
 const credentials = { login: 'ipo-owner', password: 'romanson-test-credential' };
 const wallet = '0x1111111111111111111111111111111111111111';
 const initial = { name: 'Private Pre-IPO', entryPrice: 10, currentPrice: 20, currency: 'USD', flatFeePct: 1, carryPct: 20 };
+const iconPath = '/images/84365cf4-ddb2-42ed-bcca-1f84c8720aee.png';
+const iconUrl = `https://ownitmarkets.com${iconPath}`;
 let refund: number;
-let failure: 'auth' | 'partial' | undefined;
+let failure: 'auth' | 'partial' | 'icons' | undefined;
 let loginCalls: number;
 const transport: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
+  if (url.origin === 'https://api.ownitmarkets.com') {
+    expect(url.pathname).toBe('/ui/opportunities');
+    expect(new Headers(init?.headers).has('cookie')).toBe(false);
+    return failure === 'icons' ? new Response(null, { status: 503 }) : Response.json({
+      items: [{ name: 'Private (secondary)', content: { image: { src: iconPath } } }], nextOffset: null
+    });
+  }
   expect(url.origin).toBe('https://romansoninvest.com');
   if (url.pathname === '/ipo/api/auth') {
     loginCalls++;
@@ -79,8 +88,8 @@ it('connects with current positions and removes a fully refunded position on syn
   const { state } = await connected.json();
   expect(state.positions).toHaveLength(2);
   expect(state.positions).toEqual(expect.arrayContaining([
-    expect.objectContaining({ name: initial.name, source: 'romanson', manualTotalValue: '1427.2' }),
-    expect.objectContaining({ name: initial.name, source: 'romanson', manualTotalValue: '446' })
+    expect.objectContaining({ name: initial.name, source: 'romanson', manualTotalValue: '1427.2', iconUrl, locked: true }),
+    expect.objectContaining({ name: initial.name, source: 'romanson', manualTotalValue: '446', iconUrl })
   ]));
   expect(evaluatePortfolio(state).valueUsd).toBe('1873.2');
   expect(loginCalls).toBe(1);
@@ -91,12 +100,13 @@ it('connects with current positions and removes a fully refunded position on syn
   expect((await db.query('select password_ciphertext from romanson_connections')).rows[0]).not.toMatchObject({ password_ciphertext: credentials.password });
 
   refund = 1000;
+  failure = 'icons';
   const changed = await refresh(next.id);
   expect(changed.refresh.status).toBe('complete');
   const walletPosition = state.positions.find((row: { manualTotalValue: string }) => row.manualTotalValue === '1427.2');
   const manualPosition = state.positions.find((row: { manualTotalValue: string }) => row.manualTotalValue === '446');
   expect(changed.state.positions.find((row: { id: string }) => row.id === walletPosition.id).closed).toBe(true);
-  expect(changed.state.positions.find((row: { id: string }) => row.id === manualPosition.id).closed).toBe(false);
+  expect(changed.state.positions.find((row: { id: string }) => row.id === manualPosition.id)).toMatchObject({ closed: false, iconUrl });
   expect(evaluatePortfolio(changed.state).valueUsd).toBe('446');
 });
 

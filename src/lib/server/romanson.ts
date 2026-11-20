@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { Decimal, isDecimal, newObservation, newPosition } from '../domain/index.ts';
 import type { Account, PortfolioData } from '../domain/types.ts';
+import { ownItIconOrigin, safeIconUrl } from '../shared/icon-origins.ts';
 import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 
@@ -11,7 +12,7 @@ const authStatus = (status: number) => [400, 401, 403].includes(status) ? 'roman
 const object = (value: unknown) => jsonObject(value, source);
 type Doc = ReturnType<typeof object>;
 interface Credentials { login: string; password: string }
-interface Balance { id: string; name: string; valueUsd: string }
+interface Balance { id: string; name: string; valueUsd: string; iconUrl?: string }
 
 export function parseRomansonCredentials(value: unknown): Credentials | undefined {
   if (!value || typeof value !== 'object') return;
@@ -126,6 +127,36 @@ function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, ma
   return balances;
 }
 
+/** A company's IPO, pre-IPO and secondary rounds can use the same mark. */
+const companyName = (name: string) => name.trim().toLowerCase().replace(/ \((add|ipo|secondary)\)$/, '').replace(/ (pre-ipo|ipo)$/, '');
+
+async function addOwnItIcons(balances: Balance[], transport: typeof fetch) {
+  if (!balances.length) return;
+  try {
+    const catalog = object(await fetchJson(transport, 'https://api.ownitmarkets.com/ui/opportunities?status=ALL&limit=100', {
+      source: 'ownit', maxBytes: 2 * 1024 * 1024, timeoutMs: 5_000
+    }));
+    if (!Array.isArray(catalog.items)) return;
+    const icons = new Map<string, string | null>();
+    for (const record of catalog.items) {
+      const { name, content } = record ?? {};
+      const path = content?.image?.src;
+      if (typeof name !== 'string' || typeof path !== 'string' || !path.startsWith('/images/')) continue;
+      const url = safeIconUrl(ownItIconOrigin + path);
+      if (!url) continue;
+      const key = companyName(name);
+      icons.set(key, !icons.has(key) || icons.get(key) === url ? url : null);
+    }
+    for (const balance of balances) {
+      const iconUrl = icons.get(companyName(balance.name));
+      if (iconUrl) balance.iconUrl = iconUrl;
+    }
+  } catch (error) {
+    // Logos are display metadata; their catalog cannot change a position's balance.
+    if (!(error instanceof SourceError)) throw error;
+  }
+}
+
 /** Sign in through the site's ordinary login and read the JSON used by its investment page. */
 export async function fetchRomansonBalances(credentials: Credentials, transport: typeof fetch) {
   const request = withBudget(transport, 25_000);
@@ -161,7 +192,9 @@ export async function fetchRomansonBalances(credentials: Credentials, transport:
       applyAllocations(positions, deals, allocations, wallets, new Set(list(meta.ignored ?? [])));
     }
   }
-  return { login: user.login, balances: activeBalances(positions, deals, object(catalogData['meta/market'])) };
+  const balances = activeBalances(positions, deals, object(catalogData['meta/market']));
+  await addOwnItIcons(balances, transport);
+  return { login: user.login, balances };
 }
 
 export function applyRomansonBalances(state: PortfolioData, account: Account, balances: Balance[], now: string) {
@@ -173,6 +206,7 @@ export function applyRomansonBalances(state: PortfolioData, account: Account, ba
     const old = previous.get(balance.id);
     const next = newPosition({ id: old?.id ?? crypto.randomUUID(), ownerId, accountId, name: balance.name,
       assetType: 'private', valuationMode: 'manual_total', manualTotalValue: balance.valueUsd, source, pool: balance.id,
+      iconUrl: balance.iconUrl ?? old?.iconUrl, locked: true,
       observedAt: now, priceObservedAt: now, observationId: observation.id, version: (old?.version ?? 0) + 1 });
     if (old) Object.assign(old, next); else state.positions.push(next);
     previous.delete(balance.id);
