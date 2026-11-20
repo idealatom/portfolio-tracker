@@ -99,6 +99,27 @@ test('assigns a country to selected assets and lets remaining assets inherit the
   await expect(table.getByRole('link', { name: 'Unspecified' })).toHaveCount(0);
 });
 
+test('assigns decentralised jurisdiction and preserves it after reload', async ({ page }) => {
+  await addAccount(page, 'Unassigned wallet');
+  await addCash(page, 'Unassigned holding', '25');
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Unspecified' }).click();
+  await page.getByRole('button', { name: 'Assign country', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Assign country' });
+  await dialog.getByRole('button', { name: 'Assets', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Unassigned holding/ }).check();
+  await dialog.getByRole('combobox', { name: 'Country / jurisdiction' }).fill('Decentralised');
+  await page.getByRole('option', { name: 'Decentralised', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Assign country (1)' }).click();
+  await expect(dialog).toBeHidden();
+  await page.goto('/');
+  await page.reload();
+  const row = page.getByRole('table', { name: 'Portfolio by jurisdiction' }).getByRole('row', { name: /Decentralised/ });
+  await expect(row).toContainText('$25');
+  await row.getByRole('link', { name: 'Decentralised' }).click();
+  await expect(page.getByText('Unassigned holding', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+});
+
 test('overview country balances lead to filtered holdings and class tabs switch the list and form', async ({ page }) => {
   await addAccount(page, 'Savings', 'Cyprus');
   await addCash(page, 'Reserve', '75', 'USD', 'Savings');

@@ -1,3 +1,4 @@
+import { normaliseJurisdiction } from './countries.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
@@ -383,7 +384,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
       valuationMode: item.valuation_mode as Position['valuationMode'], currency: item.currency, manualUnitPrice: item.unit_price || null,
       manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null,
       observedAt, priceObservedAt: item.unit_price ? observedAt : null, note: item.note, unlockAt: item.unlock_at || null,
-      countryCode: item.country_code?.trim().toUpperCase() || null, withdrawalRestriction: item.withdrawal_restriction || '',
+      countryCode: item.country_code ? normaliseJurisdiction(item.country_code) || null : null, withdrawalRestriction: item.withdrawal_restriction || '',
       ...(item.locked ? { locked: item.locked === 'true' } : {}),
       ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
       ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),

@@ -20,6 +20,8 @@ describe('shared mutations', () => {
     const saved = applyMutation(original, 'assign_country', payload, owner, now).state;
     expect(saved.accounts).toEqual([{ ...account, countryCode: 'AE', version: 2 }, other]);
     expect(saved.observations).toEqual(original.observations);
+    const decentralised = applyMutation(original, 'assign_country', { ...payload, countryCode: 'decentralised' }, owner, now).state;
+    expect(decentralised.accounts[0].countryCode).toBe('decentralised');
   });
 
   it('persists clock preferences, preserves them on timezone-only saves and rejects invalid formats', () => {

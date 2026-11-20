@@ -2,7 +2,7 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import type { PortfolioData } from '#lib/domain/types.ts';
-  import { countries, countryName } from '#lib/domain/countries.ts';
+  import { jurisdictionOptions, countryName } from '#lib/domain/countries.ts';
   import Modal from './Modal.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import { accountLabels, positionName } from './display';
@@ -59,7 +59,7 @@
           <p class="muted">{query ? 'No matches.' : `All ${mode} have a country.`}</p>
         {/each}
       </div>
-      <SearchSelect label="Country / jurisdiction" bind:value={country} options={countries} placeholder="Choose a country…" />
+      <SearchSelect label="Country / jurisdiction" bind:value={country} options={jurisdictionOptions} placeholder="Choose a country…" />
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="form-actions"><button class="button secondary" onclick={close}>Cancel</button><button class="button primary" disabled={!country || !selected.length || portfolio.busy || !portfolio.online} onclick={save}>Assign country{selected.length ? ` (${selected.length})` : ''}</button></div>
     </div>

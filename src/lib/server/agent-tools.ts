@@ -1,3 +1,4 @@
+import { normaliseJurisdiction } from '../domain/countries.ts';
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { chainById, popularCoins } from '../catalog.ts';
 import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
@@ -323,8 +324,8 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (restriction !== undefined) next.withdrawalRestriction = restriction ?? '';
   const protocol = optionalText(args, 'protocol', 200);
   if (protocol !== undefined) next.protocol = protocol?.trim() || null;
-  const country = optionalText(args, 'countryCode', 2);
-  if (country !== undefined) next.countryCode = country?.toUpperCase() || null;
+  const country = optionalText(args, 'countryCode', 32);
+  if (country !== undefined) next.countryCode = country ? normaliseJurisdiction(country) || null : null;
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   if (cash) next.websiteUrl = null;
@@ -369,8 +370,8 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const name = text(args, 'name');
   if (name !== undefined) next.name = name.trim();
   if (!next.name) fail('name is required to create an account.');
-  const country = optionalText(args, 'countryCode', 2);
-  if (country !== undefined) next.countryCode = country?.toUpperCase() || null;
+  const country = optionalText(args, 'countryCode', 32);
+  if (country !== undefined) next.countryCode = country ? normaliseJurisdiction(country) || null : null;
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;

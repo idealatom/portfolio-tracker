@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { countries, countryName } from '#lib/domain/countries.ts';
+  import { jurisdictionOptions, countryName } from '#lib/domain/countries.ts';
   import SearchSelect from './SearchSelect.svelte';
 
   let { value = $bindable(), inherited }: { value?: string | null; inherited?: string | null } = $props();
@@ -7,4 +7,4 @@
 </script>
 
 <SearchSelect label="Country / jurisdiction" value={value ?? ''} onchange={code => value = code || null}
-  options={[{ value: '', label: fallback, countryCode: inherited ?? undefined }, ...countries]} resetValue="" />
+  options={[{ value: '', label: fallback, countryCode: inherited ?? undefined }, ...jurisdictionOptions]} resetValue="" />

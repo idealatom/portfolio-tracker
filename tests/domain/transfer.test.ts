@@ -44,6 +44,8 @@ describe('JSON transfer', () => {
     const csv = parsePositionCsv(positionsToCsv(data), data);
     expect(csv.issues).toEqual([]);
     expect(csv.positions[0].countryCode).toBe('PT');
+    data.positions[0].countryCode = 'decentralised';
+    expect(parsePositionCsv(positionsToCsv(data), data).positions[0].countryCode).toBe('decentralised');
     data.positions[0].countryCode = 'XX';
     expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).issues.some(issue => issue.path.endsWith('countryCode'))).toBe(true);
   });
