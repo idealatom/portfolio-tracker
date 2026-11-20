@@ -8,7 +8,9 @@
   import { accountLabels, positionName } from './display';
 
   let { data, onclose }: { data: PortfolioData; onclose: () => void } = $props();
-  let mode = $state<'accounts' | 'assets'>('accounts');
+  type AssignmentTarget = 'accounts' | 'assets';
+  let mode = $state<AssignmentTarget>('accounts');
+  let pendingMode = $state<AssignmentTarget | null>(null);
   let country = $state('');
   let query = $state('');
   let selected = $state<string[]>([]);
@@ -25,9 +27,17 @@
   });
   let visible = $derived(rows.filter(row => (row.label + ' ' + row.detail).toLowerCase().includes(query.trim().toLowerCase())));
   let allChecked = $derived(visible.length > 0 && visible.every(row => selected.includes(row.id)));
-  function switchMode(next: typeof mode) {
-    if (mode === next) return;
-    mode = next; selected = []; query = ''; error = '';
+  function changeMode(next: AssignmentTarget) {
+    pendingMode = null;
+    mode = next;
+    selected = [];
+    query = '';
+    error = '';
+  }
+  function switchMode(next: AssignmentTarget) {
+    if (mode === next || portfolio.busy) return;
+    if (selected.length) pendingMode = next;
+    else changeMode(next);
   }
   function toggleVisible() {
     const ids = new Set(visible.map(row => row.id));
@@ -67,6 +77,19 @@
     </div>
   {/snippet}
 </Modal>
+
+{#if pendingMode}
+  {@const nextMode = pendingMode}
+  <Modal title="Discard selection?" onclose={() => pendingMode = null}>
+    {#snippet children(keep)}
+      <p>Switching to {nextMode} clears your current selection.</p>
+      <div class="form-actions">
+        <button type="button" class="button secondary" onclick={keep}>Keep selection</button>
+        <button type="button" class="button danger" onclick={() => changeMode(nextMode)}>Discard and switch</button>
+      </div>
+    {/snippet}
+  </Modal>
+{/if}
 
 <style>
   .assignment { display: grid; gap: 12px; }

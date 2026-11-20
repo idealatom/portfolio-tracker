@@ -99,6 +99,11 @@ test('drills down from jurisdiction totals and protects unfinished assignments',
   const dialog = page.getByRole('dialog', { name: 'Assign country' });
   await dialog.getByRole('button', { name: 'Assets', exact: true }).click();
   await dialog.getByRole('checkbox', { name: /Savings/ }).check();
+  await dialog.getByRole('button', { name: 'Accounts', exact: true }).click();
+  const discardSelection = page.getByRole('dialog', { name: 'Discard selection?' });
+  await expect(discardSelection).toBeVisible();
+  await discardSelection.getByRole('button', { name: 'Keep selection' }).click();
+  await expect(dialog.getByRole('checkbox', { name: /Savings/ })).toBeChecked();
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Keep editing' }).click();
   await expect(dialog.getByRole('checkbox', { name: /Savings/ })).toBeChecked();
