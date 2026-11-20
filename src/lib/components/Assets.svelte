@@ -382,7 +382,7 @@
     </div>
   {/if}
   <div class="asset-toolbar" class:expanded={view.filtersOpen}>
-    <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search name, symbol or protocol…" /></label>
+    <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search assets…" /></label>
     <button class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters &amp; sorting{view.filterCount ? ` · ${view.filterCount}` : ''}</button>
     <div class="asset-view-options">
       <div class="group-by"><SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={groupOptions} /></div>
