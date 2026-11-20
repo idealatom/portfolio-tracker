@@ -339,6 +339,16 @@ export function signedMoney(value: string, evidence?: Pick<ValuedItem, 'precisio
   return new Decimal(value).gt(0) ? `+${formatted}` : formatted;
 }
 
+/** Overview amounts retain the sign and distinguish a small balance from zero. */
+export function overviewMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>, signed = false) {
+  if (value === null) return estimateMoney(value);
+  const amount = new Decimal(value);
+  const sign = amount.lt(0) ? '-' : signed && amount.gt(0) ? '+' : '';
+  if (!amount.isZero() && amount.abs().lt(1)) return `${sign}<$1`;
+  const rounded = formatMoney(amount.abs().toFixed(), 'USD', 0);
+  return evidence?.precision === 'less_than' ? `${sign}<${rounded}` : `${sign}${rounded}`;
+}
+
 /** Short currency amount for compact labels such as chart centres: $646.8K. */
 export function compactMoney(value: string | null) {
   if (value === null) return '—';

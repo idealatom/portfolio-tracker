@@ -385,13 +385,13 @@ test('the old History page opens the overview, whose chart can show one account'
   await page.goto('/history');
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('link', { name: 'History' })).toHaveCount(0);
-  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await expect(page.locator('.chart-value')).toHaveText('$350');
   await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Second bank', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$50.00');
+  await expect(page.locator('.chart-value')).toHaveText('$50');
   await expect(page.locator('.chart-empty')).toHaveCount(0);
   await page.getByRole('button', { name: 'Reset chart scope', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await expect(page.locator('.chart-value')).toHaveText('$350');
 });
 
 test('manual balance is saved, survives reload, and appears in immutable history', async ({ page }, testInfo) => {
@@ -400,6 +400,7 @@ test('manual balance is saved, survives reload, and appears in immutable history
   await page.goto('/');
   await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
   await page.reload();
+  await expect(page.locator('.chart-value')).toHaveText('$1,235');
   await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview.png'), fullPage: true });
   expect(await savedValues(page)).toContain(1234.56);
@@ -567,7 +568,7 @@ test('archiving and restoring an account changes only the current composition', 
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Everyday bank', exact: true })).toHaveCount(0);
   await page.goto('/');
-  await expect(page.getByText('$0.00', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('.chart-value')).toHaveText('$0');
   await page.goto('/accounts');
   await page.getByLabel('Show archived accounts').check();
   await page.getByRole('button', { name: 'Everyday bank', exact: true }).click();
