@@ -30,6 +30,7 @@ export function transportFailure(status?: number) {
 }
 const historyStatus = (snapshots: Snapshot[] = []): HistoryStatus => ({ snapshots: snapshots.length > 0, holdings: snapshots.some(snapshot => snapshot.totalCount > 0) });
 const DAY = 86_400_000;
+const PORTFOLIO_READ_TIMEOUT = 15_000;
 
 export const portfolio = new class {
   /** The current portfolio. The app reads it without snapshots (`snapshots` stays empty) and charts load their own range; the demo keeps all of them. */
@@ -60,6 +61,7 @@ export const portfolio = new class {
   version = 0;
   /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
   private tag: string | null = null;
+  private pendingRead: Promise<void> | null = null;
   /** The overview chart's default 30 days, requested on start together with the portfolio so the chart does not wait for it. */
   private startHistory: { from: number; to: number; snapshots: Promise<Snapshot[]> } | null = null;
   private epoch = 0;
@@ -74,7 +76,7 @@ export const portfolio = new class {
   }
 
   /** Sends one API action to the server, or to the demo's server in this tab, and returns its reply. */
-  private async request(action: string, payload: Record<string, unknown> = {}) {
+  private async request(action: string, payload: Record<string, unknown> = {}, signal?: AbortSignal) {
     const epoch = this.epoch;
     if (this.demo) {
       const server = await (demoServer ??= import('./demo.ts').then(module => module.demoServer()));
@@ -85,9 +87,13 @@ export const portfolio = new class {
     }
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
     let response: Response;
-    try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }); }
-    catch { throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' }); }
+    try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }), signal }); }
+    catch {
+      if (signal?.aborted) throw new Error('The server took too long to respond. Try again.');
+      throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' });
+    }
     const data = await response.json().catch(() => null);
+    if (signal?.aborted) throw new Error('The server took too long to respond. Try again.');
     this.checkSession(epoch);
     const failure = data?.error ?? (response.ok && data ? null : transportFailure(response.status));
     if (failure) {
@@ -166,12 +172,25 @@ export const portfolio = new class {
 
   async load() {
     if (this.demo || !this.signedIn || !this.online || this.busy) return;
+    if (this.pendingRead) return this.pendingRead;
+    const pending = this.readCurrent();
+    this.pendingRead = pending;
+    try { await pending; }
+    finally { if (this.pendingRead === pending) this.pendingRead = null; }
+  }
+
+  private async readCurrent() {
     const epoch = this.epoch;
+    const tag = this.tag;
+    const version = this.version;
     try {
-      const response = await this.request('read', this.tag ? { known: this.tag } : {});
+      const signal = AbortSignal.timeout(PORTFOLIO_READ_TIMEOUT);
+      const response = await this.request('read', tag ? { known: tag } : {}, signal);
       if (epoch !== this.epoch) return;
-      this.accept(response);
-      if (epoch === this.epoch) { this.error = ''; toasts.resolve('load'); }
+      // A save or refresh may have supplied a more recent state while the read was pending.
+      if (tag === this.tag && version === this.version) this.accept(response);
+      this.error = '';
+      toasts.resolve('load');
     } catch (error) {
       if (epoch === this.epoch) {
         this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.';
@@ -267,6 +286,7 @@ export const portfolio = new class {
 
   private clear() {
     this.epoch++;
+    this.pendingRead = null;
     this.busy = false;
     this.positionHistory = null;
     this.data = null;

@@ -244,6 +244,54 @@ describe('reading the current state', () => {
   });
   const profile = { id: 'user-one' };
 
+  it('shares a pending read, ignores a reply after a newer state arrives and clears a prior error', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
+    portfolio.signedIn = true;
+    api.mockResolvedValueOnce({ error: { message: 'Temporary error' } });
+    await portfolio.load();
+    expect(toasts.items).toHaveLength(1);
+
+    const pending = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(pending.promise);
+    const reads = [portfolio.load(), portfolio.load(), portfolio.load()];
+    expect(api).toHaveBeenCalledTimes(2);
+    const saved = empty();
+    saved.settings.timezone = 'Europe/Paris';
+    api.mockResolvedValueOnce({ state: saved, version: 0, tag: 'saved' });
+    await portfolio.mutate('save_settings', { settings: saved.settings });
+    pending.resolve({ state: empty(), version: 0, tag: 'old' });
+    await Promise.all(reads);
+
+    expect(portfolio.data?.settings.timezone).toBe('Europe/Paris');
+    expect(toasts.items).toHaveLength(0);
+    api.mockResolvedValueOnce({ unchanged: true });
+    await portfolio.load();
+    expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'saved' });
+  });
+
+  it('allows a retry after a hanging read times out', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    const fetchWithHang = vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_url, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
+    try {
+      const read = portfolio.load();
+      timeout.abort();
+      await read;
+      expect(portfolio.error).toContain('too long');
+      api.mockResolvedValueOnce({ state: empty(), version: 1, tag: 'recovered' });
+      await portfolio.load();
+      expect(portfolio.data).toEqual(empty());
+      expect(portfolio.error).toBe('');
+    } finally {
+      fetchWithHang.mockRestore();
+      deadline.mockRestore();
+    }
+  });
+
   it('polls with the tag of the state it has and keeps that state when nothing changed', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
     portfolio.signedIn = true;
