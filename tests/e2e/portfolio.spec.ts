@@ -70,7 +70,8 @@ test('other assets keep their location and original valuation when created and e
   await dialog.getByLabel('Location or note').fill('Porto');
   await dialog.getByRole('combobox', { name: 'Currency', exact: true }).fill('EUR');
   await page.getByRole('option', { name: /^EUR ·/ }).click();
-  await dialog.getByLabel('Total value (EUR)', { exact: true }).fill('120000');
+  await expect(dialog.getByLabel('Quantity')).toHaveValue('1');
+  await dialog.getByLabel('Unit price (EUR)', { exact: true }).fill('120000');
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   const studio = page.getByRole('list', { name: 'Other assets' }).getByRole('button', { name: /Studio/ });
   await expect(studio).toContainText('120,000.00 EUR');
@@ -78,12 +79,17 @@ test('other assets keep their location and original valuation when created and e
   await expect(page.getByText('Daily spending')).toHaveCount(0);
   await studio.click();
   await dialog.getByRole('button', { name: 'Edit position' }).click();
-  await dialog.getByLabel('Total value (EUR)', { exact: true }).fill('125000');
+  await dialog.getByLabel('Unit price (EUR)', { exact: true }).fill('125000');
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog).toBeHidden();
   await page.reload();
   await expect(studio).toContainText('125,000.00 EUR');
   await expect(studio).toContainText('Porto');
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await page.locator('.allocation-panel').filter({ has: page.getByRole('heading', { name: 'Asset allocation' }) }).getByRole('button', { name: /^Other/ }).click();
+  await expect(page).toHaveURL(/other-assets$/);
+  await expect(studio).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('property.png') });
   await page.getByRole('link', { name: 'Assets', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Studio/ }).filter({ visible: true })).toHaveCount(1);
 });

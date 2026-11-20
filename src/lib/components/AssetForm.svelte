@@ -18,7 +18,7 @@
     : newPosition({
         id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId,
         name: '', quantity: '', observedAt: new Date().toISOString(), version: 0,
-        ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_total' } : {})
+        ...(initial.startWithOther ? { assetType: 'other', valuationMode: 'manual_price', quantity: '1' } : {})
       }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
@@ -162,6 +162,7 @@
     draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' || value === 'private' ? 'manual_total' : 'manual_price';
     if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
+    if (value === 'other' && !draft.quantity) draft.quantity = '1';
   }
 
   function fallbackName() {

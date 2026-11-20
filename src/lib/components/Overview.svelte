@@ -122,7 +122,7 @@
   <div class="overview-grid">
     <section class="allocation-panel">
       <div class="section-heading"><h2>Asset allocation</h2></div>
-      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
+      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(group.key === 'other' ? '/other-assets' : `/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
     </section>
     <section class="allocation-panel">
       <div class="section-heading"><h2>By account</h2><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>

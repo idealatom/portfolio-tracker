@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PortfolioData, PortfolioValuation, Position } from '#lib/domain/types.ts';
-  import { formatMoney } from '#lib/domain/index.ts';
+  import { Decimal, formatMoney } from '#lib/domain/index.ts';
   import { compareAmounts, estimateMoney } from './display';
   import AssetIcon from './AssetIcon.svelte';
 
@@ -12,15 +12,22 @@
 
   let accounts = $derived(new Map(data.accounts.filter(account => !account.archived).map(account => [account.id, account])));
   let items = $derived(new Map(valuation.items.filter(item => item.positionId).map(item => [item.positionId, item])));
+  function appraisal(position: Position) {
+    if (position.valuationMode === 'manual_total') return position.manualTotalValue;
+    if (position.valuationMode === 'manual_price' && position.quantity !== null && position.manualUnitPrice !== null) {
+      return new Decimal(position.quantity).times(position.manualUnitPrice).toFixed();
+    }
+    return null;
+  }
   let rows = $derived(data.positions
     .filter(position => position.assetType === 'other' && !position.closed && accounts.has(position.accountId))
-    .map(position => ({ position, item: items.get(position.id) }))
+    .map(position => ({ position, item: items.get(position.id), original: appraisal(position) }))
     .sort((a, b) => compareAmounts(a.item?.valueUsd, b.item?.valueUsd, true) || a.position.name.localeCompare(b.position.name)));
 </script>
 
 {#if rows.length}
   <ul class="other-assets" aria-label="Other assets">
-    {#each rows as { position, item } (position.id)}
+    {#each rows as { position, item, original } (position.id)}
       <li>
         <button onclick={() => onselect(position)}>
           <AssetIcon {position} instrument={position.privateInstrument ?? data.instruments.find(i => i.id === position.instrumentId)} />
@@ -31,8 +38,8 @@
           </span>
           <span class="amount">
             <strong>{estimateMoney(item?.valueUsd ?? null, item)}</strong>
-            {#if position.valuationMode === 'manual_total' && position.manualTotalValue !== null && (position.currency !== 'USD' || item?.valueUsd == null)}
-              <small>{formatMoney(position.manualTotalValue, position.currency)}</small>
+            {#if original !== null && (position.currency !== 'USD' || item?.valueUsd == null)}
+              <small>{formatMoney(original, position.currency)}</small>
             {/if}
             {#if position.direction === 'liability'}<small>Liability</small>{/if}
           </span>
