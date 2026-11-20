@@ -70,7 +70,7 @@ test('a position inherits its account jurisdiction until it is overridden', asyn
   await accountDialog.getByRole('button', { name: 'Add account', exact: true }).click();
   await expect(accountDialog).toBeHidden();
   await addCash(page, 'Reserve', '100');
-  const reserve = page.getByRole('button', { name: /^Reserve/ }).filter({ visible: true });
+  const reserve = page.getByText('Reserve', { exact: true }).filter({ visible: true });
   await reserve.click();
   await page.getByRole('button', { name: 'Edit position' }).click();
   const positionCountry = page.getByRole('dialog', { name: 'Edit asset' }).getByRole('combobox', { name: 'Country / jurisdiction' });
