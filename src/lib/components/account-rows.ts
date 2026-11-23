@@ -44,7 +44,7 @@ export interface AccountRow {
 const DAY = 86_400_000;
 /** Codes that only say the attempt waits its turn; the balance is as fresh as the last sync says. */
 const waits = new Set(['frequency', 'quota_deferred', 'daily_budget', 'executor_busy', 'provider_rate_limited', 'binance_cooldown', 'binance_rate_limited', 'romanson_cooldown', 'romanson_rate_limited']);
-const problemLabels: Record<string, string> = { price_mismatch: 'Price mismatch', details_incomplete: 'Partial breakdown' };
+const problemLabels: Record<string, string> = { price_mismatch: 'Price mismatch', details_incomplete: 'Partial breakdown', romanson_price_missing: 'Price missing' };
 
 const newest = (values: (string | null | undefined)[]) => values.filter((value): value is string => !!value).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
