@@ -84,7 +84,6 @@ export interface Position {
   source: BalanceSource;
   stale: boolean;
   note: string;
-  listingDate?: string;
   unlockAt: string | null;
   locked?: boolean;
   entryPrice?: DecimalString;

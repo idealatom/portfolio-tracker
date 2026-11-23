@@ -2,8 +2,9 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import { Decimal, isDecimal, isIsoDay, isYahooListing, mergeQuotes, newObservation, newPosition, quoteIndex, yahooSymbolPattern } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Quote } from '../domain/types.ts';
 import { ownItIconOrigin, safeIconUrl } from '../shared/icon-origins.ts';
+import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { Database } from './database.ts';
-import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
+import { fetchJson, jsonObject, SourceError, sourceProblem, withBudget } from './http.ts';
 import { fetchFx } from './prices.ts';
 import { fetchStock, stockQuoteForPortfolio } from './stocks.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
@@ -19,10 +20,10 @@ interface Balance {
   id: string;
   name: string;
   investedUsd: string;
-  listingDate?: string;
   unlockAt: string | null;
   iconUrl?: string;
-  terms?: { entryPrice: string; feePercent: string; profitFeePercent: string; unitPriceUsd: string };
+  /** `unitPriceUsd` is null for a listed deal that Romanson has no current price for. */
+  terms?: { entryPrice: string; feePercent: string; profitFeePercent: string; unitPriceUsd: string | null };
   listing?: { symbol: string; currency: string };
 }
 
@@ -120,11 +121,14 @@ function unlockAt(listingDate: string | undefined, months: unknown) {
 function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, market: Doc, today: string): Balance[] {
   const balances: Balance[] = [];
   for (const [id, row] of positions) {
-    if (id.startsWith('_')) continue;
+    // The active filter from “Мои инвестиции”, the row's own fields first: a finished row needs no deal.
+    // The tracker applies its own position fees.
+    if (id.startsWith('_') || row.receivedDate || amount(row.exitPriceOverride) !== null) continue;
+    // An active row without its deal cannot be valued, and dropping it would hide the money.
     const deal = typeof row.dealId === 'string' ? deals.get(row.dealId) : undefined;
-    if (!deal || typeof deal.name !== 'string' || !deal.name.trim() || deal.name.length > 200) throw invalid();
-    // The active filter from “Мои инвестиции”. The tracker applies its own position fees.
-    if (deal.phase === 'refunded' || row.receivedDate || amount(row.exitPriceOverride) !== null || amount(deal.exitPrice) !== null) continue;
+    if (!deal) throw invalid();
+    if (deal.phase === 'refunded' || amount(deal.exitPrice) !== null) continue;
+    if (typeof deal.name !== 'string' || !deal.name.trim() || deal.name.length > 200) throw invalid();
     const invested = amount(row.invested);
     if (!invested) throw invalid();
     const net = Decimal.max(0, invested.minus(amount(row.refund) ?? 0));
@@ -132,7 +136,7 @@ function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, ma
     const fee = amount(deal.flatFeePct) ?? new Decimal(0), carry = amount(deal.carryPct) ?? new Decimal(0);
     if (fee.gt(100) || carry.gt(100)) throw invalid();
     const listingDate = isIsoDay(deal.listingDate) ? deal.listingDate : undefined;
-    const balance: Balance = { id, name: deal.name.trim(), investedUsd: net.toFixed(), listingDate, unlockAt: unlockAt(listingDate, deal.lockupMonths) };
+    const balance: Balance = { id, name: deal.name.trim(), investedUsd: net.toFixed(), unlockAt: unlockAt(listingDate, deal.lockupMonths) };
     const currency = typeof deal.currency === 'string' ? deal.currency : '';
     const entryOverride = amount(row.entryPriceOverride);
     const entry = entryOverride ?? amount(deal.entryPrice);
@@ -144,8 +148,11 @@ function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, ma
       if (listed && currency && yahooSymbolPattern.test(symbol)) balance.listing = { symbol, currency };
       const current = amount(deal.currentPrice);
       const fxNow = currency === 'USD' ? new Decimal(1) : Object.hasOwn(fxFields, currency) ? amount(market[fxFields[currency]]) : null;
-      const unitPrice = listed && current?.gt(0) && fxNow?.gt(0) ? current.div(fxNow).toSignificantDigits(16) : entryUsd;
-      balance.terms = { entryPrice: entryUsd.toFixed(), feePercent: fee.toFixed(), profitFeePercent: carry.toFixed(), unitPriceUsd: unitPrice.toFixed() };
+      // Before listing a share is worth its entry price; after it, only a current price says what it is worth.
+      const unitPrice = !listed ? entryUsd : current?.gt(0) && fxNow?.gt(0) ? current.div(fxNow).toSignificantDigits(16) : null;
+      // Commissions count from listing, so until then a position is worth exactly what was invested, priced or not.
+      balance.terms = { entryPrice: entryUsd.toFixed(), feePercent: listed ? fee.toFixed() : '0', profitFeePercent: listed ? carry.toFixed() : '0',
+        unitPriceUsd: unitPrice?.toFixed() ?? null };
     }
     balances.push(balance);
   }
@@ -226,8 +233,12 @@ export async function fetchRomansonBalances(credentials: Credentials, transport:
   return { login: user.login, balances };
 }
 
-/** Reuse the portfolio's verified listing and price; seed new listings through the standard quote provider. */
-async function linkListings(balances: Balance[], state: PortfolioData, rpc: Database, transport: typeof fetch) {
+/**
+ * Reuse the portfolio's verified listing and price; seed new listings through the standard quote provider. A listing
+ * links only once the provider confirms it, so a provider problem leaves that position at Romanson's price and is
+ * reported with its ticker instead of stopping the account's sync.
+ */
+async function linkListings(balances: Balance[], state: PortfolioData, rpc: Database, transport: typeof fetch, problems: RefreshProblem[]) {
   const requested = new Map(balances.flatMap(({ listing }) => listing ? [[listing.symbol, listing.currency] as const] : []));
   const linked = new Map<string, Instrument>();
   if (!requested.size) return linked;
@@ -242,26 +253,39 @@ async function linkListings(balances: Balance[], state: PortfolioData, rpc: Data
   const request = withBudget(transport, 12_000);
   const fetched = await Promise.all([...requested].map(async ([symbol, currency]) => {
     const old = existing.get(symbol);
-    let result: Awaited<ReturnType<typeof fetchStock>> | undefined;
+    let result: ReturnType<typeof stockQuoteForPortfolio> | undefined;
     if (!old || !prices.market(old.id)) {
-      const live = await fetchStock(symbol, request).catch((error: unknown) => {
-        if (error instanceof SourceError && error.code === 'stock_not_found') return null;
-        throw error;
-      });
-      if (!live) return;
-      if (old) live.instrument.id = live.quote.id = live.quote.instrumentId = old.id;
-      result = stockQuoteForPortfolio(live, state);
+      try {
+        const live = await fetchStock(symbol, request);
+        if (old) live.instrument.id = live.quote.id = live.quote.instrumentId = old.id;
+        result = stockQuoteForPortfolio(live, state);
+      } catch (error) {
+        if (!(error instanceof SourceError)) throw error;
+        // A ticker the provider does not carry is the listing's lasting state, not news on every sync.
+        if (error.code !== 'stock_not_found') problems.push(sourceProblem('equity', error, 'stock_unavailable', { symbol }));
+        // A listing linked before stays linked; the shared quote refresh prices it.
+        if (!old) return;
+      }
     }
     const instrument = result?.instrument ?? old!;
-    if (instrument.assetType !== 'equity' || instrument.currency !== currency) throw new SourceError('stock_identity_changed');
+    if (instrument.assetType !== 'equity' || instrument.currency !== currency) {
+      problems.push({ source: 'equity', code: 'stock_listing_mismatch', symbol });
+      return;
+    }
     linked.set(symbol, instrument);
     return result;
   }));
   const stock = fetched.filter(result => result !== undefined);
   const currencies = [...new Set([...linked.values()].map(instrument => instrument.currency))]
     .filter(currency => currency !== 'USD' && !prices.fx(currency));
-  const fx = currencies.length ? await fetchFx(currencies, request) : [];
-  if (fx.length !== currencies.length) throw new SourceError('fx_unavailable');
+  let fx: Quote[] = [];
+  try {
+    if (currencies.length) fx = await fetchFx(currencies, request);
+  } catch (error) {
+    if (!(error instanceof SourceError)) throw error;
+  }
+  // The shared FX refresh fills a missing rate later; until then the linked shares show no value.
+  if (fx.length < currencies.length) problems.push({ source: 'fx', code: 'fx_unavailable' });
   if (stock.length || fx.length) {
     await rpc('store_quotes', { p_instruments: stock.map(row => row.instrument), p_quotes: [...stock.map(row => row.quote), ...fx] });
     state.quotes = mergeQuotes(state.quotes, [...fx, ...stock.map(row => row.quote)]);
@@ -270,28 +294,32 @@ async function linkListings(balances: Balance[], state: PortfolioData, rpc: Data
   return linked;
 }
 
-export async function applyRomansonBalances(state: PortfolioData, account: Account, balances: Balance[], now: string, rpc: Database, transport: typeof fetch) {
-  const listings = await linkListings(balances, state, rpc, transport);
+export async function applyRomansonBalances(state: PortfolioData, account: Account, balances: Balance[], now: string, rpc: Database,
+  transport: typeof fetch, problems: RefreshProblem[]) {
+  const listings = await linkListings(balances, state, rpc, transport, problems);
   const { id: accountId, ownerId } = account;
   const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId, source, observedAt: now, fetchedAt: now,
     parserVersion: 'romanson-v2', detailComplete: true });
   const previous = new Map(state.positions.filter(row => row.accountId === accountId && row.source === source).map(row => [row.pool, row]));
+  let priceMissing = false;
   for (const balance of balances) {
     const old = previous.get(balance.id);
     const instrument = balance.listing ? listings.get(balance.listing.symbol) : undefined;
     const terms = balance.terms;
+    // A listed position without a quote keeps its entry price and says so, rather than passing for a current price.
+    if (terms && !instrument && terms.unitPriceUsd === null) priceMissing = true;
     const next = newPosition({ id: old?.id ?? crypto.randomUUID(), countryCode: old?.countryCode, ownerId, accountId, name: balance.name,
       instrumentId: instrument?.id ?? null, assetType: instrument ? 'equity' : 'private',
       valuationMode: instrument ? 'market' : terms ? 'manual_price' : 'manual_total',
-      manualUnitPrice: terms && !instrument ? terms.unitPriceUsd : null, manualTotalValue: terms ? null : balance.investedUsd,
+      manualUnitPrice: terms && !instrument ? terms.unitPriceUsd ?? terms.entryPrice : null, manualTotalValue: terms ? null : balance.investedUsd,
       ...(terms ? { quantity: new Decimal(balance.investedUsd).div(terms.entryPrice).toSignificantDigits(16).toFixed(),
         entryPrice: terms.entryPrice, feePercent: terms.feePercent, profitFeePercent: terms.profitFeePercent } : {}),
-      source, pool: balance.id, iconUrl: balance.iconUrl ?? old?.iconUrl, locked: true,
-      listingDate: balance.listingDate, unlockAt: balance.unlockAt,
+      source, pool: balance.id, iconUrl: balance.iconUrl ?? old?.iconUrl, locked: true, unlockAt: balance.unlockAt,
       observedAt: now, priceObservedAt: now, observationId: observation.id, version: (old?.version ?? 0) + 1 });
     if (old) state.positions[state.positions.indexOf(old)] = next; else state.positions.push(next);
     previous.delete(balance.id);
   }
+  if (priceMissing) problems.push({ source, accountId, code: 'romanson_price_missing' });
   for (const row of previous.values()) {
     if (!row.closed) Object.assign(row, { closed: true, quantity: row.quantity === null ? null : '0',
       manualTotalValue: row.valuationMode === 'manual_total' ? '0' : null, observedAt: now,
@@ -320,7 +348,7 @@ export async function refreshRomansonAccount(account: Account, { state, rpc, con
     const password = openPassword(claim.encryptedPassword, config.password, account.id);
     const result = await fetchRomansonBalances({ login: claim.login, password }, transport);
     if (result.login !== claim.login) throw new SourceError('romanson_identity_changed');
-    const observation = await applyRomansonBalances(state, current, result.balances, new Date().toISOString(), rpc, transport);
+    const observation = await applyRomansonBalances(state, current, result.balances, new Date().toISOString(), rpc, transport, errors);
     current.version++;
     return { observation };
   } catch (error) {
