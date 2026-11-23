@@ -374,6 +374,21 @@ describe('JSON transfer', () => {
 });
 
 describe('CSV positions', () => {
+  it.each([
+    { extraHeader: 'listing_date', extraValues: '2026-10-01', countryCode: null },
+    { extraHeader: 'listing_date,country_code', extraValues: '2026-10-01,PT', countryCode: 'PT' }
+  ])('imports a previous export with $extraHeader and drops its retired listing date', ({ extraHeader, extraValues, countryCode }) => {
+    const data = portfolio();
+    const csv = `${header},${extraHeader}\nMain,broker,equity,instrument,EXAMPLE,NYSE,USD,2,manual_price,10,,asset,,,,${now},,${extraValues}`;
+    const result = parsePositionCsv(csv, data);
+    expect(result.issues).toEqual([]);
+    expect(result.positions[0].countryCode).toBe(countryCode);
+    expect(result.positions[0]).not.toHaveProperty('listingDate');
+    const [currentHeader] = positionsToCsv({ ...data, positions: result.positions }).split('\r\n');
+    expect(currentHeader).toContain('"country_code"');
+    expect(currentHeader).not.toContain('listing_date');
+  });
+
   it('round-trips quoted multiline text and warns about potential duplicates', () => {
     const data = portfolio();
     data.positions[0].note = 'A, "quoted"\nnote';
