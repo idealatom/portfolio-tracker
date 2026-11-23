@@ -157,6 +157,17 @@ it('keeps the gross allocation with no implied shares when the listing is schedu
   expect(stockCalls).toBe(0);
 });
 
+it('values a position at what was invested until it lists, with commissions from listing', async () => {
+  deal = { ...initial, listingDate: null, yahooSymbol: null };
+  const result = await save(account());
+  expect(result.status, await result.clone().text()).toBe(200);
+  const { state } = await result.json();
+  const position = state.positions.find((row: Position) => row.quantity === '80');
+  expect(position).toMatchObject({ valuationMode: 'manual_price', manualUnitPrice: '10', entryPrice: '10' });
+  expect(evaluatePosition(position, state.instruments, state.quotes).investment).toMatchObject({ invested: '800', netValue: '800', roiPercent: '0' });
+  expect(evaluatePortfolio(state).valueUsd).toBe('1050');
+});
+
 it('keeps investment terms when Yahoo does not carry a listing', async () => {
   failure = 'stock_missing';
   const result = await save(account());

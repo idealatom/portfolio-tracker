@@ -150,7 +150,9 @@ function activeBalances(positions: Map<string, Doc>, deals: Map<string, Doc>, ma
       const fxNow = currency === 'USD' ? new Decimal(1) : Object.hasOwn(fxFields, currency) ? amount(market[fxFields[currency]]) : null;
       // Before listing a share is worth its entry price; after it, only a current price says what it is worth.
       const unitPrice = !listed ? entryUsd : current?.gt(0) && fxNow?.gt(0) ? current.div(fxNow).toSignificantDigits(16) : null;
-      balance.terms = { entryPrice: entryUsd.toFixed(), feePercent: fee.toFixed(), profitFeePercent: carry.toFixed(), unitPriceUsd: unitPrice?.toFixed() ?? null };
+      // Commissions count from listing, so until then a position is worth exactly what was invested, priced or not.
+      balance.terms = { entryPrice: entryUsd.toFixed(), feePercent: listed ? fee.toFixed() : '0', profitFeePercent: listed ? carry.toFixed() : '0',
+        unitPriceUsd: unitPrice?.toFixed() ?? null };
     }
     balances.push(balance);
   }
