@@ -79,6 +79,7 @@ const romanson: Record<string, string> = {
   romanson_cooldown: 'Romanson was checked less than a minute ago. Try again after the indicated time.',
   romanson_rate_limited: 'Romanson is limiting requests. Try again later.',
   romanson_invalid_response: 'Romanson returned incomplete position data. The last recorded positions were kept.',
+  romanson_price_missing: 'Romanson has no current price for a listed position, so it is valued at its entry price.',
   romanson_unavailable: 'Romanson could not complete this check. The last recorded positions were kept.'
 };
 
@@ -102,7 +103,8 @@ const stocks: Record<string, string> = {
   stock_invalid_symbol: 'has a ticker the price provider does not support; the last price is used.',
   stock_invalid_query: 'could not be looked up because its ticker is not valid; the last price is used.',
   stock_unsupported_currency: 'is quoted in a currency the app does not support; the last price is used.',
-  stock_identity_changed: 'changed its listing details at the provider, so its saved instrument and price were kept.'
+  stock_identity_changed: 'changed its listing details at the provider, so its saved instrument and price were kept.',
+  stock_listing_mismatch: 'does not match the listing Romanson reports, so the position keeps Romanson’s price.'
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {

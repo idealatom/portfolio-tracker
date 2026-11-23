@@ -9,7 +9,7 @@
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { calendarDate, dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
+  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
     position: Position;
     data: PortfolioData;
@@ -75,7 +75,6 @@
         {:else}
           <div><dt>Valuation</dt><dd>{modeLabel}</dd></div>
         {/if}
-        {#if position.listingDate}<div><dt>Listing date</dt><dd>{calendarDate(position.listingDate)}</dd></div>{/if}
         <div><dt>Availability</dt><dd><PositionAvailability {position} settings={data.settings} /></dd></div>
         <div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>
         {#if position.withdrawalRestriction}<div class="wide"><dt>Withdrawal restrictions</dt><dd>{position.withdrawalRestriction}</dd></div>{/if}

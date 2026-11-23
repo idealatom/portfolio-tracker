@@ -138,7 +138,6 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
-  if (position.listingDate !== undefined && !isIsoDay(position.listingDate)) add('listingDate', 'Use YYYY-MM-DD for the listing date');
   if (position.unlockAt !== null && !isIsoDate(position.unlockAt)) add('unlockAt', 'Use an ISO date with a timezone offset');
   if (position.locked !== undefined && typeof position.locked !== 'boolean') add('locked', 'Expected a boolean');
   if (position.locked === false && position.unlockAt !== null) add('unlockAt', 'An available position cannot have an unlock date');
