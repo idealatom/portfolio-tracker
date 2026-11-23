@@ -328,7 +328,8 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
   }
   const columns = rows.shift()?.map((value) => value.trim()) ?? [];
   for (const field of csvColumns) if (!optionalCsvColumns.includes(field) && !columns.includes(field)) issues.push({ path: 'header', message: `Missing column: ${field}.` });
-  for (const field of columns) if (!csvColumns.includes(field)) issues.push({ path: 'header', message: `Unknown column: ${field}.` });
+  // Previous exports included listing_date even when the position had no listing date.
+  for (const field of columns) if (field !== 'listing_date' && !csvColumns.includes(field)) issues.push({ path: 'header', message: `Unknown column: ${field}.` });
   if (new Set(columns).size !== columns.length) issues.push({ path: 'header', message: 'Duplicate CSV columns.' });
   if (issues.length) return { positions, issues, duplicates };
   let formatter: Intl.DateTimeFormat | undefined;
