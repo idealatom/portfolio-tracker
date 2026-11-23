@@ -6,6 +6,8 @@ const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
 const ACCOUNT = '00000000-0000-4000-8000-000000000011';
 const ETH = 'defillama:1:native';
+// Quotes stay hourly for eight days. Use yesterday in UTC so both buckets are in that window.
+const recentDay = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 let db: PGlite;
 
 const instrument = (id: string) => ({ id, assetType: 'crypto', name: 'ETH', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1', provider: 'defillama', providerId: 'coingecko:ethereum', exchange: null, isin: null, chainId: '1', contractAddress: null, native: true, iconUrl: null });
@@ -17,9 +19,10 @@ describe('shared market price history', () => {
     db = await openTestDatabase([A, B]);
     const account = { id: ACCOUNT, ownerId: A, name: 'Wallet', kind: 'evm', address: `0x${'1'.repeat(40)}`, valuationMode: 'detailed', source: 'debank', totalValueUsd: '10', totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 1 };
     await db.query('insert into accounts(id,owner_id,version,data) values($1,$2,1,$3)', [ACCOUNT, A, JSON.stringify(account)]);
-    const position = { id: '00000000-0000-4000-8000-000000000021', ownerId: A, accountId: ACCOUNT, instrumentId: ETH, name: 'ETH', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, sourceValueUsd: '10', chainId: '1', protocol: null, pool: null, observedAt: '2026-11-14T00:00:00Z', priceObservedAt: null, observationId: null, source: 'debank', stale: false, note: '', unlockAt: null, locked: false, withdrawalRestriction: '', closed: false, version: 1 };
+    const position = { id: '00000000-0000-4000-8000-000000000021', ownerId: A, accountId: ACCOUNT, instrumentId: ETH, name: 'ETH', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity: '1', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, sourceValueUsd: '10', chainId: '1', protocol: null, pool: null, observedAt: `${recentDay}T00:00:00Z`, priceObservedAt: null, observationId: null, source: 'debank', stale: false, note: '', unlockAt: null, locked: false, withdrawalRestriction: '', closed: false, version: 1 };
     await db.query('insert into positions(id,owner_id,account_id,version,data) values($1,$2,$3,1,$4)', [position.id, A, ACCOUNT, JSON.stringify(position)]);
     await db.query('select store_quotes($1,$2)', ['[]', JSON.stringify([instrument(ETH)])]);
+    await db.query('select store_quotes($1)', [JSON.stringify([quote(`${recentDay}T10:05:00Z`, '2000'), quote(`${recentDay}T10:55:00Z`, '2010'), quote(`${recentDay}T11:05:00Z`, '2020')])]);
   });
   afterAll(async () => { await db.close(); });
 
@@ -42,8 +45,7 @@ describe('shared market price history', () => {
   });
 
   it('keeps one point per hour from stored quotes and thins points older than 35 days to one a day', async () => {
-    await db.query('select store_quotes($1)', [JSON.stringify([quote('2026-11-14T10:05:00Z', '2000'), quote('2026-11-14T10:55:00Z', '2010'), quote('2026-11-14T11:05:00Z', '2020')])]);
-    expect(await points()).toEqual([{ at: '2026-11-14T10:00', price: '2010' }, { at: '2026-11-14T11:00', price: '2020' }]);
+    expect(await points()).toEqual([{ at: `${recentDay}T10:00`, price: '2010' }, { at: `${recentDay}T11:00`, price: '2020' }]);
     const old = new Date(Date.now() - 40 * 86_400_000);
     const day = old.toISOString().slice(0, 10);
     await db.query('select store_price_history($1,$2)', [JSON.stringify([`${day}T01:00:00Z`, `${day}T05:00:00Z`, `${day}T09:00:00Z`].map((at, index) => ({ instrumentId: ETH, at, price: String(1500 + index) }))), [ETH]]);
@@ -70,10 +72,10 @@ describe('shared market price history', () => {
   });
 
   it('returns history only for instruments the owner holds at market prices', async () => {
-    const own = (await db.query<{ prices: Record<string, [number, string][]> }>('select get_price_history($1,$2) prices', [A, '2026-11-14T00:00:00Z'])).rows[0].prices;
-    expect(own[ETH]).toEqual([[Date.parse('2026-11-14T10:00:00Z') / 1000, '2010'], [Date.parse('2026-11-14T11:00:00Z') / 1000, '2020']]);
-    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [B, '2026-11-14T00:00:00Z'])).rows[0].prices).toEqual({});
+    const own = (await db.query<{ prices: Record<string, [number, string][]> }>('select get_price_history($1,$2) prices', [A, `${recentDay}T00:00:00Z`])).rows[0].prices;
+    expect(own[ETH]).toEqual([[Date.parse(`${recentDay}T10:00:00Z`) / 1000, '2010'], [Date.parse(`${recentDay}T11:00:00Z`) / 1000, '2020']]);
+    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [B, `${recentDay}T00:00:00Z`])).rows[0].prices).toEqual({});
     await db.exec(`update positions set data=jsonb_set(data,'{closed}','true') where owner_id='${A}'`);
-    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [A, '2026-11-14T00:00:00Z'])).rows[0].prices).toEqual({});
+    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [A, `${recentDay}T00:00:00Z`])).rows[0].prices).toEqual({});
   });
 });
