@@ -104,9 +104,13 @@ export const portfolio = new class {
     return data;
   }
 
-  private accept(response: any) {
-    if (!this.signedIn) return;
-    if (typeof response.version === 'number' && response.version < this.version) return;
+  /** Returns false when concurrent, different hashes at the same version need a fresh read: quotes can change without a version bump. */
+  private accept(response: any, requestedTag = this.tag) {
+    if (!this.signedIn || (typeof response.version === 'number' && response.version < this.version)) return true;
+    if (requestedTag !== this.tag) {
+      if (response.unchanged) return true; // The server confirmed a tag we no longer display.
+      if (response.version === this.version && response.tag !== this.tag) return false;
+    }
     // The same state again is left in place, so charts keep the history they loaded for it.
     const same = typeof response.tag === 'string' && response.tag === this.tag;
     if ('state' in response && !same) {
@@ -118,6 +122,7 @@ export const portfolio = new class {
     if ('debank' in response) this.debank = response.debank;
     if (typeof response.version === 'number') this.version = response.version;
     if (response.refresh) this.lastRefresh = { ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') };
+    return true;
   }
 
   private async run(task: () => Promise<void>) {
@@ -181,14 +186,14 @@ export const portfolio = new class {
 
   private async readCurrent() {
     const epoch = this.epoch;
-    const tag = this.tag;
-    const version = this.version;
     try {
       const signal = AbortSignal.timeout(PORTFOLIO_READ_TIMEOUT);
-      const response = await this.request('read', tag ? { known: tag } : {}, signal);
-      if (epoch !== this.epoch) return;
-      // A save or refresh may have supplied a more recent state while the read was pending.
-      if (tag === this.tag && version === this.version) this.accept(response);
+      for (;;) {
+        const tag = this.tag;
+        const response = await this.request('read', tag ? { known: tag } : {}, signal);
+        if (epoch !== this.epoch) return;
+        if (this.accept(response, tag)) break;
+      }
       this.error = '';
       toasts.resolve('load');
     } catch (error) {
@@ -316,7 +321,14 @@ export const portfolio = new class {
   }
 
   private async applyEdit(action: string, payload: Record<string, unknown>) {
-    this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
+    const tag = this.tag;
+    const response = await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
+    if (!this.accept(response, tag)) {
+      const epoch = this.epoch;
+      await this.readCurrent();
+      this.checkSession(epoch);
+    }
+    return response;
   }
 
   async mutate(action: string, payload: Record<string, unknown> = {}) {
@@ -330,8 +342,7 @@ export const portfolio = new class {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
       if (this.demo) { toasts.info('Demo mode uses manual values. Market data refreshes on a running server.', { key: 'refresh' }); return; }
-      const response = await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
-      this.accept(response);
+      const response = await this.applyEdit('refresh', { accountId, trigger });
       if (trigger !== 'manual') return;
       const status = response.refresh?.status;
       if (status === 'complete') toasts.success('Manual balances keep their confirmation dates.', { key: 'refresh', title: 'Refresh completed' });
@@ -401,7 +412,7 @@ export const portfolio = new class {
       if (!pending?.canConfirm) throw new Error('Preview and validate an import first.');
       if (pending.version !== this.version) throw new Error('Your portfolio changed. Preview the import again.');
       if (pending.format === 'csv') await this.applyEdit('import_csv', { csv: pending.csv, timezone: pending.timezone, selectedRows: selectedRows ?? [] });
-      else this.accept(await this.request('import_json', { backup: pending.backup, expectedVersion: pending.version, idempotencyKey: crypto.randomUUID() }));
+      else await this.applyEdit('import_json', { backup: pending.backup });
       this.resetImport();
       toasts.success('Import completed.');
     });
