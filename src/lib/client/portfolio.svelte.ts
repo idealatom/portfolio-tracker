@@ -104,7 +104,7 @@ export const portfolio = new class {
     return data;
   }
 
-  /** Returns false when concurrent, different hashes at the same version need a fresh read: quotes can change without a version bump. */
+  /** Quotes can change without a version bump. Return false when competing hashes at that version require a fresh read. */
   private accept(response: any, requestedTag = this.tag) {
     if (!this.signedIn || (typeof response.version === 'number' && response.version < this.version)) return true;
     if (requestedTag !== this.tag) {

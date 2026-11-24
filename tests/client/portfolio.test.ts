@@ -271,6 +271,24 @@ describe('reading the current state', () => {
     expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'saved' });
   });
 
+  it('accepts a delayed poll with a higher version than the completed edit directly', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const pending = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(pending.promise);
+    const poll = portfolio.load();
+    const saved = empty();
+    saved.settings.timezone = 'Europe/Paris';
+    api.mockResolvedValueOnce({ state: saved, version: 1, tag: 'saved' });
+    expect(await portfolio.saveSettings(saved.settings)).toBe(true);
+    const next = { ...saved, settings: { ...saved.settings, timeFormat: '24h' } };
+    pending.resolve({ state: next, version: 2, tag: 'newer' });
+    await poll;
+    expect(portfolio.data).toEqual(next);
+    expect(portfolio.version).toBe(2);
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['save first', 'poll first'])('rechecks competing snapshots at the same version (%s)', async (order) => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
     portfolio.signedIn = true;
