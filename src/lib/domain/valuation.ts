@@ -1,10 +1,10 @@
 import { Decimal } from './decimal.ts';
 import { instrumentIdentity } from './validation.ts';
 import { fingerprint, quoteIndex, type QuoteIndex } from './records.ts';
-import type { Account, AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, Quote, ValuedItem, ValuationGroup } from './types.ts';
+import type { Account, AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, PriceReminder, Quote, ValuedItem, ValuationGroup } from './types.ts';
 
-function olderThan(date: string | null | undefined, now: string, days: number): boolean {
-  return date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
+function olderThan(date: string | null | undefined, now: string, days: number | null): boolean {
+  return days !== null && date != null && Date.parse(now) - Date.parse(date) >= days * 86400000;
 }
 
 /**
@@ -16,9 +16,12 @@ function marketPriceStale(quote: Quote | undefined, now: string): boolean {
   return !!quote && (quote.stale || olderThan(quote.observedAt, now, 7) || (quote.kind !== 'close' && olderThan(quote.fetchedAt, now, 1)));
 }
 
-/** Days before a hand-entered value asks for a fresh confirmation. Private valuations change rarely. */
-export function confirmationDays(assetType: AssetType): number {
-  return assetType === 'private' ? 90 : 7;
+const reminderDays: Record<PriceReminder, number | null> = { weekly: 7, monthly: 30, quarterly: 90, yearly: 365, never: null };
+
+/** Days before a hand-entered value needs confirmation, or null when reminders are off. */
+export function confirmationDays(assetType: AssetType, reminder?: PriceReminder): number | null {
+  if (reminder !== undefined) return reminderDays[reminder];
+  return assetType === 'private' || assetType === 'other' ? reminderDays.quarterly : reminderDays.weekly;
 }
 
 // Plain fiat-pegged tokens by symbol and peg currency. Yield-bearing wrappers (sUSDe, sDAI) stay crypto.
@@ -139,11 +142,13 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
   const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
-  const stale = position.stale || (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
+  const fxStale = (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
+    || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
+  const ignoreManualReminder = manualPrice && position.source === 'manual' && position.priceReminder === 'never';
+  const staleWithoutFx = (position.stale && !ignoreManualReminder)
     || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson') && olderThan(position.observedAt, now, 1))
     || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
-    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType) : 1))
-    || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
+    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType, position.priceReminder) : 1));
   let investment;
   if (position.entryPrice !== undefined) {
     const invested = new Decimal(position.closed ? '0' : position.quantity ?? '0').times(position.entryPrice);
@@ -162,7 +167,8 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
     ? new Decimal(unitPrice).times(fxRate).div(displayRate).toFixed() : null;
   return {
     investment,
-    valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale,
+    valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale: staleWithoutFx || fxStale,
+    ...(manualPrice && position.source === 'manual' && fxStale && !staleWithoutFx ? { staleFxOnly: true } : {}),
     priceKind: (debankValue || romansonValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
     source: (debankValue ? 'debank' : manualPrice && !romansonValue ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,

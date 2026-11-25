@@ -1,6 +1,6 @@
 import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
-import { ACCOUNT_KINDS, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
+import { ACCOUNT_KINDS, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
 import { accountWithAddress, BITCOIN_WALLET_LIMIT, duplicateAddressMessage } from './accounts.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { Decimal } from './decimal.ts';
@@ -138,6 +138,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (!isCurrencyCode(position.currency)) add('currency', 'Unknown currency code');
   if (!isIsoDate(position.observedAt)) add('observedAt', 'Use an ISO date with a timezone offset');
   if (position.priceObservedAt !== null && !isIsoDate(position.priceObservedAt)) add('priceObservedAt', 'Use an ISO date with a timezone offset');
+  if (position.priceReminder !== undefined && !PRICE_REMINDERS.includes(position.priceReminder)) add('priceReminder', 'Choose a valid price reminder interval.');
   if (position.unlockAt !== null && !isIsoDate(position.unlockAt)) add('unlockAt', 'Use an ISO date with a timezone offset');
   if (position.locked !== undefined && typeof position.locked !== 'boolean') add('locked', 'Expected a boolean');
   if (position.locked === false && position.unlockAt !== null) add('unlockAt', 'An available position cannot have an unlock date');

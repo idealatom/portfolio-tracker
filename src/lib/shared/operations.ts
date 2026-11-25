@@ -1,5 +1,5 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, quoteIndex, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
@@ -36,12 +36,13 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     record.version += 1;
     return record;
   };
-  const confirmBalance = (position: Position) => {
+  function confirmBalance(position: Position, quotes: ReturnType<typeof quoteIndex>) {
     position.observedAt = now;
     // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
-    if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total') position.priceObservedAt = now;
+    const entryFallback = position.valuationMode === 'market' && position.entryPrice !== undefined && !quotes.market(position.instrumentId);
+    if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total' || entryFallback) position.priceObservedAt = now;
     position.stale = false;
-  };
+  }
 
   switch (action) {
     case 'import_csv': {
@@ -155,7 +156,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     case 'confirm_position': {
       const position = existing(state.positions);
       if (position.source !== 'manual' || position.closed) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
-      confirmBalance(position);
+      confirmBalance(position, quoteIndex(state.quotes));
       break;
     }
     case 'confirm_account_positions': {
@@ -164,8 +165,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (account.archived || account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Choose an active manual account.');
       const positions = state.positions.filter(row => row.accountId === account.id && row.ownerId === ownerId && row.source === 'manual' && !row.closed);
       if (!positions.length) throw new RequestError('INVALID_REQUEST', 'This account has no open manual positions to confirm.');
+      const quotes = quoteIndex(state.quotes);
       for (const position of positions) {
-        confirmBalance(position);
+        confirmBalance(position, quotes);
         position.version += 1;
       }
       break;

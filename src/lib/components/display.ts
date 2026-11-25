@@ -247,9 +247,12 @@ export function relativeTime(value: string, now = Date.now()) {
 }
 
 /** Whether an included item should appear in "Worth a quick check". */
-export function needsAttention(item: ValuedItem, now = Date.now()) {
-  return item.includedInTotal && (item.valueUsd === null || item.stale
-    || item.source === 'manual' && !!item.observedAt && now - Date.parse(item.observedAt) > confirmationDays(item.assetType) * 86400000);
+export function needsAttention(item: ValuedItem, position?: Pick<Position, 'priceReminder'>, now = Date.now()) {
+  if (!item.includedInTotal) return false;
+  if (item.valueUsd === null || item.stale) return true;
+  if (item.source !== 'manual' || !item.observedAt) return false;
+  const days = position ? confirmationDays(item.assetType, position.priceReminder) : 7;
+  return days !== null && now - Date.parse(item.observedAt) > days * 86400000;
 }
 
 /** Why an item needs attention, in plain words. */
@@ -262,6 +265,7 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
+  if (item.staleFxOnly) return `Last exchange rate ${ago(item.fxObservedAt)}`;
   if (position?.source === 'romanson' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Romanson sync ${ago(item.observedAt)}`;
   if (position?.source === 'binance' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Binance sync ${ago(item.observedAt)}`;
   if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
@@ -271,7 +275,8 @@ export function attentionReason(item: ValuedItem, position?: Pick<Position, 'sta
 }
 
 /** What made a stale value stale: a synced amount, a market price, or a hand-entered value awaiting confirmation. */
-export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' {
+export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'price' | 'value' | 'fx' {
+  if (item.staleFxOnly) return 'fx';
   if ((position?.source === 'bitcoin' || position?.source === 'binance' || position?.source === 'romanson') && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   return item.source === 'manual' ? 'value' : 'price';
@@ -280,6 +285,7 @@ export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale'
 /** Short status for a stale value in asset lists. */
 export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
   const subject = staleSubject(item, position, now);
+  if (subject === 'fx') return 'Exchange rate outdated';
   if (subject === 'amount') return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
   return subject === 'value' ? 'Needs confirmation' : 'Price outdated';
 }

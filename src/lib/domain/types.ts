@@ -4,6 +4,7 @@ export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
 export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'a2dao', 'other'] as const;
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
+export const PRICE_REMINDERS = ['weekly', 'monthly', 'quarterly', 'yearly', 'never'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
 export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'romanson'] as const;
@@ -12,6 +13,7 @@ export type AssetType = typeof ASSET_TYPES[number];
 export type AssetClass = typeof ASSET_CLASSES[number];
 export type AccountKind = typeof ACCOUNT_KINDS[number];
 export type ValuationMode = typeof VALUATION_MODES[number];
+export type PriceReminder = typeof PRICE_REMINDERS[number];
 export type Quality = 'complete' | 'mixed' | 'partial';
 
 export interface Account {
@@ -77,6 +79,8 @@ export interface Position {
   pool: string | null;
   observedAt: string;
   priceObservedAt: string | null;
+  /** Omit to use the default for this asset type. */
+  priceReminder?: PriceReminder;
   observationId: string | null;
   source: BalanceSource;
   stale: boolean;
@@ -157,6 +161,7 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   priceObservedAt: string | null;
   priceKind: Quote['kind'] | 'manual' | 'missing';
   source: 'manual' | 'debank' | 'market';
+  staleFxOnly?: boolean;
   stale: boolean;
 }
 

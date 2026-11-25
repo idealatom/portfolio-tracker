@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
-  import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
+  import { checkDates, confirmationDays, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
+  import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
   import { assetCategory, checkedAt, englishValidation, localDay } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
@@ -56,6 +56,10 @@
   let selectedInstrument = $derived(data.instruments.find((item) => item.id === draft.instrumentId));
   let stock = $derived(assetCategory(draft.assetType) === 'equity');
   let automaticStock = $derived(stock && draft.valuationMode === 'market');
+  let showsPriceReminder = $derived(draft.source === 'manual' && (
+    draft.valuationMode === 'manual_price' || draft.valuationMode === 'manual_total' ||
+    (draft.valuationMode === 'market' && !!draft.entryPrice && !data.quotes.some(quote => quote.instrumentId === draft.instrumentId && quote.kind !== 'fx'))
+  ));
   let knownCoin = $derived(popularCoins.find(item => item.id === coin));
   let coinOptions = $derived([
     ...instruments.filter(() => isCrypto).map(item => ({ value: `instrument:${item.id}`, label: `${item.name} · ${item.symbol} · ${chainById(item.chainId)?.name ?? item.provider ?? 'Verified'}`, instrument: item })),
@@ -292,6 +296,18 @@
     {#if draft.kind === 'defi'}
       <details class="form-details"><summary>Optional USD breakdown</summary><div class="form-stack">{#each breakdownFields as field}<label>{field.label} (USD)<DecimalInput bind:value={() => draft.breakdown?.[field.key] ?? '', value => { draft.breakdown ??= { supplyUsd: null, debtUsd: null, rewardsUsd: null }; draft.breakdown[field.key] = value || null; }} placeholder="Not provided" /></label>{/each}</div></details>
     {/if}
+  {/if}
+
+  {#if showsPriceReminder}
+    <label>Price reminder
+      <select bind:value={() => draft.priceReminder ?? '', (value: PriceReminder | '') => draft.priceReminder = value || undefined}>
+        <option value="">Default · every {confirmationDays(draft.assetType)} days</option>
+        {#each PRICE_REMINDERS as reminder}
+          <option value={reminder}>{reminder === 'never' ? 'Never' : `Every ${confirmationDays(draft.assetType, reminder)} days`}</option>
+        {/each}
+      </select>
+      <small>When to ask you to confirm the value you entered.</small>
+    </label>
   {/if}
 
   {#if inlineAvailability}{@render availabilityControl()}{/if}

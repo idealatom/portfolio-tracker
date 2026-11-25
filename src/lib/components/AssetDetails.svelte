@@ -29,7 +29,7 @@
   let chain = $derived(chainById(instrument?.chainId ?? position.chainId ?? ''));
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? quoteIndex(data.quotes).market(position.instrumentId) : undefined);
   let staleAbout = $derived(item?.stale ? staleSubject(item, position) : null);
-  let missingFx = $derived(item?.valueUsd === null && item.priceKind === 'fx' && item.fxRate === null);
+  let missingFx = $derived(item?.valueUsd === null && (item.priceKind === 'fx' || item.priceKind === 'manual') && item.fxRate === null);
   let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
     : position.source === 'romanson' ? quote ? `Romanson sync · Price: ${quote.source}` : 'Romanson sync'
@@ -99,7 +99,7 @@
     {:else if staleAbout === 'amount'}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
       <p>Last balance observation: {dateTime(item.observedAt, data.settings)}.</p>
-    {:else if item.priceKind === 'fx'}
+    {:else if item.priceKind === 'fx' || staleAbout === 'fx'}
       <strong>Exchange rate is out of date</strong>
       <p>Last exchange rate: {dateTime(item.fxObservedAt, data.settings)}.</p>
     {:else}

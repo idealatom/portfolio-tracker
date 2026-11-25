@@ -33,6 +33,17 @@ function compactSnapshot(): Snapshot {
 const header = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note';
 
 describe('JSON transfer', () => {
+  it('keeps a disabled price reminder through JSON backup and CSV import', () => {
+    const data = portfolio();
+    data.positions[0].priceReminder = 'never';
+    const restored = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    expect(restored.issues).toEqual([]);
+    expect(restored.data?.positions[0].priceReminder).toBe('never');
+    const imported = parsePositionCsv(positionsToCsv(data), data);
+    expect(imported.issues).toEqual([]);
+    expect(imported.positions[0].priceReminder).toBe('never');
+  });
+
   it('round-trips clock preferences and still accepts backups without them', () => {
     const data = portfolio();
     data.settings.timeFormat = '12h';

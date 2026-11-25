@@ -197,13 +197,21 @@ describe('portfolio valuation', () => {
     expect(reconciliationTolerance('100', '3.5')).toBe('3.5');
   });
 
-  it('asks for a weekly check of hand-entered values but a quarterly one for private investments', () => {
+  it('uses the asset default unless the manual position sets a different reminder', () => {
     const entered = '2026-09-01T00:00:00Z';
-    const manual: Position = { ...position, instrumentId: null, assetType: 'other', quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '100', observedAt: entered, priceObservedAt: entered };
-    const result = evaluatePortfolio(state([manual, { ...manual, id: 'private', assetType: 'private' }]), now);
-    expect(result.items.find(item => item.positionId === 'p')?.stale).toBe(true);
-    expect(result.items.find(item => item.positionId === 'private')?.stale).toBe(false);
-    expect(evaluatePortfolio(state([{ ...manual, assetType: 'private' }]), '2026-12-01T00:00:00Z').items[0].stale).toBe(true);
+    const manual: Position = { ...position, instrumentId: null, quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '100', observedAt: entered, priceObservedAt: entered };
+    const data = state([
+      manual,
+      { ...manual, id: 'private', assetType: 'private' },
+      { ...manual, id: 'property', assetType: 'other' },
+      { ...manual, id: 'monthly', assetType: 'other', priceReminder: 'monthly' },
+      { ...manual, id: 'fixed', assetType: 'other', priceReminder: 'never', currency: 'EUR', stale: true },
+    ]);
+    data.quotes = [fx('EUR', '1.1')];
+    const stalePositions = (at: string) => evaluatePortfolio(data, at).items.filter(item => item.stale).map(item => item.positionId);
+    expect(stalePositions(now)).toEqual(['p', 'monthly']);
+    expect(stalePositions('2026-12-01T00:00:00Z')).toEqual(['p', 'private', 'property', 'monthly', 'fixed']);
+    expect(evaluatePortfolio(data, '2026-12-01T00:00:00Z').items.find(item => item.positionId === 'fixed')).toMatchObject({ valueUsd: '110', staleFxOnly: true });
   });
 
   it('marks carried automatic values stale while allowing a weekend last close', () => {

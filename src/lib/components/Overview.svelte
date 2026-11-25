@@ -52,9 +52,9 @@
     const entries = [];
     let total = 0, stalePrices = 0;
     for (const item of valuation.items) {
-      if (!needsAttention(item)) continue;
-      total++;
       const position = item.positionId ? positions.get(item.positionId) : undefined;
+      if (!needsAttention(item, position)) continue;
+      total++;
       const account = accounts.get(item.accountId);
       const subject = staleSubject(item, position);
       if (account?.source === 'debank' && subject === 'amount') {
@@ -111,7 +111,7 @@
         {#each attention.entries as { item, position, account } (item.key)}
           <li>
             <div><strong>{position ? positionName(position) : account?.name ?? item.name}</strong><small>{position && account ? `${account.name} · ` : ''}{attentionReason(item, position)}</small></div>
-            {#if position}<button class="button secondary small" onclick={() => onselect(position)}>{position.source === 'manual' && item.valueUsd !== null ? 'Review balance' : 'Review valuation'}</button>
+            {#if position}<button class="button secondary small" onclick={() => onselect(position)}>{position.source === 'manual' && item.valueUsd !== null && !item.staleFxOnly ? 'Review balance' : 'Review valuation'}</button>
             {:else if account}<button class="button secondary small" onclick={() => oneditaccount(account)}>Review account value</button>{/if}
           </li>
         {/each}
