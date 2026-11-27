@@ -4,6 +4,7 @@
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
   import { compactMoney, estimateMoney } from './display';
+  import RollingNumber from './RollingNumber.svelte';
   let { groups, label, children, variant = 'donut', colors = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `var(--chart-${index})`), colorByKey, onselect }: {
     groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[];
     /** Fixed colours for known keys, so a meaning keeps its colour whatever the value order. */
@@ -67,7 +68,7 @@
 {/if}
 <div class="allocation-list">{#each segments as segment (segment.group.key)}
   {@const { group, color } = segment}
-  <Tooltip.Root><Tooltip.Trigger class={onselect ? 'allocation-row selectable' : 'allocation-row'} onclick={() => onselect?.(group)}><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}>{estimateMoney(group.valueUsd, group)}{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
+  <Tooltip.Root><Tooltip.Trigger class={onselect ? 'allocation-row selectable' : 'allocation-row'} onclick={() => onselect?.(group)}><span class="allocation-name"><span class="allocation-square" style:background={color}></span>{#if children}{@render children(group)}{:else}<span>{group.label}</span>{/if}</span><strong class:negative={new Decimal(group.valueUsd).lt(0)}><RollingNumber text={estimateMoney(group.valueUsd, group)} value={group.valueUsd} />{#if group.missingCount}<small>{group.missingCount} unvalued</small>{/if}</strong><span>{segment.percent}</span></Tooltip.Trigger>{@render tooltip(segment)}</Tooltip.Root>
 {/each}</div>
 </Tooltip.Provider>
 

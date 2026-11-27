@@ -5,6 +5,7 @@
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
   import { combineStockGroups, compactMoney, dateTime, estimateMoney, overviewMoney, signedMoney, startOfYear } from './display';
   import { theme } from '#lib/client/theme.svelte.ts';
+  import RollingNumber from './RollingNumber.svelte';
   let { snapshots, settings, positionId, accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
     /**
      * History at hand before `onrange` answers: all of it in the demo, none in the app. A new list means the portfolio
@@ -205,10 +206,10 @@
   <div class="chart-head">
     <div class="chart-headline">
       {#if scope}
-        <div class="chart-value-row">{#if headline}<div class="chart-value">{displayValue(headline.valueUsd, headline)}</div>{/if}{@render scope()}</div>
+        <div class="chart-value-row">{#if headline}<div class="chart-value"><RollingNumber text={displayValue(headline.valueUsd, headline)} value={headline.valueUsd} /></div>{/if}{@render scope()}</div>
       {:else}
         <span class="eyebrow">{title}</span>
-        {#if headline}<div class="chart-value">{displayValue(headline.valueUsd, headline)}</div>{/if}
+        {#if headline}<div class="chart-value"><RollingNumber text={displayValue(headline.valueUsd, headline)} value={headline.valueUsd} /></div>{/if}
       {/if}
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}

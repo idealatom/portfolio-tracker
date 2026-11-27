@@ -66,6 +66,24 @@ export function shortPrice(value: string | null, currency = 'USD') {
   return currency === 'USD' ? `${sign}$${amount}` : `${sign}${amount} ${currency}`;
 }
 
+/** A run of a figure's new text; `old` marks a digit that changed and holds the character it replaces ('' when there was none). */
+export interface RollingPart { text: string; old?: string }
+
+/** The new text of a figure in runs, aligned at the right with the old text so that units line up with units. */
+export function rollingParts(before: string, after: string): RollingPart[] {
+  const parts: RollingPart[] = [];
+  const shift = before.length - after.length;
+  for (let index = 0; index < after.length; index++) {
+    const char = after[index];
+    const old = before[index + shift] ?? '';
+    const last = parts.at(-1);
+    if (char !== old && /\d/.test(char)) parts.push({ text: char, old });
+    else if (last && last.old === undefined) last.text += char;
+    else parts.push({ text: char });
+  }
+  return parts;
+}
+
 /**
  * How a position moved over a period. `price` compares the USD price of one unit, so deposits and withdrawals do not
  * count; `value` compares the whole holding and is used only when the position has no amount (a manual total, a DeFi net position).
