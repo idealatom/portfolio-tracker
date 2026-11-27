@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openAssetFilters } from './filters';
+import { checkAssetSort, sortAssets } from './sort';
 import { chooseAccountAction } from './account-actions';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
@@ -112,7 +113,7 @@ test('sorts values numerically, toggles groups and hides dust without hiding deb
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
   await expect(names).toHaveText(['Zeta largest', 'Gamma medium', 'Beta one dollar', 'Alpha dust', 'Debt', 'Unknown value']);
   await expect(page.locator('.asset-group, .mobile-asset-group')).toHaveCount(0);
-  await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
+  await sortAssets(page, 'Value (USD)');
   await expect(names).toHaveText(['Debt', 'Alpha dust', 'Beta one dollar', 'Gamma medium', 'Zeta largest', 'Unknown value']);
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
@@ -268,7 +269,7 @@ test('orders groups by visible net value and recomputes totals after filtering',
   await expect(groups.nth(0).locator('.number')).toHaveText('$119 · 1 unvalued');
   await expect(groups.nth(0)).toContainText('1 unvalued');
   await expect(groups.nth(1).locator('.number')).toHaveText('$1');
-  await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
+  await sortAssets(page, 'Value (USD)');
   await expect(groups.nth(0)).toContainText('A small wallet');
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
@@ -341,7 +342,7 @@ test('sorts amount and USD unit price numerically with unavailable values last',
   });
   await page.reload();
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
-  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
+  const sort = (name: string) => sortAssets(page, name);
   await sort('Amount');
   await expect(names).toHaveText(['FX deposit', 'Imported token', 'Quoted equity', 'Tiny price', 'Unknown value']);
   await sort('Amount');
@@ -657,7 +658,7 @@ test('sorts by asset name, account and share as well as by figures', async ({ pa
   });
   await page.reload();
   const names = page.locator('.asset-name-button:visible strong, .mobile-asset:visible .mobile-asset-name strong');
-  const sort = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).click();
+  const sort = (name: string) => sortAssets(page, name);
   // Names sort A to Z first, then reverse.
   await sort('Asset');
   await expect(names).toHaveText(['Alpha dust', 'Beta one dollar', 'Debt', 'Gamma medium', 'Unknown value', 'Zeta largest']);
@@ -684,7 +685,7 @@ test('hides columns from the table settings, keeps the choice and marks an outda
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
   await page.reload();
-  const visible = (name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const columnSorts = (name: string, count: number) => checkAssetSort(page, name, sort => expect(sort).toHaveCount(count));
   // An outdated price shows as a clock beside the price, not as text under the value.
   const marker = page.getByRole('button', { name: /^Price outdated\. Last price/ }).filter({ visible: true });
   await expect(marker).toHaveCount(1);
@@ -700,18 +701,18 @@ test('hides columns from the table settings, keeps the choice and marks an outda
   await page.getByLabel('Price', { exact: true }).uncheck();
   await page.getByLabel('Share', { exact: true }).uncheck();
   await page.keyboard.press('Escape');
-  await expect(visible('Price (USD)')).toHaveCount(0);
-  await expect(visible('Share')).toHaveCount(0);
+  await columnSorts('Price (USD)', 0);
+  await columnSorts('Share', 0);
   // With the price hidden, the marker moves beside the value.
   await expect(marker.locator('..')).toContainText('$100.00');
 
   // The choice stays after a reload, and one action shows every column again.
   await page.reload();
-  await expect(visible('Price (USD)')).toHaveCount(0);
-  await expect(visible('Amount')).toHaveCount(1);
+  await columnSorts('Price (USD)', 0);
+  await columnSorts('Amount', 1);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Show all columns' }).click();
-  await expect(visible('Price (USD)')).toHaveCount(1);
-  await expect(visible('Share')).toHaveCount(1);
+  await columnSorts('Price (USD)', 1);
+  await columnSorts('Share', 1);
   expect(await page.evaluate(() => localStorage.getItem('portfolio-asset-hidden-columns'))).toBeNull();
 });

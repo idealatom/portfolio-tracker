@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Popover, Tooltip } from 'bits-ui';
+  import { DropdownMenu, Popover, Tooltip } from 'bits-ui';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
@@ -17,7 +17,7 @@
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import RollingNumber from './RollingNumber.svelte';
-  import { allColumns, AssetView, settingLabels, sortLabels, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
+  import { allColumns, AssetView, sortLabels, sortUnits, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
   import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, accountId, onconfirmall, limit }: {
@@ -254,11 +254,23 @@
 {/snippet}
 
 {#snippet columnHeading(column: SortColumn)}
-  {#if compact}{sortLabels[column]}{:else}{@render sortHeading(column)}{/if}
+  {#if compact}{@render sortLabel(column)}{:else}{@render sortHeading(column)}{/if}
 {/snippet}
 
+{#snippet mobileSort()}
+  <DropdownMenu.Root>
+    <DropdownMenu.Trigger class="mobile-sort" aria-label={`Sort by ${sortLabels[sortKey]}, ${sortDescending ? 'descending' : 'ascending'}`}>Sort by <strong>{sortLabels[sortKey]} <span aria-hidden="true">{sortDescending ? '↓' : '↑'}</span></strong><span class="select-chevron" aria-hidden="true"></span></DropdownMenu.Trigger>
+    <!-- No portal: the list also shows in a modal dialog, which makes the rest of the page inert. -->
+    <DropdownMenu.Content class="row-menu" align="start" sideOffset={4}>
+      {#each sortableColumns as column}<DropdownMenu.Item class="row-menu-item" onSelect={() => sortBy(column)}>{@render sortLabel(column)}{#if sortKey === column}<span class="sort-direction" aria-hidden="true">{sortDescending ? '↓' : '↑'}</span>{/if}</DropdownMenu.Item>{/each}
+    </DropdownMenu.Content>
+  </DropdownMenu.Root>
+{/snippet}
+
+{#snippet sortLabel(column: SortColumn)}{sortLabels[column]}{#if sortUnits[column]}<span class="sort-unit">{` (${sortUnits[column]})`}</span>{/if}{/snippet}
+
 {#snippet sortHeading(column: SortColumn)}
-  <button class="table-sort" aria-pressed={sortKey === column} title={sortKey === column ? `Sorted ${sortDescending ? 'descending' : 'ascending'}. Activate to reverse order.` : textSorts.includes(column) ? 'Sort A to Z.' : 'Sort view.descending.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortKey === column} <span aria-hidden="true">{sortDescending ? '↓' : '↑'}</span>{/if}</button>
+  <button class="table-sort" aria-pressed={sortKey === column} title={sortKey === column ? `Sorted ${sortDescending ? 'descending' : 'ascending'}. Activate to reverse order.` : textSorts.includes(column) ? 'Sort A to Z.' : 'Sort descending.'} onclick={() => sortBy(column)}>{@render sortLabel(column)}{#if sortKey === column} <span aria-hidden="true">{sortDescending ? '↓' : '↑'}</span>{/if}</button>
 {/snippet}
 
 <!-- A clock beside an outdated price or synced amount; the tooltip says what is outdated and since when. -->
@@ -277,7 +289,7 @@
     <Popover.Portal><Popover.Content class="table-settings-menu" align="end" sideOffset={6}>
       <fieldset><legend>Columns</legend>
         <label class="check-label"><input type="checkbox" checked disabled />Asset</label>
-        {#each allColumns as column}{#if column !== 'account' || !accountId}<label class="check-label"><input type="checkbox" checked={!view.hiddenColumns.includes(column)} disabled={column === 'valueUsd'} onchange={(event) => view.setColumnShown(column, event.currentTarget.checked)} />{settingLabels[column]}</label>{/if}{/each}
+        {#each allColumns as column}{#if column !== 'account' || !accountId}<label class="check-label"><input type="checkbox" checked={!view.hiddenColumns.includes(column)} disabled={column === 'valueUsd'} onchange={(event) => view.setColumnShown(column, event.currentTarget.checked)} />{sortLabels[column]}</label>{/if}{/each}
       </fieldset>
       {#if view.hiddenColumns.length}<button class="button text small" onclick={() => { for (const column of view.hiddenColumns) view.setColumnShown(column, true); }}>Show all columns</button>{/if}
     </Popover.Content></Popover.Portal>
@@ -378,7 +390,7 @@
       </tr>
       {/if}
     {/each}</tbody></table></div>
-    <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each sortableColumns as column}{@render sortHeading(column)}{/each}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
+    <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{@render mobileSort()}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{view.isCollapsed(row.group.key) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !view.isCollapsed(row.group.key)}
       <!-- The name is the row's button for keyboards and screen readers; the row only widens what a finger can tap, as a table row does. -->
