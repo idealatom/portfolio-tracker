@@ -327,3 +327,20 @@ test('preserves an existing manual stock until automatic pricing is explicitly s
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0])).toMatchObject({ instrumentId: 'yahoo:AAPL', valuationMode: 'market', manualUnitPrice: null });
 });
+
+test('a phone row shows the holding beside the name and the worth on the right, and opens from anywhere on it', async ({ page }) => {
+  test.skip(page.viewportSize()!.width > 680, 'Wider screens list assets in a table.');
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const now = new Date().toISOString();
+    saved.state.positions = [{ id: crypto.randomUUID(), ownerId: saved.state.accounts[0].ownerId, accountId: saved.state.accounts[0].id, instrumentId: 'yahoo:AAPL', name: 'Growing shares', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '10', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1, entryPrice: '80' }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const row = page.locator('.mobile-asset').filter({ hasText: 'Growing shares' });
+  await expect(row.locator('.mobile-asset-name')).toContainText(/10 × \$100/);
+  await expect(row.locator('.number')).toContainText('ROI +25%');
+  await expect(row.locator('.number')).not.toContainText('×');
+  await row.locator('.number').click();
+  await expect(page.getByRole('dialog')).toContainText('Growing shares');
+});
