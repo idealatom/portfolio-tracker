@@ -162,6 +162,43 @@ test('changed account and asset forms ask in the app before dropping a draft, on
   await expect(page.getByLabel('Asset name', { exact: true })).toHaveValue('');
 });
 
+test('a click on the backdrop closes a dialog, and its title and close button stay in view while it scrolls', async ({ page }) => {
+  await page.goto('/accounts');
+  const form = page.getByRole('dialog', { name: 'Add account' });
+  const backdrop = () => page.mouse.click(4, 4);
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  await backdrop();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // A draft asks first, and the question's own backdrop keeps editing.
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  const name = form.getByLabel('Account name', { exact: true });
+  await name.fill('Draft account');
+  await backdrop();
+  const ask = page.getByRole('dialog', { name: 'Discard changes?' });
+  await expect(ask).toBeVisible();
+  await backdrop();
+  await expect(ask).toBeHidden();
+  await expect(name).toHaveValue('Draft account');
+  // Selecting text by dragging out of a field ends on the backdrop and keeps the dialog open.
+  const field = (await name.boundingBox())!;
+  await page.mouse.move(field.x + field.width - 4, field.y + field.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(4, 4, { steps: 4 });
+  await page.mouse.up();
+  await expect(ask).toBeHidden();
+  await expect(form).toBeVisible();
+  // A short window makes the form scroll; the header stays put above the scrolled body.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
+  const body = form.locator('.dialog-body');
+  const close = form.getByRole('button', { name: 'Close dialog', exact: true });
+  const before = (await close.boundingBox())!;
+  await body.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect(await close.boundingBox()).toEqual(before);
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await expect(form.locator('.dialog-heading')).toHaveClass(/\bscrolled\b/);
+});
+
 test('list controls survive navigation and nested dialogs return to their source', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'Context reserve', '100');

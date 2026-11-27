@@ -27,11 +27,18 @@
     const delta = navigation.type === 'popstate' ? navigation.delta : 0;
     leaving = () => { onclose(); if (delta) history.go(delta); else void goto(to.url); };
   });
+  /**
+   * A click on the backdrop closes the dialog. The header and body fill the dialog, so only the backdrop targets it.
+   * The press must start there too: a text selection dragged out of a field ends on the backdrop and must not close.
+   */
+  let pressedBackdrop = false;
+  /** The header draws its divider once the body scrolls under it. */
+  let scrolled = $state(false);
 </script>
 
-<dialog bind:this={dialog} class:wide oncancel={(event) => { event.preventDefault(); close(); }} aria-labelledby={titleId}>
-  <div class="dialog-heading" class:with-actions={!!actions}><h2 id={titleId} class:with-icon={!!icon || !!website}>{#if icon || website}<span class="dialog-icon" aria-hidden="true">{#if icon}{@render icon()}{:else}<EntityIcon {website} label={title} />{/if}</span><span>{title}</span>{:else}{title}{/if}</h2>{#if actions}<div class="dialog-actions">{@render actions()}</div>{/if}<button class="icon-button dialog-close" type="button" onclick={close} aria-label="Close dialog">×</button></div>
-  {@render children(close)}
+<dialog bind:this={dialog} class:wide aria-labelledby={titleId} oncancel={(event) => { event.preventDefault(); close(); }} onpointerdown={(event) => pressedBackdrop = event.target === dialog} onclick={(event) => { if (pressedBackdrop && event.target === dialog) close(); }}>
+  <div class="dialog-heading" class:scrolled class:with-actions={!!actions}><h2 id={titleId} class:with-icon={!!icon || !!website}>{#if icon || website}<span class="dialog-icon" aria-hidden="true">{#if icon}{@render icon()}{:else}<EntityIcon {website} label={title} />{/if}</span><span>{title}</span>{:else}{title}{/if}</h2>{#if actions}<div class="dialog-actions">{@render actions()}</div>{/if}<button class="icon-button dialog-close" type="button" onclick={close} aria-label="Close dialog">×</button></div>
+  <div class="dialog-body" onscroll={(event) => scrolled = event.currentTarget.scrollTop > 0}>{@render children(close)}</div>
   {#if leaving}
     <Modal title={discard.title} onclose={() => leaving = null}>
       {#snippet children(keep)}
