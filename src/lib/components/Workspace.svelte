@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
@@ -145,7 +146,7 @@
           <h1>{active.label}</h1>
           {#if active.id === 'overview' && !starting}
             <div class="inline-actions">
-              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} title="Refresh market prices and exchange rates"><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} {@attach hint('Refresh market prices and exchange rates')}><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
               <button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button>
             </div>
           {:else if active.id === 'assets'}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { onMount } from 'svelte';
   import { canSyncWallet } from '#lib/domain/accounts.ts';
   import type { PortfolioSettings } from '#lib/domain/types.ts';
@@ -95,7 +96,7 @@
       <div><h2>Preferences</h2><p class="muted">{portfolio.demo ? 'Demo mode' : 'This browser is signed in'}</p></div>
       {#if !portfolio.demo}<div class="inline-actions">
         <button class="button secondary small" onclick={() => run(() => portfolio.signOut())}><ActionIcon name="signOut" />Sign out</button>
-        <button class="button secondary small" title="Ends the session in every browser and device" onclick={() => run(() => portfolio.signOut(true))}>Sign out everywhere</button>
+        <button class="button secondary small" {@attach hint('Ends the session in every browser and device')} onclick={() => run(() => portfolio.signOut(true))}>Sign out everywhere</button>
       </div>{/if}
     </div>
     <div class="settings-inline-form">

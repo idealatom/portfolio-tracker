@@ -552,6 +552,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .mobile-asset-group{border-inline-end:0;width:100%;text-align:left}
 @media(max-width:680px){
   input,select,textarea,.select-control input,.asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:16px}
+/* The bubble of `hint` (components/hint.ts): plain-text hints that replace native titles, in the style of the tooltips above. */
+.hint{position:fixed;inset:auto;margin:0;z-index:100;width:max-content;max-width:min(280px,calc(100vw - 16px));overflow:visible;background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-pop);padding:6px 10px;font-size:12px;line-height:1.45;white-space:pre-line;pointer-events:none}
   .form-stack label{font-size:13px}
   .chart-filters>*{min-width:0;flex:1 1 100%}
   .select-toggle{width:40px}

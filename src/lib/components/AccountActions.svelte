@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import type { Account } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import type { AccountRow } from './account-rows.ts';
@@ -16,8 +17,8 @@
   {:else if account.valuationMode === 'account_total' && !account.archived}<button class="button secondary small" disabled={busy} onclick={() => onedit({ ...account, totalObservedAt: new Date().toISOString(), stale: false })}><ActionIcon name="confirm" />Confirm value manually</button>{/if}
   <button class="button secondary small" onclick={() => onedit(account)}><ActionIcon name="edit" />Edit</button>
   <span class="divider" aria-hidden="true"></span>
-  <button class="icon-button archive" disabled={busy} aria-label={account.archived ? 'Restore' : 'Archive'} title={account.archived ? 'Restore to the portfolio' : 'Archive: take out of the portfolio, keep the history'} onclick={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} size={18} /></button>
-  <button class="icon-button danger" aria-label="Delete" title="Delete for good" onclick={() => ondelete(account)}><ActionIcon name="delete" size={18} /></button>
+  <button class="icon-button archive" disabled={busy} aria-label={account.archived ? 'Restore' : 'Archive'} {@attach hint(account.archived ? 'Restore to the portfolio' : 'Archive: take out of the portfolio, keep the history')} onclick={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} size={18} /></button>
+  <button class="icon-button danger" aria-label="Delete" {@attach hint('Delete for good')} onclick={() => ondelete(account)}><ActionIcon name="delete" size={18} /></button>
 </div>
 
 <style>

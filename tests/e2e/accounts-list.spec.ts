@@ -27,8 +27,8 @@ test('account rows use balance observation times and the account card keeps wall
   const walletRow = page.locator('.account-row').filter({ has: page.getByRole('button', { name: wallet.name, exact: true }) });
   await expect(bankRow.locator('time')).toHaveAttribute('datetime', '2026-10-09T08:00:00Z');
   await expect(walletRow.locator('time')).toHaveAttribute('datetime', '2026-10-08T12:00:00Z');
-  await expect(bankRow.locator('time')).toHaveAttribute('title', /Oct 9, 2026.*12:00\s*PM/);
-  await expect(walletRow.locator('time')).toHaveAttribute('title', /Oct 8, 2026.*4:00\s*PM/);
+  await expect(bankRow.locator('time')).toHaveAccessibleDescription(/Oct 9, 2026.*12:00\s*PM/);
+  await expect(walletRow.locator('time')).toHaveAccessibleDescription(/Oct 8, 2026.*4:00\s*PM/);
   // A total entered by hand needs no breakdown into positions, so it raises no warning.
   await expect(walletRow).not.toContainText('Partial breakdown');
   // A wallet's address is in the list, shortened, with a button that copies all of it.

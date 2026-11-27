@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { onMount } from 'svelte';
   import { portfolio, type AgentToken } from '#lib/client/portfolio.svelte.ts';
   import { dateTime, relativeTime } from './display';
@@ -89,8 +90,8 @@
                 <td class="token-name-cell"><strong>{token.name}</strong></td>
                 <td data-label="Token"><span class="monospace">ptk_…{token.hint}</span></td>
                 <td data-label="Access"><span class="status-badge" class:read={token.access === 'read'}>{accessLabels[token.access]}</span></td>
-                <td data-label="Created"><time datetime={token.createdAt} title={dateTime(token.createdAt, settings)}>{relativeTime(token.createdAt)}</time></td>
-                <td data-label="Last used">{#if token.lastUsedAt}<time datetime={token.lastUsedAt} title={dateTime(token.lastUsedAt, settings)}>{relativeTime(token.lastUsedAt)}</time>{:else}<span class="muted">Never</span>{/if}</td>
+                <td data-label="Created"><time datetime={token.createdAt} {@attach hint(dateTime(token.createdAt, settings))}>{relativeTime(token.createdAt)}</time></td>
+                <td data-label="Last used">{#if token.lastUsedAt}<time datetime={token.lastUsedAt} {@attach hint(dateTime(token.lastUsedAt, settings))}>{relativeTime(token.lastUsedAt)}</time>{:else}<span class="muted">Never</span>{/if}</td>
                 <td class="token-actions">
                   <button type="button" class="button secondary small" aria-label={`Revoke ${token.name}`} onclick={() => confirming = token.id}>Revoke</button>
                 </td>

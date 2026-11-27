@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { toasts } from '#lib/client/toasts.svelte.ts';
   import ActionIcon from './ActionIcon.svelte';
   /** Copies a value such as a wallet address and confirms it with a tick and a notice. */
@@ -18,7 +19,7 @@
   }
 </script>
 
-<button type="button" class="copy-button" aria-label={label} title={copied ? 'Copied' : label} onclick={copy}><ActionIcon name={copied ? 'confirm' : 'copy'} {size} /></button>
+<button type="button" class="copy-button" aria-label={label} {@attach hint(copied ? 'Copied' : label)} onclick={copy}><ActionIcon name={copied ? 'confirm' : 'copy'} {size} /></button>
 
 <style>
   .copy-button { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--icon); vertical-align: middle; cursor: pointer; }
