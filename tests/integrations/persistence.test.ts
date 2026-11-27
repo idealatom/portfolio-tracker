@@ -53,6 +53,21 @@ describe('HTTP to real PostgreSQL persistence', () => {
     await expect(database.query('select commit_portfolio($1,$2,$3,$4::jsonb,null,$5)', [preferencesOwner, version, 'invalid-clock', JSON.stringify({ ...read.state, settings: { ...read.state.settings, timeFormat: null } }), 'save_settings'])).rejects.toThrow('INVALID_TIME_FORMAT');
     expect((await (await save({ action: 'read' })).json()).version).toBe(version);
   });
+
+  it('persists the number style and keeps it on saves that leave it out', async () => {
+    const save = (input: Record<string, unknown>) => call(input, preferencesOwner);
+    const initial = await (await save({ action: 'read' })).json();
+    const saved = await save({ action: 'save_settings', settings: { timezone: 'UTC', numberFormat: 'dot_comma', currencyFormat: 'symbol_after' }, expectedVersion: initial.version, idempotencyKey: 'number-style' });
+    expect(saved.status).toBe(200);
+    const state = await saved.json();
+    const timezoneOnly = await save({ action: 'save_settings', settings: { timezone: 'Asia/Tokyo' }, expectedVersion: state.version, idempotencyKey: 'number-style-timezone-only' });
+    expect(timezoneOnly.status).toBe(200);
+    const read = await (await save({ action: 'read' })).json();
+    expect(read.state.settings).toMatchObject({ timezone: 'Asia/Tokyo', numberFormat: 'dot_comma', currencyFormat: 'symbol_after' });
+    const commit = (settings: Record<string, unknown>, key: string) => database.query('select commit_portfolio($1,$2,$3,$4::jsonb,null,$5)', [preferencesOwner, read.version, key, JSON.stringify({ ...read.state, settings: { ...read.state.settings, ...settings } }), 'save_settings']);
+    await expect(commit({ numberFormat: 'bad' }, 'invalid-number-format')).rejects.toThrow('INVALID_NUMBER_FORMAT');
+    await expect(commit({ currencyFormat: null }, 'invalid-currency-format')).rejects.toThrow('INVALID_CURRENCY_FORMAT');
+  });
   it('saves manual state, observes canonical valuation, and replays without duplicated history', async () => {
     const account: Account = { id: accountId, ownerId: owner, name: 'Bank', kind: 'bank', address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: true, stale: false, archived: false, version: 0 };
     const created = await call({ action: 'save_account', account, expectedVersion: 0, idempotencyKey: 'create-account' });

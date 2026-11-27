@@ -292,14 +292,16 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     latestObservedAt: observations.at(-1) ?? null, items };
 }
 
-export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'assetClass' | 'account' | 'instrument' | 'protocol' | 'availability') {
+/** Groups the allocation by a built-in key, or by a key function whose key also serves as the group's label. */
+export function groupValuation(valuation: PortfolioValuation, by: 'category' | 'assetClass' | 'account' | 'instrument' | 'protocol' | 'availability' | ((item: ValuedItem) => string)) {
   const groups = new Map<string, ValuationGroup & { items: ValuedItem[] }>();
   const total = by === 'availability' ? valuation.assetsUsd : valuation.valueUsd;
   for (const item of valuation.items.filter(item => by === 'availability'
     ? item.includedInTotal && item.direction === 'asset' && (item.valueUsd === null || new Decimal(item.valueUsd).gte(0))
     : item.includedInAllocation)) {
     let key: string, label: string;
-    if (by === 'availability') key = label = item.availability ?? 'unknown';
+    if (typeof by === 'function') key = label = by(item);
+    else if (by === 'availability') key = label = item.availability ?? 'unknown';
     else if (by === 'category') key = label = item.category;
     else if (by === 'assetClass') key = label = itemAssetClass(item);
     else if (by === 'account') { key = item.accountId; label = item.accountName; }

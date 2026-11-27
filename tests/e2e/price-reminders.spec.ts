@@ -38,7 +38,7 @@ test('disables reminders for a fixed price without renewing the confirmation', a
   await page.reload();
   await openCar();
   await expect(car.getByText('Is this value still right?')).toHaveCount(0);
-  await expect(car.getByText('4,000.00 EUR')).toBeVisible();
+  await expect(car.getByText('€4,000.00')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('fixed-price-details.png') });
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0])).toMatchObject({
     observedAt: confirmed, priceObservedAt: confirmed, priceReminder: 'never'

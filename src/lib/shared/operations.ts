@@ -1,6 +1,6 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, quoteIndex, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
-import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, CURRENCY_FORMATS, isUuid, NUMBER_FORMATS, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, quoteIndex, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
+import type { Account, Observation, PortfolioData, PortfolioSettings, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
@@ -185,12 +185,16 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       break;
     }
     case 'save_settings': {
-      const settings = payload.settings as { timezone?: string; timeFormat?: '12h' | '24h' };
+      const settings = payload.settings as Partial<Pick<PortfolioSettings, 'timezone' | 'timeFormat' | 'numberFormat' | 'currencyFormat'>>;
       try { if (typeof settings?.timezone !== 'string') throw new Error(); new Intl.DateTimeFormat('en-US', { timeZone: settings.timezone }); }
       catch { throw new RequestError('INVALID_REQUEST', 'Choose a valid IANA time zone.'); }
       if (settings.timeFormat !== undefined && !['12h', '24h'].includes(settings.timeFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid time format.');
+      if (settings.numberFormat !== undefined && !NUMBER_FORMATS.includes(settings.numberFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid number format.');
+      if (settings.currencyFormat !== undefined && !CURRENCY_FORMATS.includes(settings.currencyFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid currency format.');
       state.settings.timezone = settings.timezone!;
       if (settings.timeFormat !== undefined) state.settings.timeFormat = settings.timeFormat;
+      if (settings.numberFormat !== undefined) state.settings.numberFormat = settings.numberFormat;
+      if (settings.currencyFormat !== undefined) state.settings.currencyFormat = settings.currencyFormat;
       break;
     }
     default: throw new RequestError('INVALID_REQUEST', 'Unknown operation.');

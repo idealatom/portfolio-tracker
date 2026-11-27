@@ -1,4 +1,5 @@
 import type { BitcoinFormat, BitcoinScanMode } from './bitcoin.ts';
+import type { CurrencyFormat, NumberFormat } from './decimal.ts';
 
 export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
@@ -20,6 +21,8 @@ export interface Account {
   id: string;
   ownerId: string;
   name: string;
+  /** A country code or "decentralized"; unset, the account kind decides (see `jurisdictionKey`). */
+  jurisdiction?: string;
   websiteUrl?: string | null;
   kind: AccountKind;
   address: string | null;
@@ -63,6 +66,8 @@ export interface Position {
   privateInstrument?: Instrument;
   iconUrl?: string | null;
   protocolIconUrl?: string | null;
+  /** Overrides the account's jurisdiction for this position. */
+  jurisdiction?: string;
   /** Website whose favicon replaces the automatic icon of a manual position. */
   websiteUrl?: string | null;
   name: string;
@@ -202,6 +207,8 @@ export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
 export interface PortfolioSettings {
   timezone: string;
   timeFormat?: '12h' | '24h';
+  numberFormat?: NumberFormat;
+  currencyFormat?: CurrencyFormat;
   observationStartedAt: string | null;
 }
 

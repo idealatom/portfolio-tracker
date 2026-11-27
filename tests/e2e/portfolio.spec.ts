@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { createSnapshot } from '../../src/lib/domain/history.ts';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 import { openAssetFilters } from './filters';
+import { checkAccountAction, chooseAccountAction } from './account-actions';
 
 const errors = new WeakMap<Page, string[]>();
 test.beforeEach(({ page }) => {
@@ -57,6 +58,63 @@ async function addCash(page: Page, name: string, amount: string, currency = 'USD
   await expect(dialog).toBeHidden();
   await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible();
 }
+
+test('a position inherits its account jurisdiction until it is overridden', async ({ page }, testInfo) => {
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  const accountDialog = page.getByRole('dialog', { name: 'Add account' });
+  await accountDialog.getByLabel('Account name').fill('Household');
+  const jurisdiction = accountDialog.getByRole('combobox', { name: 'Jurisdiction', exact: true });
+  await expect(jurisdiction).toHaveValue('Unspecified');
+  await jurisdiction.fill('France');
+  await page.getByRole('option', { name: 'France', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('account-jurisdiction.png') });
+  await accountDialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(accountDialog).toBeHidden();
+  await addCash(page, 'Reserve', '100', 'USD', 'Household');
+  const reserve = page.getByText('Reserve', { exact: true }).filter({ visible: true });
+  // Inherited from the account before any override.
+  await page.goto('/assets?jurisdiction=FR');
+  await expect(reserve).toBeVisible();
+  await reserve.click();
+  await page.getByRole('button', { name: 'Edit position' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit asset' });
+  const positionJurisdiction = editor.getByRole('combobox', { name: 'Jurisdiction', exact: true });
+  await expect(positionJurisdiction).toHaveValue('From account · France');
+  await positionJurisdiction.fill('Cyprus');
+  await page.getByRole('option', { name: 'Cyprus', exact: true }).click();
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editor).toBeHidden();
+  await page.goto('/assets?jurisdiction=FR');
+  await expect(page.getByRole('heading', { name: 'No matching assets' })).toBeVisible();
+  await expect(reserve).toHaveCount(0);
+  await page.goto('/assets?jurisdiction=CY');
+  await expect(reserve).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('asset-jurisdiction.png') });
+  await page.goto('/');
+  const panel = page.locator('.allocation-panel').filter({ has: page.getByRole('heading', { name: 'By jurisdiction' }) });
+  await expect(panel.getByText('Cyprus', { exact: true })).toBeVisible();
+  await expect(panel.locator('.fi-cy')).toBeVisible();
+});
+
+test('starts a custom crypto asset from a single class filter with a valid identity', async ({ page }) => {
+  await addAccount(page);
+  await page.goto('/assets?class=crypto');
+  await page.getByRole('button', { name: 'Add asset', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add asset' });
+  await expect(dialog.getByRole('radio', { name: 'Crypto', exact: true })).toBeChecked();
+  await dialog.getByRole('combobox', { name: 'Coin', exact: true }).fill('Other token');
+  await page.getByRole('option', { name: 'Other token — enter details' }).click();
+  await expect(dialog.getByRole('combobox', { name: 'Instrument identity' })).toHaveValue('Crypto provider ID');
+  await dialog.getByLabel('Asset name').fill('Custom crypto');
+  await dialog.getByLabel('Symbol').fill('XYZ');
+  await dialog.getByLabel('Exact CoinGecko ID').fill('test-token');
+  await dialog.getByLabel('Quantity').fill('2');
+  await dialog.getByLabel('Unit price (USD)').fill('3');
+  await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: /^Custom crypto/ }).filter({ visible: true })).toBeVisible();
+});
 
 test('metadata edits preserve balance freshness while amount changes and explicit confirmation update it', async ({ page }) => {
   await addAccount(page);
@@ -160,6 +218,43 @@ test('changed account and asset forms ask in the app before dropping a draft, on
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Add asset', exact: false }).first().click();
   await expect(page.getByLabel('Asset name', { exact: true })).toHaveValue('');
+});
+
+test('a click on the backdrop closes a dialog, and its title and close button stay in view while it scrolls', async ({ page }) => {
+  await page.goto('/accounts');
+  const form = page.getByRole('dialog', { name: 'Add account' });
+  const backdrop = () => page.mouse.click(4, 4);
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  await backdrop();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // A draft asks first, and the question's own backdrop keeps editing.
+  await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
+  const name = form.getByLabel('Account name', { exact: true });
+  await name.fill('Draft account');
+  await backdrop();
+  const ask = page.getByRole('dialog', { name: 'Discard changes?' });
+  await expect(ask).toBeVisible();
+  await backdrop();
+  await expect(ask).toBeHidden();
+  await expect(name).toHaveValue('Draft account');
+  // Selecting text by dragging out of a field ends on the backdrop and keeps the dialog open.
+  const field = (await name.boundingBox())!;
+  await page.mouse.move(field.x + field.width - 4, field.y + field.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(4, 4, { steps: 4 });
+  await page.mouse.up();
+  await expect(ask).toBeHidden();
+  await expect(form).toBeVisible();
+  // A short window makes the form scroll; the header stays put above the scrolled body.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
+  const body = form.locator('.dialog-body');
+  const close = form.getByRole('button', { name: 'Close dialog', exact: true });
+  const before = (await close.boundingBox())!;
+  await body.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect(await close.boundingBox()).toEqual(before);
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await expect(form.locator('.dialog-heading')).toHaveClass(/\bscrolled\b/);
 });
 
 test('list controls survive navigation and nested dialogs return to their source', async ({ page }) => {
@@ -329,7 +424,7 @@ test('keeps Overview actions compact, reports short history and opens the wallet
   // The wallet's card opens over the overview, with its sync at hand.
   await review.getByRole('button', { name: 'Open wallet' }).click();
   const card = page.getByRole('dialog', { name: 'Demo wallet' });
-  await expect(card.getByRole('button', { name: 'Sync DeBank', exact: true })).toBeVisible();
+  await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeVisible());
   await expect(page).toHaveURL(/\/$/);
   await page.keyboard.press('Escape');
   // An older link to the wallet's sync opens the card once and leaves a clean address.
@@ -385,13 +480,13 @@ test('the old History page opens the overview, whose chart can show one account'
   await page.goto('/history');
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('link', { name: 'History' })).toHaveCount(0);
-  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await expect(page.locator('.chart-value')).toHaveText('$350');
   await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Second bank', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$50.00');
+  await expect(page.locator('.chart-value')).toHaveText('$50');
   await expect(page.locator('.chart-empty')).toHaveCount(0);
   await page.getByRole('button', { name: 'Reset chart scope', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$350.00');
+  await expect(page.locator('.chart-value')).toHaveText('$350');
 });
 
 test('manual balance is saved, survives reload, and appears in immutable history', async ({ page }, testInfo) => {
@@ -400,6 +495,7 @@ test('manual balance is saved, survives reload, and appears in immutable history
   await page.goto('/');
   await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
   await page.reload();
+  await expect(page.locator('.chart-value')).toHaveText('$1,235');
   await expect(page.getByText('$1,234.56', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview.png'), fullPage: true });
   expect(await savedValues(page)).toContain(1234.56);
@@ -567,13 +663,13 @@ test('archiving and restoring an account changes only the current composition', 
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Everyday bank', exact: true })).toHaveCount(0);
   await page.goto('/');
-  await expect(page.getByText('$0.00', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('.chart-value')).toHaveText('$0');
   await page.goto('/accounts');
   await page.getByLabel('Show archived accounts').check();
   await page.getByRole('button', { name: 'Everyday bank', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Everyday bank' });
-  await card.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(card.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
+  await chooseAccountAction(card, 'Restore');
+  await checkAccountAction(card, 'Archive', action => expect(action).toBeVisible());
   await page.keyboard.press('Escape');
   await page.goto('/');
   await expect(page.getByText('$500.00', { exact: true }).first()).toBeVisible();

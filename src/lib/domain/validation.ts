@@ -1,3 +1,4 @@
+import { isJurisdiction } from './jurisdictions.ts';
 import { bitcoinAccountKey, BITCOIN_FORMATS } from './bitcoin.ts';
 import type { Account, Instrument, PortfolioData, Position, ValidationIssue } from './types.ts';
 import { ACCOUNT_KINDS, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
@@ -82,6 +83,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
     || !/^[1-9][0-9]{0,15}$/.test(account.binanceUid))) add('binanceUid', 'Invalid Binance account UID');
   if (account.romansonLogin !== undefined && (account.source !== 'romanson' || typeof account.romansonLogin !== 'string'
     || !account.romansonLogin.trim() || account.romansonLogin.length > 128)) add('romansonLogin', 'Invalid Romanson login');
+  if (account.jurisdiction !== undefined && !isJurisdiction(account.jurisdiction)) add('jurisdiction', 'Use a two-letter country code or "decentralized"');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
@@ -174,6 +176,7 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (position.chainId && instrument.chainId && position.chainId !== instrument.chainId) add('chainId', 'Position chain must match the instrument');
   } else if (position.kind === 'standard' && (position.assetType === 'crypto' || ['equity', 'fund'].includes(position.assetType) && position.entryPrice === undefined)) add('instrumentId', 'Enter an exact instrument identity');
   if (position.valuationMode === 'market' && !(position.entryPrice !== undefined && !position.instrumentId) && (!position.instrumentId || !instrument?.provider || !instrument.providerId)) add('instrumentId', 'Market valuation requires a verified provider instrument');
+  if (position.jurisdiction !== undefined && !isJurisdiction(position.jurisdiction)) add('jurisdiction', 'Use a two-letter country code or "decentralized"');
   if (position.websiteUrl != null && !isWebsiteUrl(position.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (position.breakdown) for (const [key, value] of Object.entries(position.breakdown)) if (value !== null && !isDecimal(value)) add(`breakdown.${key}`, 'Breakdown values must be nonnegative decimals');
   if (!Number.isInteger(position.version) || position.version < 0) add('version', 'Invalid record version');

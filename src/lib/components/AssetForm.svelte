@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, confirmationDays, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, confirmationDays, Decimal, evaluatePosition, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
   import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
+  import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
-  import { assetCategory, checkedAt, englishValidation, localDay } from './display';
+  import { assetCategory, checkedAt, englishValidation, formatMoney, localDay } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
+  import JurisdictionField from './JurisdictionField.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
-  let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
-  const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
+  let { position, accountId, initialType, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; initialType?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  const initial = untrack(() => ({ position, ownerId, type: initialType, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : newPosition({ id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, name: '', quantity: '', observedAt: new Date().toISOString(), version: 0 }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
@@ -28,17 +30,6 @@
   let quoteUnitFactor = $state(initial.position?.privateInstrument?.quoteUnitFactor ?? '1');
   let identityKey = $derived(JSON.stringify([draft.instrumentId, privateIdentity, symbol, exchange, contract, providerId, quoteUnitFactor, draft.chainId]));
   let observationFields = $derived(JSON.stringify([draft.quantity, draft.manualUnitPrice, draft.manualTotalValue, draft.currency, draft.valuationMode, draft.assetType, draft.direction, draft.valuationMode === 'market' && !draft.instrumentId ? draft.entryPrice : null, identityKey]));
-  const initialObservation = untrack(() => observationFields);
-  const initialIdentity = untrack(() => identityKey);
-  let previousObservation = initialObservation;
-  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, unlock, availability, identityKey]));
-  $effect(() => { dirty = JSON.stringify([draft, checkedOn, unlock, availability, identityKey]) !== initialFields; });
-  $effect(() => {
-    if (observationFields !== previousObservation) {
-      previousObservation = observationFields;
-      checkedOn = localDay();
-    }
-  });
   const breakdownFields = [{ key: 'supplyUsd', label: 'Supply' }, { key: 'debtUsd', label: 'Debt' }, { key: 'rewardsUsd', label: 'Rewards' }] as const;
   const typeOptions = [
     { value: 'cash', label: 'Cash' }, { value: 'deposits', label: 'Deposit' }, { value: 'equity', label: 'Stocks' }, { value: 'crypto', label: 'Crypto' },
@@ -161,6 +152,20 @@
     if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
   }
+
+  untrack(() => { if (!initial.position && initial.type) setType(initial.type); });
+
+  const initialObservation = untrack(() => observationFields);
+  const initialIdentity = untrack(() => identityKey);
+  let previousObservation = initialObservation;
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, unlock, availability, identityKey]));
+  $effect(() => { dirty = JSON.stringify([draft, checkedOn, unlock, availability, identityKey]) !== initialFields; });
+  $effect(() => {
+    if (observationFields !== previousObservation) {
+      previousObservation = observationFields;
+      checkedOn = localDay();
+    }
+  });
 
   function fallbackName() {
     if (cash) return `${draft.currency.toUpperCase().trim()} ${draft.kind === 'bank_deposit' ? 'deposit' : 'cash'}`;
@@ -310,6 +315,7 @@
     </label>
   {/if}
 
+  <JurisdictionField bind:value={draft.jurisdiction} fallback={jurisdictionKey(undefined, data.accounts.find(account => account.id === draft.accountId))} from="account" />
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
   <details class="form-details more-options" bind:open={moreOpen}>

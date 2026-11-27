@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { onMount } from 'svelte';
   import type { PortfolioSettings } from '#lib/domain/types.ts';
   import { dateTime, relativeTime } from './display';
@@ -9,4 +10,4 @@
   let relative = $derived(relativeTime(value, now).replace(/^./, (first) => first.toUpperCase()));
 </script>
 
-<time datetime={value} title={dateTime(value, settings)}>{relative}</time>
+<time datetime={value} {@attach hint(dateTime(value, settings))}>{relative}</time>

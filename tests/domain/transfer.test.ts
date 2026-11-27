@@ -44,6 +44,25 @@ describe('JSON transfer', () => {
     expect(imported.positions[0].priceReminder).toBe('never');
   });
 
+  it('keeps account and position jurisdictions in backups and a position’s own jurisdiction in CSV', () => {
+    const data = portfolio();
+    data.accounts[0].jurisdiction = 'FR';
+    data.positions[0].jurisdiction = 'PT';
+    const restored = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
+    expect(restored.issues).toEqual([]);
+    expect(restored.data?.accounts[0].jurisdiction).toBe('FR');
+    expect(restored.data?.positions[0].jurisdiction).toBe('PT');
+    const csv = parsePositionCsv(positionsToCsv(data), data);
+    expect(csv.issues).toEqual([]);
+    expect(csv.positions[0].jurisdiction).toBe('PT');
+    data.positions[0].jurisdiction = 'decentralized';
+    expect(parsePositionCsv(positionsToCsv(data), data).positions[0].jurisdiction).toBe('decentralized');
+    for (const invalid of ['XX', 'unspecified', null]) {
+      (data.positions[0] as { jurisdiction?: unknown }).jurisdiction = invalid;
+      expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).issues.some(issue => issue.path.endsWith('jurisdiction'))).toBe(true);
+    }
+  });
+
   it('round-trips clock preferences and still accepts backups without them', () => {
     const data = portfolio();
     data.settings.timeFormat = '12h';
@@ -51,6 +70,14 @@ describe('JSON transfer', () => {
     expect(validateImport(backup()).issues).toEqual([]);
     const invalid = { ...backup(), settings: { ...data.settings, timeFormat: 'bad' } };
     expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.timeFormat', message: 'Invalid timeFormat.' });
+  });
+
+  it('round-trips the number style', () => {
+    const data = portfolio();
+    Object.assign(data.settings, { numberFormat: 'apostrophe_dot', currencyFormat: 'code_before' });
+    expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).data?.settings).toMatchObject({ numberFormat: 'apostrophe_dot', currencyFormat: 'code_before' });
+    const invalid = { ...backup(), settings: { ...data.settings, currencyFormat: 'bad' } };
+    expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.currencyFormat', message: 'Invalid currencyFormat.' });
   });
   it('restores a backup from when syncs could pause, with the wallet syncing again', () => {
     const data = portfolio();
@@ -368,6 +395,19 @@ describe('JSON transfer', () => {
 });
 
 describe('CSV positions', () => {
+  it.each([
+    { value: 'cy', jurisdiction: 'CY' },
+    { value: ' Decentralized ', jurisdiction: 'decentralized' },
+    { value: '', jurisdiction: undefined }
+  ])('reads the jurisdiction column "$value" in any letter case', ({ value, jurisdiction }) => {
+    const data = portfolio();
+    const csv = `${header},jurisdiction\nMain,broker,equity,instrument,EXAMPLE,NYSE,USD,2,manual_price,10,,asset,,,,${now},,"${value}"`;
+    const result = parsePositionCsv(csv, data);
+    expect(result.issues).toEqual([]);
+    expect(result.positions[0].jurisdiction).toBe(jurisdiction);
+    expect('jurisdiction' in result.positions[0]).toBe(jurisdiction !== undefined);
+  });
+
   it('round-trips quoted multiline text and warns about potential duplicates', () => {
     const data = portfolio();
     data.positions[0].note = 'A, "quoted"\nnote';

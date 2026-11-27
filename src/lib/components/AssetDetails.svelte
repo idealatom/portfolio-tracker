@@ -1,15 +1,17 @@
 <script lang="ts">
+  import { hint } from './hint';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { Decimal, evaluatePosition, formatMoney, formatQuantity, quoteIndex } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, quoteIndex } from '#lib/domain/index.ts';
   import ActionIcon from './ActionIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import Modal from './Modal.svelte';
   import AccountName from './AccountName.svelte';
   import ExactNumber from './ExactNumber.svelte';
+  import RollingNumber from './RollingNumber.svelte';
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
+  import { dateTime, formatMoney, formatQuantity, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
     position: Position;
     data: PortfolioData;
@@ -64,7 +66,7 @@
     {#snippet footer()}
       <dl class="kpi-strip asset-facts">
         {#if account}
-          <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} title="Open account" onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
+          <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} {@attach hint('Open account')} onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
         {/if}
         {#if quantity !== null}<div><dt>{position.source === 'romanson' ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
         {#if position.valuationMode === 'fx'}
@@ -114,12 +116,12 @@
     <section class="asset-card" aria-labelledby="investment-heading">
       <h3 id="investment-heading">Investment</h3>
       <dl class="ledger">
-        <div><dt>{profitFeePercent || feePercent ? 'Value before commissions' : 'Current value'}</dt><dd>{money(investment.grossValue)}</dd></div>
-        {#if profitFeePercent}<div><dt>Profit commission <small>{position.profitFeePercent}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
-        {#if feePercent}<div><dt>General commission <small>{position.feePercent}% of invested</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
-        {#if profitFeePercent || feePercent}<div class="subtotal"><dt>Net proceeds</dt><dd>{money(investment.netValue)}</dd></div>{/if}
+        <div><dt>{profitFeePercent || feePercent ? 'Value before commissions' : 'Current value'}</dt><dd><RollingNumber text={money(investment.grossValue)} value={investment.grossValue} /></dd></div>
+        {#if profitFeePercent}<div><dt>Profit commission <small>{formatQuantity(position.profitFeePercent!)}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
+        {#if feePercent}<div><dt>General commission <small>{formatQuantity(position.feePercent!)}% of invested</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
+        {#if profitFeePercent || feePercent}<div class="subtotal"><dt>Net proceeds</dt><dd><RollingNumber text={money(investment.netValue)} value={investment.netValue} /></dd></div>{/if}
         <div><dt>Invested {#if quantity !== null}<small><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{:else}<small>{shortPrice(position.entryPrice, position.currency)} entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
-        <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}>{profit?.gt(0) ? '+' : ''}{money(investment.profit)}{#if roi !== null}<span class="roi" title="Net profit divided by invested capital, after exit commissions">{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>
+        <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}><span><RollingNumber text={`${profit?.gt(0) ? '+' : ''}${money(investment.profit)}`} value={investment.profit} /></span>{#if roi !== null}<span class="roi" {@attach hint('Net profit divided by invested capital, after exit commissions')}>{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>
       </dl>
     </section>
   {/if}
@@ -129,9 +131,9 @@
       <p class="card-lead">{chain?.name ?? position.chainId ?? 'Network not specified'}{position.pool ? ` · ${position.pool}` : ''}</p>
       {#if position.breakdown}
         <dl class="ledger">
-          <div><dt>Supply</dt><dd>{estimateMoney(position.breakdown.supplyUsd, item)}</dd></div>
-          <div><dt>Debt</dt><dd>{estimateMoney(position.breakdown.debtUsd, item)}</dd></div>
-          <div><dt>Rewards</dt><dd>{estimateMoney(position.breakdown.rewardsUsd, item)}</dd></div>
+          <div><dt>Supply</dt><dd><RollingNumber text={estimateMoney(position.breakdown.supplyUsd, item)} value={position.breakdown.supplyUsd} /></dd></div>
+          <div><dt>Debt</dt><dd><RollingNumber text={estimateMoney(position.breakdown.debtUsd, item)} value={position.breakdown.debtUsd} /></dd></div>
+          <div><dt>Rewards</dt><dd><RollingNumber text={estimateMoney(position.breakdown.rewardsUsd, item)} value={position.breakdown.rewardsUsd} /></dd></div>
         </dl>
       {/if}
     </section>

@@ -84,6 +84,14 @@ test('shows per-position ROI in the asset list and updates it without changing t
   for (const [name, roi] of [['Growing shares', 'ROI +25%'], ['Declining shares', 'ROI -20%'], ['Shares with fees', 'ROI +15%'], ['Unchanged shares', 'ROI 0%'], ['Missing cost FX', 'ROI —'], ['Native currency return', 'ROI +25%']]) await expect(row(name).getByText(roi, { exact: true })).toBeVisible();
   await expect(row('Shares without entry').getByText(/^ROI /)).toHaveCount(0);
   await expect(row('Shares with fees').getByText('Locked', { exact: true })).toBeVisible();
+  // Hovering the ROI shows the profit in money right away, in the app's own hint rather than a native title.
+  const roi = row('Growing shares').getByText('ROI +25%', { exact: true });
+  await roi.hover();
+  await expect(page.locator('.hint')).toBeVisible();
+  await expect(page.locator('.hint')).toHaveText(/^Net profit \+\S+ on \S+ invested/);
+  await expect(roi).toHaveAccessibleDescription(/^Net profit/);
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.hint')).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath('asset-roi.png'), fullPage: true });
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
@@ -262,7 +270,7 @@ test('searches by company, loads a quote, converts display currency and saves a 
   await dialog.getByText('More options', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Currency', exact: true }).fill('EUR');
   await page.getByRole('option', { name: /^EUR ·/ }).click();
-  await expect(dialog.getByText('Price: 80.00 EUR', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Price: €80.00', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('add-stock.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -326,4 +334,21 @@ test('preserves an existing manual stock until automatic pricing is explicitly s
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0])).toMatchObject({ instrumentId: 'yahoo:AAPL', valuationMode: 'market', manualUnitPrice: null });
+});
+
+test('a phone row shows the holding beside the name and the worth on the right, and opens from anywhere on it', async ({ page }) => {
+  test.skip(page.viewportSize()!.width > 680, 'Wider screens list assets in a table.');
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const now = new Date().toISOString();
+    saved.state.positions = [{ id: crypto.randomUUID(), ownerId: saved.state.accounts[0].ownerId, accountId: saved.state.accounts[0].id, instrumentId: 'yahoo:AAPL', name: 'Growing shares', assetType: 'equity', kind: 'standard', direction: 'asset', quantity: '10', valuationMode: 'market', currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: now, priceObservedAt: now, observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1, entryPrice: '80' }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const row = page.locator('.mobile-asset').filter({ hasText: 'Growing shares' });
+  await expect(row.locator('.mobile-asset-name')).toContainText(/10 × \$100/);
+  await expect(row.locator('.number')).toContainText('ROI +25%');
+  await expect(row.locator('.number')).not.toContainText('×');
+  await row.locator('.number').click();
+  await expect(page.getByRole('dialog')).toContainText('Growing shares');
 });

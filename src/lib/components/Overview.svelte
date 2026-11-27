@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { goto } from '$app/navigation';
   import { groupValuation } from '#lib/domain/index.ts';
+  import { jurisdictionKey, jurisdictionName, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
+  import JurisdictionIcon from './JurisdictionIcon.svelte';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import AccountName from './AccountName.svelte';
@@ -10,7 +13,8 @@
   import LockedAssets from './LockedAssets.svelte';
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
+  import RollingNumber from './RollingNumber.svelte';
+  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, overviewMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
   let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
@@ -28,6 +32,14 @@
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
   let allocation = $derived(groupValuation(valuation, 'assetClass').map(group => ({ ...group, label: classLabels[group.key as keyof typeof classLabels] ?? group.label })));
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
+  let jurisdictionAllocation = $derived.by(() => {
+    const positions = new Map(data.positions.map(position => [position.id, position]));
+    const accounts = new Map(data.accounts.map(account => [account.id, account]));
+    return groupValuation(valuation, item => jurisdictionKey(item.positionId ? positions.get(item.positionId) : undefined, accounts.get(item.accountId)))
+      .map(group => ({ ...group, label: jurisdictionName(group.key) }));
+  });
+  /** Shown once anything has a jurisdiction, set or by default; all unspecified, the panel would say nothing. */
+  let showJurisdictions = $derived(jurisdictionAllocation.some(group => group.key !== UNSPECIFIED));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
   // The chart shows the whole portfolio, one category or one account; saved history keeps totals for each.
@@ -79,12 +91,12 @@
 {:else}
   <HistoryChart hero title={selectedScope.label} current={headline} category={scopeCategory} accountId={scopeAccount} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
     {#snippet scope()}<div class="chart-scope"><SearchSelect label="Chart scope" hideLabel sort={false} bind:value={chartScope} options={scopeOptions} /></div>{/snippet}
-    {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
+    {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" {@attach hint(valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.')}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
-        <div><dt>Assets</dt><dd>{estimateMoney(valuation.assetsUsd, valuation)}</dd></div>
-        <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}>{estimateMoney(valuation.liabilitiesUsd, valuation)}</dd></div>
-        <div><dt>Locked</dt><dd>{locked ? estimateMoney(locked.valueUsd, locked) : '$0.00'}</dd></div>
+        <div><dt>Assets</dt><dd><RollingNumber text={overviewMoney(valuation.assetsUsd, valuation)} value={valuation.assetsUsd} /></dd></div>
+        <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}><RollingNumber text={overviewMoney(valuation.liabilitiesUsd, valuation)} value={valuation.liabilitiesUsd} /></dd></div>
+        <div><dt>Locked</dt><dd><RollingNumber text={locked ? overviewMoney(locked.valueUsd, locked) : overviewMoney('0')} value={locked?.valueUsd ?? '0'} /></dd></div>
         <div><dt>Accounts</dt><dd>{activeAccounts.length}{#if valuation.valuedCount < valuation.totalCount} <small>· {valuation.totalCount - valuation.valuedCount} unvalued</small>{/if}</dd></div>
         <div><dt>Last observation</dt><dd>{#if valuation.latestObservedAt}<RelativeTime value={valuation.latestObservedAt} settings={data.settings} />{:else}Not available{/if}</dd></div>
       </dl>
@@ -119,7 +131,7 @@
     </details>
   {/if}
 
-  <div class="overview-grid">
+  <div class="overview-grid" class:with-jurisdictions={showJurisdictions}>
     <section class="allocation-panel">
       <div class="section-heading"><h2>Asset allocation</h2></div>
       {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
@@ -130,6 +142,12 @@
         <AllocationChart label="By account" groups={accountAllocation} onselect={onopenaccount ? (group) => { const account = data.accounts.find(account => account.id === group.key); if (account) onopenaccount(account); } : undefined}>{#snippet children(group)}<AccountName account={data.accounts.find(account => account.id === group.key)} />{/snippet}</AllocationChart>
       {:else}<p class="muted allocation-empty">No accounts yet.</p><button class="button secondary" onclick={onaddaccount}><ActionIcon name="add" />Add account</button>{/if}
     </section>
+    {#if showJurisdictions}
+      <section class="allocation-panel">
+        <div class="section-heading"><h2>By jurisdiction</h2></div>
+        <AllocationChart label="By jurisdiction" groups={jurisdictionAllocation} colorByKey={{ [UNSPECIFIED]: 'var(--chart-neutral)' }} onselect={(group) => goto(`/assets?jurisdiction=${encodeURIComponent(group.key)}`)}>{#snippet children(group)}<span class="select-option-label"><JurisdictionIcon jurisdiction={group.key} />{group.label}</span>{/snippet}</AllocationChart>
+      </section>
+    {/if}
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><h2>Asset availability</h2></div>
       <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: 'var(--chart-1)', locked: 'var(--chart-3)', unknown: 'var(--chart-neutral)' }} groups={availability} onselect={(group) => goto(`/assets?availability=${encodeURIComponent(group.key)}`)} />
