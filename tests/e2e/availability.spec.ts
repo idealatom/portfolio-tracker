@@ -104,7 +104,7 @@ test('combines lock and private-type filters and clears both', async ({ page }) 
   await expect(names).toHaveCount(1);
   await expect(names).toContainText('Unknown-date venture');
   await expect(page.locator('.position-availability:visible svg')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(names).toHaveCount(4);
 });
 

@@ -42,7 +42,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('clears search and filters from an empty result while keeping the small-balance preference after reload', async ({ page }) => {
-  await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0);
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await openAssetFilters(page);
@@ -59,6 +59,82 @@ test('clears search and filters from an empty result while keeping the small-bal
   await page.reload();
   await openAssetFilters(page);
   await expect(page.getByLabel('Hide values below $1', { exact: true })).toBeChecked();
+});
+
+test('collapsed controls show both selected classes and preserve the view via the sidebar', async ({ page }, testInfo) => {
+  const classes = page.getByRole('combobox', { name: 'Asset class', exact: true });
+  for (const label of ['Crypto', 'Stocks']) {
+    await classes.fill(label);
+    await page.getByRole('option', { name: label, exact: true }).click();
+  }
+  await classes.press('Escape');
+  const toggle = page.getByRole('button', { name: /^Filters(?: · \d+)?$/ });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.screenshot({ path: testInfo.outputPath('filters-open.png') });
+  await toggle.click();
+  await expect(classes).toBeHidden();
+  await page.getByRole('link', { name: 'Assets', exact: true }).click();
+  await expect(page).toHaveURL(/class=crypto&class=equity/);
+  await expect(page.getByRole('button', { name: 'Remove Class · Crypto' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('filters-closed.png') });
+  await page.getByRole('button', { name: 'Remove Class · Stocks' }).click();
+  await expect(page).toHaveURL(/class=crypto$/);
+  await expect(page.getByRole('button', { name: 'Remove Class · Crypto' })).toBeVisible();
+});
+
+test('chips appear only while the panel is folded and Clear keeps the sort from the headings', async ({ page }) => {
+  await sortAssets(page, 'Asset');
+  await expect(page).toHaveURL(/sort=name/);
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('Account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Remove Group · Account' })).toHaveCount(0);
+  const toggle = page.getByRole('button', { name: /^Filters(?: · \d+)?$/ });
+  await expect(toggle).toHaveAccessibleName('Filters · 1');
+  await toggle.click();
+  await expect(page.getByRole('button', { name: 'Remove Group · Account' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Remove Sort/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(page).not.toHaveURL(/group=/);
+  await expect(page).toHaveURL(/sort=name/);
+  await expect(toggle).toBeFocused();
+});
+
+test('table settings open above an account dialog and change its columns', async ({ page }) => {
+  await page.getByRole('button', { name: 'Open account Wallet', exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Wallet' });
+  await dialog.getByRole('button', { name: 'Table settings' }).click();
+  // A menu left behind the dialog cannot take the click.
+  const share = page.getByLabel('Share', { exact: true });
+  await share.uncheck();
+  await expect(share).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.share:visible')).toHaveCount(0);
+});
+
+test('values read in whole dollars and give the exact amount on hover', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions.find((position: { name: string }) => position.name === 'Gamma medium').manualTotalValue = '20.46';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const value = page.locator('.asset-table tbody tr, .mobile-asset').filter({ visible: true }).filter({ hasText: 'Gamma medium' }).locator('.rounded');
+  await expect(value).toHaveText('$20');
+  await expect(value).toHaveAccessibleDescription('Exact: 20.46');
+});
+
+test('group totals keep holdings hidden below $1', async ({ page }) => {
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('Account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  const heading = page.locator('.asset-group:visible, .mobile-asset-group:visible').first();
+  const total = await heading.textContent() ?? '';
+  expect(total).toContain('$120');
+  await page.getByLabel('Hide values below $1', { exact: true }).check();
+  await expect(page.getByText('Alpha dust', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  await expect(heading).toHaveText(total);
 });
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
@@ -174,7 +250,7 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
   await expect(headings).toHaveCount(1);
   await expect(headings).toContainText('Stocks');
-  await expect(headings).toContainText('$200.00');
+  await expect(headings).toContainText('$200');
   await page.goto('/');
   const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
@@ -266,15 +342,15 @@ test('orders groups by visible net value and recomputes totals after filtering',
   await page.getByRole('option', { name: 'Account', exact: true }).click();
   const groups = page.locator('.asset-group:visible, .mobile-asset-group:visible');
   await expect(groups.nth(0)).toContainText('Wallet');
-  await expect(groups.nth(0).locator('.number')).toHaveText('$119 · 1 unvalued');
-  await expect(groups.nth(0)).toContainText('1 unvalued');
+  await expect(groups.nth(0).locator('.number')).toHaveText('$119');
+  await expect(groups.nth(0)).not.toContainText('unvalued');
   await expect(groups.nth(1).locator('.number')).toHaveText('$1');
   await sortAssets(page, 'Value (USD)');
   await expect(groups.nth(0)).toContainText('A small wallet');
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await expect(groups).toHaveCount(1);
-  await expect(groups.locator('.number')).toHaveText('$119 · 1 unvalued');
+  await expect(groups.locator('.number')).toHaveText('$119');
 });
 
 test('shows token amount, separate protocol/network icons and the full ERC-20 contract', async ({ page }) => {
@@ -696,6 +772,7 @@ test('hides columns from the table settings, keeps the choice and marks an outda
     await expect(page.locator('.stale-tooltip')).toContainText('Last price 3 days ago');
   }
 
+  await openAssetFilters(page);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await expect(page.getByLabel('Value', { exact: true })).toBeDisabled();
   await page.getByLabel('Price', { exact: true }).uncheck();
@@ -704,12 +781,13 @@ test('hides columns from the table settings, keeps the choice and marks an outda
   await columnSorts('Price (USD)', 0);
   await columnSorts('Share', 0);
   // With the price hidden, the marker moves beside the value.
-  await expect(marker.locator('..')).toContainText('$100.00');
+  await expect(marker.locator('..')).toContainText('$100');
 
   // The choice stays after a reload, and one action shows every column again.
   await page.reload();
   await columnSorts('Price (USD)', 0);
   await columnSorts('Amount', 1);
+  await openAssetFilters(page);
   await page.getByRole('button', { name: 'Table settings' }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Show all columns' }).click();
   await columnSorts('Price (USD)', 1);

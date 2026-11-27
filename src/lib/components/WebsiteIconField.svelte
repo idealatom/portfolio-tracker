@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { untrack } from 'svelte';
   import type { Instrument } from '#lib/domain/types.ts';
   import type { IconFallback } from './display';
@@ -20,7 +21,7 @@
 
 <div class="website-icon-field">
   <label for={id}>Website for icon</label>
-  <span class="asset-icon" title="Icon preview"><EntityIcon website={preview} {url} {instrument} {fallback} {logo} label={label.trim() || '?'} /></span>
+  <span class="asset-icon" {@attach hint('Icon preview')}><EntityIcon website={preview} {url} {instrument} {fallback} {logo} label={label.trim() || '?'} /></span>
   <input {id} type="url" value={value ?? ''} oninput={(event) => value = event.currentTarget.value.trim() || null} maxlength="2048" placeholder="Optional — e.g. https://ymtc.com" />
   <small>Its icon replaces the {instrument || url || logo ? 'automatic logo' : fallback ? 'address icon' : 'initials'}. Only the hostname is sent to the icon services.</small>
 </div>

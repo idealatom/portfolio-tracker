@@ -1,5 +1,6 @@
 <script lang="ts">
   import { DropdownMenu } from 'bits-ui';
+  import { hint } from './hint';
   import type { Account } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import type { AccountRow } from './account-rows.ts';
@@ -25,11 +26,11 @@
     {:else if confirmable}<button class="button secondary small" disabled={busy} onclick={confirm}><ActionIcon name="confirm" />Confirm value manually</button>{/if}
     <button class="button secondary small" onclick={() => onedit(account)}><ActionIcon name="edit" />Edit</button>
     <span class="divider" aria-hidden="true"></span>
-    <button class="icon-button"disabled={busy} aria-label={account.archived ? 'Restore' : 'Archive'} title={account.archived ? 'Restore to the portfolio' : 'Archive: take out of the portfolio, keep the history'} onclick={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} size={18} /></button>
-    <button class="icon-button danger" aria-label="Delete" title="Delete for good" onclick={() => ondelete(account)}><ActionIcon name="delete" size={18} /></button>
+    <button class="icon-button"disabled={busy} aria-label={account.archived ? 'Restore' : 'Archive'} {@attach hint(account.archived ? 'Restore to the portfolio' : 'Archive: take out of the portfolio, keep the history')} onclick={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} size={18} /></button>
+    <button class="icon-button danger" aria-label="Delete" {@attach hint('Delete for good')} onclick={() => ondelete(account)}><ActionIcon name="delete" size={18} /></button>
   </div>
   <DropdownMenu.Root>
-    <DropdownMenu.Trigger class="icon-button account-menu" aria-label="Account actions" title="Actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg></DropdownMenu.Trigger>
+    <DropdownMenu.Trigger class="icon-button account-menu" aria-label="Account actions" {@attach hint('Actions')}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg></DropdownMenu.Trigger>
     <!-- No portal: the open modal dialog makes the rest of the page inert, so the menu stays inside it. -->
     <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
       {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={syncBlocked} onSelect={() => onsync(account)}><ActionIcon name="sync" />{syncLabel}</DropdownMenu.Item>
