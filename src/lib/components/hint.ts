@@ -21,7 +21,7 @@ export function hint(text: string | null | undefined): Attachment<HTMLElement> {
   };
 }
 
-const SHOW_DELAY_MS = 250;
+const SHOW_DELAY_MS = 200;
 /** Moving straight from one hinted element to the next shows its hint at once. */
 const SKIP_DELAY_MS = 400;
 const GAP = 6;
