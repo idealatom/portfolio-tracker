@@ -182,6 +182,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .attention-list small{color:var(--warning-ink)}
 .attention-list :is(a,button){white-space:nowrap}
 .asset-section{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 0 8px;margin-top:20px;box-shadow:var(--card-shadow)}
+/* A list that ends with its Total row ends at the card's edge; the row follows the card's rounded corners. */
+.asset-section:has(.asset-total){padding-bottom:0}
+.asset-section .table-scroll,.asset-section .mobile-assets{border-radius:0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px)}
 .asset-section>.section-heading{padding:0 27px}
 /* Search, the filter toggle and the open panel (or its chips) stay at the top of the scrolled list. */
 .asset-toolbar{position:sticky;top:0;z-index:4;display:flex;flex-direction:column;gap:10px;padding:10px 27px 16px;margin:-10px 0 -1px;border-bottom:1px solid var(--line);background:var(--surface)}
@@ -204,7 +207,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 /* Up to four filters share one row; five or six split into two even rows of three. */
 .asset-filter-fields{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
 .asset-filter-fields:has(>:nth-child(5)){grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}
-.clear-filters{font-size:12px;min-height:40px;padding-inline:4px}
+/* Clear undoes every chip at once, so it is red rather than another neutral pill. */
+.clear-filters{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:3px 11px 3px 8px;border:1px solid transparent;border-radius:1rem;background:var(--red-soft);color:var(--red);font-size:12px;font-weight:600;white-space:nowrap}
+.clear-filters:hover{border-color:var(--red)}
 .type-icon{width:16px;height:16px;flex:0 0 16px;color:var(--chip-ink)}
 .select-type-icon{display:inline-flex}
 .table-scroll{overflow-x:auto}
@@ -377,14 +382,15 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .asset-toolbar{padding-inline:18px;gap:8px}
   /* An open panel would cover most of a phone screen, so only the folded bar stays at the top there. */
   .asset-toolbar:has(>.asset-filter-fields){position:static}
-  .asset-toolbar-row{flex-wrap:wrap}
-  .asset-toolbar .search-label{flex-basis:100%}
+  /* Phones keep search, Filters and the gear on one row: the toggle shows its icon and count, and says "Filters" to screen readers only. */
+  .filter-toggle{min-width:44px;padding-inline:10px}
+  .filter-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
   .asset-filter-fields,.asset-filter-fields:has(>:nth-child(5)){grid-auto-flow:row;grid-template-columns:1fr;gap:8px}
   .asset-view-options{flex-direction:column;align-items:stretch;gap:2px}
   .group-by .select-control{width:auto;flex:1}
   .asset-view-options .clear-filters{margin-left:0;align-self:flex-start}
   .asset-table{display:none}
-  .mobile-assets{display:flex;flex-direction:column}
+  .mobile-assets{display:flex;flex-direction:column;overflow:hidden}
   .mobile-asset{padding:17px 18px;display:flex;gap:10px;align-items:center;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);min-height:85px;text-align:left;color:var(--ink)}
   .mobile-asset:last-child{border-bottom:0}
   .mobile-asset .asset-icon{width:31px;min-width:31px;height:31px;font-size:11px}

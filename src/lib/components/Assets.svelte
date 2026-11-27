@@ -413,7 +413,7 @@
   <div class="asset-toolbar">
     <div class="asset-toolbar-row">
       <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search assets…" /></label>
-      <button bind:this={filterToggle} class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5h16l-6 7.5V18l-4 2v-7.5z" /></svg>Filters{#if view.activeCount}<span class="filter-count"><span class="sr-only"> · </span>{view.activeCount}</span>{/if}</button>
+      <button bind:this={filterToggle} class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5h16l-6 7.5V18l-4 2v-7.5z" /></svg><span class="filter-label">Filters</span>{#if view.activeCount}<span class="filter-count"><span class="sr-only"> · </span>{view.activeCount}</span>{/if}</button>
       {@render tableSettings()}
     </div>
     {#if view.filtersOpen}
@@ -429,14 +429,14 @@
         <div class="group-by"><SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={groupOptions} /></div>
         <label class="check-label"><input type="checkbox" checked={view.hideSmall} onchange={(event) => view.setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
         <label class="check-label"><input type="checkbox" bind:checked={view.showClosed} />Include closed positions</label>
-        {#if view.clearable && !emptyOffersClear}<button class="button text clear-filters" onclick={clear}>Clear</button>{/if}
+        {#if view.clearable && !emptyOffersClear}<button class="clear-filters" onclick={clear}><ActionIcon name="close" size={14} />Clear</button>{/if}
       </div>
     {:else if view.clearable}
       <div class="active-asset-filters" role="group" aria-label="Active filters" bind:this={chipRow}>
         {#each chips as chip, index (chip.id)}
           <button class="filter-chip" aria-label={`Remove ${chip.label}`} onclick={() => removeChip(chip.remove, index)}>{chip.label}<span aria-hidden="true">×</span></button>
         {/each}
-        {#if !emptyOffersClear}<button class="button text clear-filters" onclick={clear}>Clear</button>{/if}
+        {#if !emptyOffersClear}<button class="clear-filters" onclick={clear}><ActionIcon name="close" size={14} />Clear</button>{/if}
       </div>
     {/if}
   </div>
