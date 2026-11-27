@@ -22,7 +22,7 @@
   import RollingNumber from './RollingNumber.svelte';
   import ExactNumber from './ExactNumber.svelte';
   import { allColumns, AssetView, sortLabels, sortUnits, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
-  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, formatDigits, formatMoney, formatQuantity, listMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
+  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, detailQuantity, formatDigits, formatMoney, formatQuantity, listMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, accountId, onconfirmall, onclasschange, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
@@ -387,7 +387,7 @@
 
 {#snippet cell(row: typeof allRows[number], column: Column, index: number)}
   {#if column === 'account'}<td>{@render accountCell(row.account)}<div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
-  {:else if column === 'quantity'}<td class="number" {@attach hint(row.quantity ? formatQuantity(row.quantity) : undefined)}><span class="figure">{shortQuantity(row.quantity)}{@render staleMark(row, 'quantity')}</span>{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
+  {:else if column === 'quantity'}<td class="number" {@attach hint(row.quantity ? detailQuantity(row.quantity) : undefined)}><span class="figure">{shortQuantity(row.quantity)}{@render staleMark(row, 'quantity')}</span>{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
   {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price"><RollingNumber text={shortPrice(row.price)} value={row.price} /></span>{@render staleMark(row, 'price')}</span></td>
   {:else if column === 'change'}<td class="number trend-cell"><span class="trend">{#if historyLoading && !row.position.closed}{@render trendSkeleton(index)}{:else}{#if row.trend}<Sparkline points={row.trend.points} />{/if}{@render change(row.trend?.change)}{/if}</span></td>
   {:else if column === 'valueUsd'}<td class="number">{@render valueCell(row)}</td>

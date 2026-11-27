@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, compactMoney, compareAmounts, compareKnown, compareNames, dateTime, formatDigits, knownTime, listMoney, localDay, matchOptions, overviewMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, rollingParts, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, compactMoney, compareAmounts, compareKnown, compareNames, dateTime, detailQuantity, formatDigits, knownTime, listMoney, localDay, matchOptions, overviewMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, rollingParts, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
 import { applyNumberStyle } from '../../src/lib/client/number-style.svelte';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
@@ -105,6 +105,14 @@ it('gives holdings inside wallet-total accounts unknown availability unless a lo
   expect(positionAvailability({ ...position, unlockAt: '2027-01-01T00:00:00Z' }, { valuationMode: 'account_total' }, now)).toBe('locked');
   expect(positionAvailability({ ...position, locked: true }, { valuationMode: 'detailed' }, now)).toBe('locked');
   expect(positionAvailability({ ...position, unlockAt: '2026-11-01T00:00:00Z', locked: true }, { valuationMode: 'detailed' }, now)).toBe('available');
+});
+
+it('cuts the long tail of a computed amount in hover details', () => {
+  expect(detailQuantity('30238.2121957333457515304314671317686501869734332527370207397840419301064772403')).toBe('30,238.212196');
+  expect(detailQuantity('0.0000123456789123')).toBe('0.0000123457');
+  expect(detailQuantity('-0.5000000001234')).toBe('-0.5');
+  expect(detailQuantity('894.0939597315432')).toBe('894.09396');
+  expect(detailQuantity('0')).toBe('0');
 });
 
 it('shortens list amounts and prices without losing their sign', () => {

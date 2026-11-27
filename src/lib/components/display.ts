@@ -14,6 +14,12 @@ export function formatQuantity(value: string | null) {
   return numbers.formatQuantity(value, numberStyle);
 }
 
+/** An amount for a hover detail: six decimals, or six significant digits below 1, so a computed value never shows Decimal's long tail: 30,238.212196, 0.0000123457. */
+export function detailQuantity(value: string) {
+  const amount = new Decimal(value);
+  return formatQuantity(amount.toDecimalPlaces(Math.max(6, 5 - amount.e)).toFixed());
+}
+
 /** A decimal string already rounded for display, such as a percentage, in the instance's number format; trailing zeros stay. */
 export function formatDigits(value: string) {
   return numbers.formatDigits(value, numberStyle);
