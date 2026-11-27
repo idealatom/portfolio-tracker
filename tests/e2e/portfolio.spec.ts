@@ -64,7 +64,7 @@ test('a position inherits its account jurisdiction until it is overridden', asyn
   await page.getByRole('button', { name: 'Add account', exact: false }).first().click();
   const accountDialog = page.getByRole('dialog', { name: 'Add account' });
   await accountDialog.getByLabel('Account name').fill('Household');
-  const jurisdiction = accountDialog.getByRole('combobox', { name: 'Country / Jurisdiction' });
+  const jurisdiction = accountDialog.getByRole('combobox', { name: 'Jurisdiction', exact: true });
   await expect(jurisdiction).toHaveValue('Unspecified');
   await jurisdiction.fill('France');
   await page.getByRole('option', { name: 'France', exact: true }).click();
@@ -79,7 +79,7 @@ test('a position inherits its account jurisdiction until it is overridden', asyn
   await reserve.click();
   await page.getByRole('button', { name: 'Edit position' }).click();
   const editor = page.getByRole('dialog', { name: 'Edit asset' });
-  const positionJurisdiction = editor.getByRole('combobox', { name: 'Country / Jurisdiction' });
+  const positionJurisdiction = editor.getByRole('combobox', { name: 'Jurisdiction', exact: true });
   await expect(positionJurisdiction).toHaveValue('From account · France');
   await positionJurisdiction.fill('Cyprus');
   await page.getByRole('option', { name: 'Cyprus', exact: true }).click();

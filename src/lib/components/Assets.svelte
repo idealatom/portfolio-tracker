@@ -457,7 +457,7 @@
       <div class="asset-filter-fields">
         <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
         {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={accountOptions} />{/if}
-        {#if jurisdictionChoices.length > 1 || view.jurisdictions.length}<SearchSelect label="Country / Jurisdiction" hideLabel bind:value={view.jurisdictions} sort={false} placeholder="All jurisdictions" options={jurisdictionChoices} />{/if}
+        {#if jurisdictionChoices.length > 1 || view.jurisdictions.length}<SearchSelect label="Jurisdiction" hideLabel bind:value={view.jurisdictions} sort={false} placeholder="All jurisdictions" options={jurisdictionChoices} />{/if}
         <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={availabilityOptions} />
         <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any status" options={qualityOptions} />
         {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}

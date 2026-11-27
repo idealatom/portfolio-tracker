@@ -11,5 +11,5 @@
   const choices = jurisdictionOptions.map(option => ({ ...option, jurisdiction: option.value }));
 </script>
 
-<SearchSelect label="Country / Jurisdiction" value={value ?? ''} onchange={key => value = key || undefined} sort={false} resetValue=""
+<SearchSelect label="Jurisdiction" value={value ?? ''} onchange={key => value = key || undefined} sort={false} resetValue=""
   options={[{ value: '', label: unset, jurisdiction: fallback }, ...choices]} />
