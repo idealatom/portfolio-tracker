@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { theme, type ThemeChoice } from '#lib/client/theme.svelte.ts';
   /** The sidebar shows icons only; Settings shows labelled options for every screen width. */
   let { variant = 'sidebar' }: { variant?: 'sidebar' | 'settings' } = $props();
@@ -16,7 +17,7 @@
 
 {#snippet choices()}
   {#each options as option (option.value)}
-    <label title={variant === 'sidebar' ? `${option.label} theme` : undefined}>
+    <label {@attach hint(variant === 'sidebar' ? `${option.label} theme` : undefined)}>
       <input type="radio" name={`theme-${id}`} value={option.value} checked={theme.choice === option.value} onchange={() => theme.set(option.value)} />
       <span>{@render icon(option.value)}{#if variant === 'sidebar'}<i class="sr-only">{option.label}</i>{:else}{option.label}{/if}</span>
     </label>

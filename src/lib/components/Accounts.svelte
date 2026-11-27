@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hint } from './hint';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
@@ -13,6 +14,7 @@
   import { accountLabels, compareAmounts, compareKnown, compareNames, knownTime, listMoney } from './display';
   import { accountKey, formatShare, type AccountRow } from './account-rows.ts';
   import CopyButton from './CopyButton.svelte';
+  import RollingNumber from './RollingNumber.svelte';
   let { data, valuation, rows, busy, syncing, onadd, onselect, onedit, onsync, onarchive, ondelete }: {
     data: PortfolioData; valuation: PortfolioValuation; rows: AccountRow[]; busy: boolean; syncing: string | null;
     onadd: () => void;
@@ -105,7 +107,7 @@
 </script>
 
 {#snippet sortHeading(column: SortColumn)}
-  <button class="table-sort" aria-pressed={sortColumn === column} title={sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : startsDescending(column) ? 'Sort descending.' : 'Sort A to Z.'} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
+  <button class="table-sort" aria-pressed={sortColumn === column} {@attach hint(sortColumn === column ? `Sorted ${descending ? 'descending' : 'ascending'}. Activate to reverse order.` : startsDescending(column) ? 'Sort descending.' : 'Sort A to Z.')} onclick={() => sortBy(column)}>{sortLabels[column]}{#if sortColumn === column} <span aria-hidden="true">{descending ? '↓' : '↑'}</span>{/if}</button>
 {/snippet}
 
 {#snippet balance(row: AccountRow)}
@@ -122,7 +124,7 @@
 {#snippet menu(row: AccountRow)}
   {@const account = row.account}
   <DropdownMenu.Root>
-    <DropdownMenu.Trigger class="icon-button row-menu-trigger" aria-label={`Actions for ${account.name}`} title="Actions"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></DropdownMenu.Trigger>
+    <DropdownMenu.Trigger class="icon-button row-menu-trigger" aria-label={`Actions for ${account.name}`} {@attach hint('Actions')}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
@@ -139,7 +141,7 @@
 <section aria-label="Accounts">
   <div class="accounts-toolbar">
     <div class="accounts-summary">
-      <p class="accounts-total"><strong>{listMoney(valuation.valueUsd, valuation)}</strong><span>{activeCount} {activeCount === 1 ? 'account' : 'accounts'}{valuation.valuedCount < valuation.totalCount ? ` · ${valuation.totalCount - valuation.valuedCount} unvalued` : ''}</span></p>
+      <p class="accounts-total"><strong><RollingNumber text={listMoney(valuation.valueUsd, valuation)} value={valuation.valueUsd} /></strong><span>{activeCount} {activeCount === 1 ? 'account' : 'accounts'}{valuation.valuedCount < valuation.totalCount ? ` · ${valuation.totalCount - valuation.valuedCount} unvalued` : ''}</span></p>
       {#if hasDeBank}<small aria-live="polite">{!portfolio.debank ? 'DeBank sync is not set up on this server' : portfolio.debank.walletLimit === null ? `${syncingCount} ${syncingCount === 1 ? 'wallet syncs' : 'wallets sync'} with DeBank` : `${syncingCount} of ${portfolio.debank.walletLimit} DeBank sync slots in use`}{outsideSyncLimit.size ? ` · ${outsideSyncLimit.size} deferred` : ''}</small>{/if}
     </div>
     <button class="button primary" onclick={() => onadd()}><ActionIcon name="add" />Add account</button>
@@ -163,13 +165,13 @@
             <tr class="account-row" class:archived={account.archived} onclick={(event) => openRow(event, account)}>
               <td class="name-cell">
                 <button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button>
-                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}{account.countryCode ? ` · ${countryName(account.countryCode)}` : ''}{#if key}{' · '}<span class="account-key monospace" title={key.full}>{key.short}</span><CopyButton value={key.full} label={`Copy ${key.label.toLowerCase()} of ${account.name}`} notice={`${key.label} copied.`} size={13} />{/if}{#if assetCount(row) !== null}<span class="phone-count">{` · ${assetsLabel(assetCount(row)!)}`}</span>{/if}</small>
+                <small class="account-meta">{accountLabels[account.kind]}{sourceLabel(account)}{account.countryCode ? ` · ${countryName(account.countryCode)}` : ''}{#if key}{' · '}<span class="account-key monospace" {@attach hint(key.full)}>{key.short}</span><CopyButton value={key.full} label={`Copy ${key.label.toLowerCase()} of ${account.name}`} notice={`${key.label} copied.`} size={13} />{/if}{#if assetCount(row) !== null}<span class="phone-count">{` · ${assetsLabel(assetCount(row)!)}`}</span>{/if}</small>
                 {#if row.sameNames.length}<small class="account-meta warning">Possible duplicate name</small>{/if}
               </td>
-              <td class="assets-cell" title={assetCount(row) === null ? 'One net value, without a breakdown into assets' : assetsLabel(assetCount(row)!)}>{assetCount(row) ?? '—'}</td>
-              <td class="value-cell"><strong>{account.archived ? 'Archived' : listMoney(row.shownValue, row.value)}</strong></td>
+              <td class="assets-cell" {@attach hint(assetCount(row) === null ? 'One net value, without a breakdown into assets' : assetsLabel(assetCount(row)!))}>{assetCount(row) ?? '—'}</td>
+              <td class="value-cell"><strong><RollingNumber text={account.archived ? 'Archived' : listMoney(row.shownValue, row.value)} value={account.archived ? null : row.shownValue} /></strong></td>
               <td class="share-cell">{#if row.share !== null}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, row.share / largestShare * 100))}%`}></span></span>{formatShare(row.share)}</span>{:else}<span class="muted">—</span>{/if}</td>
-              <td class="balance-cell" title={row.status.hint}>{@render balance(row)}</td>
+              <td class="balance-cell" {@attach hint(row.status.hint)}>{@render balance(row)}</td>
               <td class="actions-cell">{@render menu(row)}</td>
             </tr>
           {/each}

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, compareAmounts, compareKnown, compareNames, dateTime, knownTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, compactMoney, compareAmounts, compareKnown, compareNames, dateTime, formatDigits, knownTime, listMoney, localDay, matchOptions, overviewMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, rollingParts, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
+import { applyNumberStyle } from '../../src/lib/client/number-style.svelte';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import { Decimal } from '../../src/lib/domain/decimal';
@@ -119,10 +120,25 @@ it('shortens list amounts and prices without losing their sign', () => {
   expect(shortPrice('0.5')).toBe('$0.50');
   expect(shortPrice('1.1')).toBe('$1.10');
   expect(shortPrice('-0.25')).toBe('-$0.25');
-  expect(shortPrice('62.96', 'CNY')).toBe('62.96 CNY');
-  expect(shortPrice('0.123456', 'EUR')).toBe('0.1235 EUR');
+  expect(shortPrice('62.96', 'CNY')).toBe('CN¥62.96');
+  expect(shortPrice('0.123456', 'EUR')).toBe('€0.1235');
   expect(shortPrice('0')).toBe('$0.00');
   expect(shortPrice(null)).toBe('—');
+});
+
+it('shows every figure in the number style from the settings', () => {
+  try {
+    applyNumberStyle({ numberFormat: 'space_comma', currencyFormat: 'code_after' });
+    expect(shortPrice('-0.25')).toBe('-0,25 USD');
+    expect(shortQuantity('1234567.891')).toBe('1 234 567,89');
+    expect(listMoney('-12345.6')).toBe('-12 346 USD');
+    expect(overviewMoney('0.4', undefined, true)).toBe('+<1 USD');
+    expect(compactMoney('646800')).toBe('646,8K USD');
+    applyNumberStyle({ numberFormat: 'dot_comma' });
+    expect(compactMoney('-1234567')).toBe('-$1,2M');
+    expect(formatDigits('12.0')).toBe('12,0');
+  } finally { applyNumberStyle(undefined); }
+  expect(compactMoney('646800')).toBe('$646.8K');
 });
 
 const now = Date.parse('2026-11-14T15:00:00Z');
@@ -239,4 +255,13 @@ it('sorts amounts, times and names either way and keeps unknown values last', ()
   expect([...times].sort((a, b) => compareKnown(a, b, (left, right) => left - right, true))).toEqual([times[2], times[0], null]);
   expect(['Wallet 10', 'wallet 2', 'Alpha'].sort(compareNames)).toEqual(['Alpha', 'wallet 2', 'Wallet 10']);
   expect(compareNames('ledger', 'Ledger')).toBe(0);
+});
+
+it('rolls only the digits that changed, aligned from the right', () => {
+  expect(rollingParts('$1,234.56', '$1,234.57')).toEqual([{ text: '$1,234.5' }, { text: '7', old: '6' }]);
+  expect(rollingParts('$1,234.56', '$1,240.06')).toEqual([{ text: '$1,2' }, { text: '4', old: '3' }, { text: '0', old: '4' }, { text: '.' }, { text: '0', old: '5' }, { text: '6' }]);
+  // A longer number: new leading digits roll in from nothing, and the comma and the sign just appear.
+  expect(rollingParts('$999.99', '$1,000.01')).toEqual([{ text: '$' }, { text: '1', old: '' }, { text: ',' }, { text: '0', old: '9' }, { text: '0', old: '9' }, { text: '0', old: '9' }, { text: '.' }, { text: '0', old: '9' }, { text: '1', old: '9' }]);
+  expect(rollingParts('$1,000.01', '$999.99')).toEqual([{ text: '$' }, { text: '9', old: '0' }, { text: '9', old: '0' }, { text: '9', old: '0' }, { text: '.' }, { text: '9', old: '0' }, { text: '9', old: '1' }]);
+  expect(rollingParts('1.50 EUR', '1.50 EUR')).toEqual([{ text: '1.50 EUR' }]);
 });

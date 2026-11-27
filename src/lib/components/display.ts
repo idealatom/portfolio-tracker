@@ -1,6 +1,28 @@
-import { aggregatePrecision, confirmationDays, Decimal, formatMoney, formatQuantity, isPositionLocked, quoteIndex } from '#lib/domain/index.ts';
+import { aggregatePrecision, confirmationDays, Decimal, isPositionLocked, quoteIndex } from '#lib/domain/index.ts';
+import * as numbers from '#lib/domain/decimal.ts';
 import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 import type { DecimalString } from '#lib/domain/types.ts';
+import { numberStyle } from '#lib/client/number-style.svelte.ts';
+
+/** Money in the instance's number and currency format: $1,234.56 by default. */
+export function formatMoney(value: string | null, currency = 'USD', decimals: 0 | 1 | 2 = 2) {
+  return numbers.formatMoney(value, currency, decimals, numberStyle);
+}
+
+/** An exact amount in the instance's number format. */
+export function formatQuantity(value: string | null) {
+  return numbers.formatQuantity(value, numberStyle);
+}
+
+/** A decimal string already rounded for display, such as a percentage, in the instance's number format; trailing zeros stay. */
+export function formatDigits(value: string) {
+  return numbers.formatDigits(value, numberStyle);
+}
+
+/** A formatted amount with the currency's sign or code where the instance puts it. */
+function withCurrency(amount: string, currency: string) {
+  return numbers.withCurrency(amount, currency, numberStyle);
+}
 
 export const assetLabels = { crypto: 'Crypto', equity: 'Stocks', cash: 'Cash', private: 'Private investments', other: 'Other', deposits: 'Deposits', unallocated: 'Unallocated' };
 export const classLabels = { cash: 'Cash & equivalents', equity: 'Stocks', crypto: 'Crypto', private: 'Private investments', other: 'Other' };
@@ -55,15 +77,31 @@ export function shortQuantity(value: string | null) {
   return formatQuantity(rounded.toFixed());
 }
 
-/** Unit price for lists: cents from 1, otherwise 4 significant digits (at least 2 decimals); `$` for USD, a trailing code otherwise. */
+/** Unit price for lists: cents from 1, otherwise 4 significant digits (at least 2 decimals). */
 export function shortPrice(value: string | null, currency = 'USD') {
   if (value === null) return '—';
   const price = new Decimal(value);
   if (price.abs().gte(1) || price.isZero()) return formatMoney(price.toFixed(), currency);
-  const digits = price.abs().toSignificantDigits(4);
-  const amount = digits.decimalPlaces() < 2 ? digits.toFixed(2) : digits.toFixed();
-  const sign = price.isNeg() ? '-' : '';
-  return currency === 'USD' ? `${sign}$${amount}` : `${sign}${amount} ${currency}`;
+  const significant = price.toSignificantDigits(4);
+  return withCurrency(formatDigits(significant.decimalPlaces() < 2 ? significant.toFixed(2) : significant.toFixed()), currency);
+}
+
+/** A run of a figure's new text; `old` marks a digit that changed and holds the character it replaces ('' when there was none). */
+export interface RollingPart { text: string; old?: string }
+
+/** The new text of a figure in runs, aligned at the right with the old text so that units line up with units. */
+export function rollingParts(before: string, after: string): RollingPart[] {
+  const parts: RollingPart[] = [];
+  const shift = before.length - after.length;
+  for (let index = 0; index < after.length; index++) {
+    const char = after[index];
+    const old = before[index + shift] ?? '';
+    const last = parts.at(-1);
+    if (char !== old && /\d/.test(char)) parts.push({ text: char, old });
+    else if (last && last.old === undefined) last.text += char;
+    else parts.push({ text: char });
+  }
+  return parts;
 }
 
 /**
@@ -235,7 +273,7 @@ function dateFormat(options: Intl.DateTimeFormatOptions) {
   return format;
 }
 const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-const compactUsd = new Intl.NumberFormat('en-US', { notation: 'compact', style: 'currency', currency: 'USD', maximumFractionDigits: 1 });
+const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
 /** Relative time such as "23 days ago" or "last month". */
 export function relativeTime(value: string, now = Date.now()) {
@@ -339,10 +377,20 @@ export function signedMoney(value: string, evidence?: Pick<ValuedItem, 'precisio
   return new Decimal(value).gt(0) ? `+${formatted}` : formatted;
 }
 
+/** Overview amounts retain the sign and distinguish a small balance from zero. */
+export function overviewMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>, signed = false) {
+  if (value === null) return estimateMoney(value);
+  const amount = new Decimal(value);
+  const sign = amount.lt(0) ? '-' : signed && amount.gt(0) ? '+' : '';
+  if (!amount.isZero() && amount.abs().lt(1)) return `${sign}<${formatMoney('1', 'USD', 0)}`;
+  const rounded = formatMoney(amount.abs().toFixed(), 'USD', 0);
+  return evidence?.precision === 'less_than' ? `${sign}<${rounded}` : `${sign}${rounded}`;
+}
+
 /** Short currency amount for compact labels such as chart centres: $646.8K. */
 export function compactMoney(value: string | null) {
   if (value === null) return '—';
-  return compactUsd.format(Number(value));
+  return withCurrency(formatDigits(compactNumber.format(Number(value))), 'USD');
 }
 
 export function englishValidation(event: Event) {

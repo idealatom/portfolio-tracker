@@ -15,6 +15,11 @@ describe('shared mutations', () => {
     expect(applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', timeFormat: '12h' } }, owner, now).state.settings.timeFormat).toBe('12h');
     expect(() => applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', timeFormat: 'invalid' } }, owner, now)).toThrow('time format');
     expect(() => applyMutation(saved, 'save_settings', { settings: { timezone: 'Not/AZone', timeFormat: '12h' } }, owner, now)).toThrow('time zone');
+    const styled = applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', numberFormat: 'space_comma', currencyFormat: 'code_after' } }, owner, now).state;
+    expect(styled.settings).toMatchObject({ timeFormat: '24h', numberFormat: 'space_comma', currencyFormat: 'code_after' });
+    expect(applyMutation(styled, 'save_settings', { settings: { timezone: 'UTC' } }, owner, now).state.settings).toMatchObject({ numberFormat: 'space_comma', currencyFormat: 'code_after' });
+    expect(() => applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', numberFormat: 'invalid' } }, owner, now)).toThrow('number format');
+    expect(() => applyMutation(saved, 'save_settings', { settings: { timezone: 'UTC', currencyFormat: 'invalid' } }, owner, now)).toThrow('currency format');
     expect(saved.settings.timezone).toBe('Asia/Kolkata');
   });
   it('saves and removes a favicon website on a synced account without changing its observed value', () => {

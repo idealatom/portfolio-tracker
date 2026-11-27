@@ -1,4 +1,5 @@
 import type { BitcoinFormat, BitcoinScanMode } from './bitcoin.ts';
+import type { CurrencyFormat, NumberFormat } from './decimal.ts';
 
 export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
@@ -200,6 +201,8 @@ export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
 export interface PortfolioSettings {
   timezone: string;
   timeFormat?: '12h' | '24h';
+  numberFormat?: NumberFormat;
+  currencyFormat?: CurrencyFormat;
   observationStartedAt: string | null;
 }
 
