@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { createSnapshot } from '../../src/lib/domain/history.ts';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 import { openAssetFilters } from './filters';
+import { checkAccountAction, chooseAccountAction } from './account-actions';
 
 const errors = new WeakMap<Page, string[]>();
 test.beforeEach(({ page }) => {
@@ -385,7 +386,7 @@ test('keeps Overview actions compact, reports short history and opens the wallet
   // The wallet's card opens over the overview, with its sync at hand.
   await review.getByRole('button', { name: 'Open wallet' }).click();
   const card = page.getByRole('dialog', { name: 'Demo wallet' });
-  await expect(card.getByRole('button', { name: 'Sync DeBank', exact: true })).toBeVisible();
+  await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeVisible());
   await expect(page).toHaveURL(/\/$/);
   await page.keyboard.press('Escape');
   // An older link to the wallet's sync opens the card once and leaves a clean address.
@@ -629,8 +630,8 @@ test('archiving and restoring an account changes only the current composition', 
   await page.getByLabel('Show archived accounts').check();
   await page.getByRole('button', { name: 'Everyday bank', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Everyday bank' });
-  await card.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(card.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
+  await chooseAccountAction(card, 'Restore');
+  await checkAccountAction(card, 'Archive', action => expect(action).toBeVisible());
   await page.keyboard.press('Escape');
   await page.goto('/');
   await expect(page.getByText('$500.00', { exact: true }).first()).toBeVisible();

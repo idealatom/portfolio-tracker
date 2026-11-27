@@ -280,7 +280,7 @@ dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
 .user-note{white-space:pre-wrap;overflow-wrap:anywhere}
 dialog .chart-panel{padding:18px;margin-top:15px}
 dialog .chart-wrap{height:180px}
-dialog .asset-section{border:0;padding:0}
+dialog .asset-section{border:0;padding:0;border-radius:0;box-shadow:none}
 dialog .asset-section>.section-heading,dialog .asset-toolbar{padding-inline:0}
 dialog .asset-table{font-size:11px}
 dialog .periods button{min-width:33px;padding-inline:6px}
@@ -395,14 +395,17 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .asset-view-options .clear-filters{margin-left:0;align-self:flex-start}
   .asset-table{display:none}
   .mobile-assets{display:flex;flex-direction:column;overflow:hidden}
-  .mobile-asset{padding:17px 18px;display:flex;gap:10px;align-items:center;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);min-height:85px;text-align:left;color:var(--ink)}
+  /* A phone's row: what the asset is on the left, what it is worth on the right; the whole row opens it. */
+  .mobile-asset{padding:15px 18px;display:flex;gap:12px;align-items:flex-start;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);text-align:left;color:var(--ink);cursor:pointer}
   .mobile-asset:last-child{border-bottom:0}
-  .mobile-asset .asset-icon{width:31px;min-width:31px;height:31px;font-size:11px}
+  .mobile-asset .asset-icon{width:32px;min-width:32px;height:32px;font-size:11px;margin-top:3px}
   .mobile-asset-name{flex:1;min-width:0}
   .mobile-asset-title>strong{display:block;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
-  .mobile-asset small{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+  .mobile-asset small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
   .mobile-asset>.number>.figure>strong{font-size:14px;font-weight:550}
-  .mobile-asset>.number{max-width:41%;white-space:normal;overflow-wrap:anywhere}
+  .mobile-asset>.number{flex:none;max-width:48%;white-space:normal;overflow-wrap:anywhere}
+  /* The list runs to the dialog's edges, as it runs to its card's edges on a page. */
+  dialog .mobile-assets{margin-inline:-18px}
   .section-heading{align-items:flex-start;flex-wrap:wrap}
   .section-heading>.inline-actions{width:100%;margin-top:6px}
   .section-heading>.inline-actions>.button{flex:1}
@@ -520,7 +523,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .contract-address .address{flex:0 1 auto;max-width:100%}
 .copy-address{border:0;background:transparent;color:var(--muted);min-width:32px;min-height:32px;font-size:18px;padding:3px}
 .copy-address:hover{color:var(--accent);background:var(--accent-soft)}
-.mobile-asset-title{display:block;border:0;background:transparent;color:inherit;text-align:left;padding:0;min-height:44px;width:100%}
+.mobile-asset-title{display:block;border:0;background:transparent;color:inherit;text-align:left;padding:0;width:100%}
 .asset-group th:first-child,.mobile-asset-group{border-left:0}
 .asset-group td.number small{display:block;font-size:11px;font-weight:400;letter-spacing:0}
 .asset-group td{border-left:0}

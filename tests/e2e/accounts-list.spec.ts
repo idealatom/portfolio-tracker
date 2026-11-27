@@ -1,6 +1,7 @@
 import { base58 } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { test, expect, type Page } from '@playwright/test';
+import { checkAccountAction, chooseAccountAction } from './account-actions';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 test('account rows use balance observation times and the account card keeps wallet details and confirmation accessible', async ({ page }, testInfo) => {
@@ -43,7 +44,7 @@ test('account rows use balance observation times and the account card keeps wall
   const card = page.getByRole('dialog', { name: wallet.name });
   await expect(card.getByRole('link', { name: /DeBank/ })).toHaveAttribute('href', `https://debank.com/profile/${wallet.address}`);
   await expect(card.getByRole('button', { name: 'Confirm all unchanged', exact: true })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Confirm value manually', exact: true }).click();
+  await chooseAccountAction(card, 'Confirm value manually');
   const form = page.getByRole('dialog', { name: 'Edit account' });
   await expect(form.getByLabel('Account name', { exact: true })).toHaveValue(wallet.name);
   await expect(form.getByLabel('Net value (USD)', { exact: false })).toHaveValue('125');
@@ -134,7 +135,7 @@ test('deletes an archived wallet for good after confirmation and keeps the other
   await expect(page.getByRole('button', { name: wallet.name, exact: true })).toBeVisible();
   // The card's Delete asks the same question over the card.
   await page.getByRole('button', { name: wallet.name, exact: true }).click();
-  await page.getByRole('dialog', { name: wallet.name }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await chooseAccountAction(page.getByRole('dialog', { name: wallet.name }), 'Delete');
   await expect(confirm).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('delete-account.png'), fullPage: true });
@@ -165,9 +166,9 @@ test('adds an xpub wallet in automatic mode and shows when its balance is pendin
   await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
   await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Cold storage', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Sync Bitcoin' })).toBeVisible();
+  await checkAccountAction(page.getByRole('dialog', { name: 'Cold storage' }), 'Sync Bitcoin', action => expect(action).toBeVisible());
   // Editing shows the key the wallet is tied to and says how to track another one.
-  await page.getByRole('dialog', { name: 'Cold storage' }).getByRole('button', { name: 'Edit', exact: true }).click();
+  await chooseAccountAction(page.getByRole('dialog', { name: 'Cold storage' }), 'Edit');
   const form = page.getByRole('dialog', { name: 'Edit account' });
   await expect(form.getByText(xpub, { exact: true })).toBeVisible();
   await expect(form.getByText(/Automatic address format\. The public key can’t be changed.*add a new account and archive this one/)).toBeVisible();
@@ -202,8 +203,8 @@ test('keeps a Bitcoin wallet by hand with one net value, the same way as an EVM 
   const card = page.getByRole('dialog', { name: 'Paper wallet' });
   await expect(card.locator('.summary-line > span')).toHaveText(['Bitcoin wallet', 'Entered by hand', 'One net value', '100.0% of portfolio', /^Checked /]);
   await expect(card.getByText(xpub, { exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Confirm value manually' })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Sync Bitcoin' })).toHaveCount(0);
+  await checkAccountAction(card, 'Confirm value manually', action => expect(action).toBeVisible());
+  await checkAccountAction(card, 'Sync Bitcoin', action => expect(action).toHaveCount(0));
 });
 
 test('adds a Bitcoin wallet from the account form and accepts a converted Rotki ypub', async ({ page }) => {
@@ -276,7 +277,7 @@ test('adds a wallet as Manual when every DeBank slot is in use, then frees a slo
   await page.getByRole('button', { name: 'Wallet 1', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet 1' });
   await expect(card.locator('.summary-line')).toContainText('Entered by hand');
-  await expect(card.getByRole('button', { name: 'Sync DeBank', exact: true })).toHaveCount(0);
+  await checkAccountAction(card, 'Sync DeBank', action => expect(action).toHaveCount(0));
   await page.keyboard.press('Escape');
 
   await switchSource(page, 'Backup wallet', 'DeBank sync');
@@ -299,14 +300,14 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet 11' });
   await expect(card.getByText(/Switch a wallet that has a slot to Manual/)).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Sync DeBank' })).toBeDisabled();
+  await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeDisabled());
   await page.keyboard.press('Escape');
 
   await switchSource(page, 'Wallet 1', 'Manual');
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 1 deferred')).toBeVisible();
   await expect(wallet).not.toContainText('No sync slot');
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
-  await expect(card.getByRole('button', { name: 'Sync DeBank' })).toBeEnabled();
+  await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeEnabled());
   await expect(wallet.locator('.value-cell')).toContainText('$125');
 });
 
