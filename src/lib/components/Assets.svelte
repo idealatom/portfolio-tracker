@@ -230,6 +230,12 @@
   ]);
   /** An empty list with filters offers its own "Clear filters", so the toolbar does not repeat it. */
   let emptyOffersClear = $derived(!rows.length && hasPositions && view.hasFilters);
+  let section = $state<HTMLElement>();
+  /**
+   * Where the table settings menu and outdated-price tooltips open: an account's dialog sits in the browser's top layer,
+   * above anything in the page body, so inside one they open in the dialog itself.
+   */
+  let layer = $derived<Element | string>(section?.closest('dialog') ?? 'body');
   let filterToggle = $state<HTMLButtonElement>();
   let chipRow = $state<HTMLElement>();
   /** Keyboard focus moves to the chip that took the removed one's place, or back to the toggle. */
@@ -330,7 +336,7 @@
 {#snippet staleMark(row: typeof allRows[number], column: Column, card = false)}
   {#if row.stale && markerColumn(row, card) === column}
     <Tooltip.Root><Tooltip.Trigger class="stale-mark" aria-label={`${row.stale.label}. ${row.stale.reason}`}><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></svg></Tooltip.Trigger>
-      <Tooltip.Portal><Tooltip.Content class="stale-tooltip" sideOffset={6}><strong>{row.stale.label}</strong><span>{row.stale.reason}</span></Tooltip.Content></Tooltip.Portal>
+      <Tooltip.Portal to={layer}><Tooltip.Content class="stale-tooltip" sideOffset={6}><strong>{row.stale.label}</strong><span>{row.stale.reason}</span></Tooltip.Content></Tooltip.Portal>
     </Tooltip.Root>
   {/if}
 {/snippet}
@@ -339,7 +345,7 @@
 {#snippet tableSettings()}
   <Popover.Root>
     <Popover.Trigger class="icon-button table-settings" aria-label="Table settings" {@attach hint('Table settings')}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg></Popover.Trigger>
-    <Popover.Portal><Popover.Content class="table-settings-menu" align="end" sideOffset={6}>
+    <Popover.Portal to={layer}><Popover.Content class="table-settings-menu" align="end" sideOffset={6}>
       <fieldset><legend>Columns</legend>
         <label class="check-label"><input type="checkbox" checked disabled />Asset</label>
         {#each allColumns as column}{#if column !== 'account' || !accountId}<label class="check-label"><input type="checkbox" checked={!view.hiddenColumns.includes(column)} disabled={column === 'valueUsd'} onchange={(event) => view.setColumnShown(column, event.currentTarget.checked)} />{settingLabels[column]}</label>{/if}{/each}
@@ -393,7 +399,7 @@
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>
-<section class="asset-section" class:compact>
+<section class="asset-section" class:compact bind:this={section}>
   {#if compact}
     <div class="section-heading"><h2>Top holdings</h2><div class="heading-actions">{@render tableSettings()}<a class="button secondary small" href="/assets">View all assets <span aria-hidden="true">→</span></a></div></div>
   {:else}

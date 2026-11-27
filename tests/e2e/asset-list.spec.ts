@@ -98,6 +98,19 @@ test('chips appear only while the panel is folded and Clear keeps the sort from 
   await expect(toggle).toBeFocused();
 });
 
+test('table settings open above an account dialog and change its columns', async ({ page }) => {
+  await page.getByRole('button', { name: 'Open account Wallet', exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Wallet' });
+  await dialog.getByRole('button', { name: 'Table settings' }).click();
+  // A menu left behind the dialog cannot take the click.
+  const share = page.getByLabel('Share', { exact: true });
+  await share.uncheck();
+  await expect(share).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.share:visible')).toHaveCount(0);
+});
+
 test('group totals keep holdings hidden below $1', async ({ page }) => {
   const group = page.getByRole('combobox', { name: 'Group by', exact: true });
   await group.fill('Account');
