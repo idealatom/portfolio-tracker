@@ -308,7 +308,7 @@ export async function applyRomansonBalances(state: PortfolioData, account: Accou
     const terms = balance.terms;
     // A listed position without a quote keeps its entry price and says so, rather than passing for a current price.
     if (terms && !instrument && terms.unitPriceUsd === null) priceMissing = true;
-    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), countryCode: old?.countryCode, ownerId, accountId, name: balance.name,
+    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), ownerId, accountId, name: balance.name,
       instrumentId: instrument?.id ?? null, assetType: instrument ? 'equity' : 'private',
       valuationMode: instrument ? 'market' : terms ? 'manual_price' : 'manual_total',
       manualUnitPrice: terms && !instrument ? terms.unitPriceUsd ?? terms.entryPrice : null, manualTotalValue: terms ? null : balance.investedUsd,

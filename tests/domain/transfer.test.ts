@@ -33,21 +33,23 @@ function compactSnapshot(): Snapshot {
 const header = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note';
 
 describe('JSON transfer', () => {
-  it('preserves account and asset jurisdictions in backups and explicit asset countries in CSV', () => {
+  it('keeps account and position jurisdictions in backups and a position’s own jurisdiction in CSV', () => {
     const data = portfolio();
-    data.accounts[0].countryCode = 'FR';
-    data.positions[0].countryCode = 'PT';
+    data.accounts[0].jurisdiction = 'FR';
+    data.positions[0].jurisdiction = 'PT';
     const restored = validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now)));
     expect(restored.issues).toEqual([]);
-    expect(restored.data?.accounts[0].countryCode).toBe('FR');
-    expect(restored.data?.positions[0].countryCode).toBe('PT');
+    expect(restored.data?.accounts[0].jurisdiction).toBe('FR');
+    expect(restored.data?.positions[0].jurisdiction).toBe('PT');
     const csv = parsePositionCsv(positionsToCsv(data), data);
     expect(csv.issues).toEqual([]);
-    expect(csv.positions[0].countryCode).toBe('PT');
-    data.positions[0].countryCode = 'decentralised';
-    expect(parsePositionCsv(positionsToCsv(data), data).positions[0].countryCode).toBe('decentralised');
-    data.positions[0].countryCode = 'XX';
-    expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).issues.some(issue => issue.path.endsWith('countryCode'))).toBe(true);
+    expect(csv.positions[0].jurisdiction).toBe('PT');
+    data.positions[0].jurisdiction = 'decentralized';
+    expect(parsePositionCsv(positionsToCsv(data), data).positions[0].jurisdiction).toBe('decentralized');
+    for (const invalid of ['XX', 'unspecified', null]) {
+      (data.positions[0] as { jurisdiction?: unknown }).jurisdiction = invalid;
+      expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).issues.some(issue => issue.path.endsWith('jurisdiction'))).toBe(true);
+    }
   });
 
   it('round-trips clock preferences and still accepts backups without them', () => {
@@ -383,18 +385,16 @@ describe('JSON transfer', () => {
 
 describe('CSV positions', () => {
   it.each([
-    { extraHeader: 'listing_date', extraValues: '2026-10-01', countryCode: null },
-    { extraHeader: 'listing_date,country_code', extraValues: '2026-10-01,PT', countryCode: 'PT' }
-  ])('imports a previous export with $extraHeader and drops its retired listing date', ({ extraHeader, extraValues, countryCode }) => {
+    { value: 'cy', jurisdiction: 'CY' },
+    { value: ' Decentralized ', jurisdiction: 'decentralized' },
+    { value: '', jurisdiction: undefined }
+  ])('reads the jurisdiction column "$value" in any letter case', ({ value, jurisdiction }) => {
     const data = portfolio();
-    const csv = `${header},${extraHeader}\nMain,broker,equity,instrument,EXAMPLE,NYSE,USD,2,manual_price,10,,asset,,,,${now},,${extraValues}`;
+    const csv = `${header},jurisdiction\nMain,broker,equity,instrument,EXAMPLE,NYSE,USD,2,manual_price,10,,asset,,,,${now},,"${value}"`;
     const result = parsePositionCsv(csv, data);
     expect(result.issues).toEqual([]);
-    expect(result.positions[0].countryCode).toBe(countryCode);
-    expect(result.positions[0]).not.toHaveProperty('listingDate');
-    const [currentHeader] = positionsToCsv({ ...data, positions: result.positions }).split('\r\n');
-    expect(currentHeader).toContain('"country_code"');
-    expect(currentHeader).not.toContain('listing_date');
+    expect(result.positions[0].jurisdiction).toBe(jurisdiction);
+    expect('jurisdiction' in result.positions[0]).toBe(jurisdiction !== undefined);
   });
 
   it('round-trips quoted multiline text and warns about potential duplicates', () => {

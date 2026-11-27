@@ -1,4 +1,4 @@
-import { jurisdictionKey, normaliseJurisdiction } from '../domain/countries.ts';
+import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/jurisdictions.ts';
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
@@ -133,9 +133,18 @@ function describeInstrument(position: Position, data: PortfolioData) {
   });
 }
 
-function effectiveCountryCode(position?: Position, account?: Account) {
+/** The jurisdiction that applies, own, inherited or by default; null when none does. */
+function effectiveJurisdiction(position: Position | undefined, account: Account | undefined) {
   const key = jurisdictionKey(position, account);
-  return key === 'unspecified' ? null : key;
+  return key === UNSPECIFIED ? null : key;
+}
+
+/** Sets or clears `jurisdiction` from the argument of that name: null or an empty string clears it, absent leaves it. */
+function applyJurisdiction(args: Record<string, unknown>, record: { jurisdiction?: string }) {
+  const value = optionalText(args, 'jurisdiction', 32);
+  if (value === undefined) return;
+  if (value?.trim()) record.jurisdiction = normalizeJurisdiction(value);
+  else delete record.jurisdiction;
 }
 
 function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
@@ -151,7 +160,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     ...(position.entryPrice !== undefined ? { entryPrice: position.entryPrice, feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
-    countryCode: position.countryCode ?? null, effectiveCountryCode: effectiveCountryCode(position, account),
+    jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
     withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
     synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
@@ -161,7 +170,7 @@ function describeAccount(account: Account, data: PortfolioData, value: Valuation
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
   const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'romanson') && value?.missingCount;
   return compact({
-    id: account.id, name: account.name, kind: account.kind, countryCode: account.countryCode ?? null, effectiveCountryCode: effectiveCountryCode(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
+    id: account.id, name: account.name, kind: account.kind, jurisdiction: account.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
     ...(isSynced(account) ? { lastSyncedAt: account.totalObservedAt } : {}),
     ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
@@ -330,8 +339,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (restriction !== undefined) next.withdrawalRestriction = restriction ?? '';
   const protocol = optionalText(args, 'protocol', 200);
   if (protocol !== undefined) next.protocol = protocol?.trim() || null;
-  const country = optionalText(args, 'countryCode', 32);
-  if (country !== undefined) next.countryCode = country ? normaliseJurisdiction(country) || null : null;
+  applyJurisdiction(args, next);
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   if (cash) next.websiteUrl = null;
@@ -376,8 +384,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const name = text(args, 'name');
   if (name !== undefined) next.name = name.trim();
   if (!next.name) fail('name is required to create an account.');
-  const country = optionalText(args, 'countryCode', 32);
-  if (country !== undefined) next.countryCode = country ? normaliseJurisdiction(country) || null : null;
+  applyJurisdiction(args, next);
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;
@@ -532,7 +539,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         address: { type: 'string', description: 'EVM wallet address (0x…); required for kind "evm", set only when creating.' },
         bitcoinXpub: { type: 'string', description: 'Bitcoin mainnet account public key (xpub, ypub or zpub). Required for Bitcoin accounts on creation.' },
         bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
-        countryCode: { type: ['string', 'null'], description: 'ISO 3166-1 alpha-2 jurisdiction, e.g. CY or AE, or "decentralised". An asset inherits its account country when unset.' },
+        jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized" for self-custody; null clears it. Unset, EVM and Bitcoin wallets count as decentralized and other accounts as unspecified.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
         sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and Romanson sync are configured in the web app.' },
@@ -616,7 +623,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         protocol: { type: ['string', 'null'], description: 'DeFi protocol name.' },
         note: { type: ['string', 'null'], maxLength: 4000 },
         withdrawalRestriction: { type: ['string', 'null'], maxLength: 4000, description: 'Withdrawal terms, e.g. notice period.' },
-        countryCode: { type: ['string', 'null'], description: 'ISO 3166-1 alpha-2 jurisdiction, e.g. CY or AE, or "decentralised". An asset inherits its account country when unset.' },
+        jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized"; null clears it. Unset, the position takes its account’s effective jurisdiction.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the position.' }
       } },
       run: async args => {

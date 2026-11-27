@@ -227,7 +227,7 @@ function applyBalances(state: StoredPortfolio, account: Account, balances: Balan
     const token = market ? state.instruments.find(row => row.provider === 'binance' && row.providerId === balance.asset)
       ?? instrument(balance.asset) : null;
     if (token) instruments.set(token.id, token);
-    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), countryCode: old?.countryCode, ownerId, accountId, instrumentId: token?.id ?? null,
+    const next = newPosition({ id: old?.id ?? crypto.randomUUID(), ownerId, accountId, instrumentId: token?.id ?? null,
       name: balance.asset, assetType: market ? 'crypto' : 'cash', quantity: balance.quantity, valuationMode: market ? 'market' : 'fx',
       currency: market ? 'USD' : balance.asset, pool: balance.section, observedAt: now, observationId: observation.id,
       source: 'binance', locked: balance.locked, version: (old?.version ?? 0) + 1 });

@@ -105,7 +105,7 @@ export async function refreshBitcoinWallet(account: Account, { state, rpc, trans
   const now = new Date().toISOString();
   const previous = state.positions.find(position => position.accountId === current.id && position.source === 'bitcoin' && !position.closed);
   const position = newPosition({
-    id: previous?.id ?? crypto.randomUUID(), countryCode: previous?.countryCode, ownerId, accountId: current.id, instrumentId: bitcoinInstrument.id, name: 'Bitcoin',
+    id: previous?.id ?? crypto.randomUUID(), ownerId, accountId: current.id, instrumentId: bitcoinInstrument.id, name: 'Bitcoin',
     assetType: 'crypto', quantity: balance.quantity, valuationMode: 'market', observedAt: now, observationId: crypto.randomUUID(),
     source: 'bitcoin', version: (previous?.version ?? 0) + 1
   });

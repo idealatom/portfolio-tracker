@@ -19,7 +19,8 @@ export interface Account {
   id: string;
   ownerId: string;
   name: string;
-  countryCode?: string | null;
+  /** A country code or "decentralized"; unset, the account kind decides (see `jurisdictionKey`). */
+  jurisdiction?: string;
   websiteUrl?: string | null;
   kind: AccountKind;
   address: string | null;
@@ -63,8 +64,8 @@ export interface Position {
   privateInstrument?: Instrument;
   iconUrl?: string | null;
   protocolIconUrl?: string | null;
-  /** Optional jurisdiction override; otherwise the asset uses its account country. */
-  countryCode?: string | null;
+  /** Overrides the account's jurisdiction for this position. */
+  jurisdiction?: string;
   /** Website whose favicon replaces the automatic icon of a manual position. */
   websiteUrl?: string | null;
   name: string;

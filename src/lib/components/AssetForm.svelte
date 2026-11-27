@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { checkDates, Decimal, evaluatePosition, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
   import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
+  import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
   import { assetCategory, checkedAt, englishValidation, formatMoney, localDay } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
@@ -9,7 +10,7 @@
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
-  import CountryField from './CountryField.svelte';
+  import JurisdictionField from './JurisdictionField.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
   let { position, accountId, initialType, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; initialType?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
@@ -298,7 +299,7 @@
     {/if}
   {/if}
 
-  <CountryField bind:value={draft.countryCode} inherited={data.accounts.find(account => account.id === draft.accountId)?.countryCode} />
+  <JurisdictionField bind:value={draft.jurisdiction} fallback={jurisdictionKey(undefined, data.accounts.find(account => account.id === draft.accountId))} from="account" />
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
   <details class="form-details more-options" bind:open={moreOpen}>

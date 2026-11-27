@@ -594,6 +594,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .kpi-strip dd small{font-size:12px;font-weight:400;color:var(--muted)}
 .chart-panel.hero{padding:26px 28px 22px}
 .overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-bottom:20px;align-items:start}
+/* A fourth panel, By jurisdiction, takes the third column; availability then spans the row below. */
+.overview-grid.with-jurisdictions>.availability-panel{grid-column:1/-1}
 .overview-grid>.allocation-panel>.section-heading{margin-bottom:14px}
 /* The link keeps its tap target without pushing its heading below the neighbouring panels' headings. */
 .overview-grid>.allocation-panel>.section-heading>.text-link{margin-block:-8px}
@@ -605,6 +607,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 @media(max-width:1200px){
   .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .availability-panel{grid-column:1/-1}
+  .overview-grid.with-jurisdictions>.availability-panel{grid-column:auto}
   .main-content{padding-top:26px}
   .chart-panel.hero{padding:22px}
 }

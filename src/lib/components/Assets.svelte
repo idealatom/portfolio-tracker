@@ -8,8 +8,8 @@
   import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
-  import { countryName, jurisdictionKey, jurisdictionOptions } from '#lib/domain/countries.ts';
-  import CountryFlag from './CountryFlag.svelte';
+  import { jurisdictionKey, jurisdictionName, jurisdictionOptions, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
+  import JurisdictionIcon from './JurisdictionIcon.svelte';
   import { chainById } from '#lib/catalog.ts';
   import ActionIcon from './ActionIcon.svelte';
   import AssetIcon from './AssetIcon.svelte';
@@ -122,7 +122,7 @@
     const staleAbout = !position.closed && value?.valueUsd != null && value.stale ? staleSubject(value, position) : null;
     return {
       position, instrument, value, valueUsd, share: shareOf(valueUsd, position.direction === 'liability')?.toFixed() ?? null,
-      country: jurisdictionKey(position, account),
+      jurisdiction: jurisdictionKey(position, account),
       quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, trend,
       change: trend?.change?.percent ?? null,
       investment: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, quotes).investment : undefined,
@@ -143,7 +143,7 @@
     return (view.showClosed || !position.closed && !row.account?.archived)
       && (!accountId || position.accountId === accountId)
       && (!view.accounts.length || view.accounts.includes(position.accountId))
-      && (!view.countries.length || view.countries.includes(row.country))
+      && (!view.jurisdictions.length || view.jurisdictions.includes(row.jurisdiction))
       && (!view.types.length || view.types.includes(row.assetClass))
       && (!view.availabilities.length || !position.closed && !row.account?.archived && view.availabilities.includes(row.availability))
       && (!view.selectedNetworks.length || row.chainId !== null && view.selectedNetworks.includes(row.chainId))
@@ -201,17 +201,19 @@
   let protocols = $derived([...new Set(scopedRows.map(row => row.position.protocol).filter((value): value is string => !!value))].map(name => ({ value: name, label: name, iconUrl: data.positions.find(position => position.protocol === name && position.protocolIconUrl)?.protocolIconUrl ?? data.positions.find(position => position.protocol === name && !position.privateInstrument && !position.instrumentId)?.iconUrl ?? null })));
   /** Asset class choices; class keys are also asset type keys, so each keeps its type icon. */
   const typeOptions = Object.entries(classLabels).map(([value, label]) => ({ value, label, type: value }));
-  let countryOptions = $derived.by(() => {
-    const present = new Set(scopedRows.map(row => row.country));
-    return [{ value: 'unspecified', label: 'Unspecified' }, ...jurisdictionOptions].filter(option =>
-      present.has(option.value) || view.countries.includes(option.value));
+  /** Jurisdictions held here, plus any still selected; the filter only shows once there are two to choose between. */
+  let jurisdictionChoices = $derived.by(() => {
+    const present = new Set(scopedRows.map(row => row.jurisdiction));
+    return [{ value: UNSPECIFIED, label: jurisdictionName(UNSPECIFIED) }, ...jurisdictionOptions]
+      .filter(option => present.has(option.value) || view.jurisdictions.includes(option.value))
+      .map(option => ({ ...option, jurisdiction: option.value }));
   });
   /** Wallet totals can exceed the holdings listed under them; that remainder has unknown availability too. */
 
 
 
 
-  const groupOptions = [{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }];
+  const groupOptions = [{ value: 'none', label: 'No grouping' }, { value: 'account', label: 'Account' }, { value: 'type', label: 'Asset class' }, { value: 'jurisdiction', label: 'Jurisdiction' }, { value: 'instrument', label: 'Instrument' }, { value: 'protocol', label: 'DeFi protocol' }];
 
   const availabilityOptions = [{ value: 'available', label: 'Available' }, { value: 'locked', label: 'Locked' }, { value: 'unknown', label: 'Unknown' }];
 
@@ -219,7 +221,7 @@
 
   let accountOptions = $derived(data.accounts.map((item) => ({ value: item.id, label: item.name, website: item.websiteUrl ?? null })));
 
-  type Filter = 'types' | 'accounts' | 'availabilities' | 'qualities' | 'selectedNetworks' | 'selectedProtocols';
+  type Filter = 'types' | 'accounts' | 'jurisdictions' | 'availabilities' | 'qualities' | 'selectedNetworks' | 'selectedProtocols';
   function selections(key: Filter, name: string, options: { value: string; label: string }[]) {
     return view[key].map(value => ({
       id: `${key}:${value}`,
@@ -231,6 +233,7 @@
   let chips = $derived([
     ...selections('types', 'Class', typeOptions),
     ...selections('accounts', 'Account', accountOptions),
+    ...selections('jurisdictions', 'Jurisdiction', jurisdictionChoices),
     ...selections('availabilities', 'Availability', availabilityOptions),
     ...selections('qualities', 'Status', qualityOptions),
     ...selections('selectedNetworks', 'Network', networks),
@@ -293,6 +296,7 @@
     if (view.grouping === 'protocol') return { key: position.protocol ?? '', label: position.protocol ?? 'Not in DeFi' };
     if (view.grouping === 'account') return { key: position.accountId, label: accountsById.get(position.accountId)?.name ?? 'Account' };
     if (view.grouping === 'type') { const assetClass = classOf(position); return { key: assetClass, label: classLabels[assetClass] }; }
+    if (view.grouping === 'jurisdiction') { const key = jurisdictionKey(position, accountsById.get(position.accountId)); return { key, label: jurisdictionName(key) }; }
     const instrument = instrumentOf(position);
     return instrument ? { key: instrumentIdentity(instrument), label: `${instrument.symbol} · ${instrument.exchange ?? chainById(instrument.chainId)?.name ?? instrument.name}` } : { key: position.id, label: positionName(position) };
   }
@@ -317,8 +321,9 @@
 </script>
 
 {#snippet location(chainId: string | null, position: Position)}
-  {@const country = jurisdictionKey(position, accountsById.get(position.accountId))}
-  {#if country !== 'unspecified'}<span class="asset-location"><CountryFlag code={country} />{countryName(country)}</span>{/if}
+  <!-- Only a jurisdiction someone set: a wallet's default would repeat "Decentralized" on every token row. -->
+  {@const jurisdiction = position.jurisdiction ?? accountsById.get(position.accountId)?.jurisdiction}
+  {#if jurisdiction}<span class="asset-location"><JurisdictionIcon {jurisdiction} />{jurisdictionName(jurisdiction)}</span>{/if}
   {#if chainId}<span class="asset-location"><EntityIcon {chainId} label={chainById(chainId)?.name ?? chainId} />{chainById(chainId)?.name ?? `Chain ${chainId}`}</span>{/if}
   {#if position.protocol}<span class="asset-location" {@attach hint('DeFi protocol')}><EntityIcon url={position.protocolIconUrl ?? (!position.privateInstrument && !position.instrumentId ? position.iconUrl : null)} label={position.protocol} />{position.protocol}</span>{/if}
 {/snippet}
@@ -329,7 +334,7 @@
 {/snippet}
 
 {#snippet groupName(key: string)}
-  {#if view.grouping === 'account'}<AccountName account={data.accounts.find(account => account.id === key)} />{:else}<span class="select-option-label">{#if view.grouping === 'protocol' && key}<EntityIcon url={protocols.find(protocol => protocol.value === key)?.iconUrl} label={key} />{:else if view.grouping === 'type'}<TypeIcon type={key} />{/if}{groups.get(key)!.label}</span>{/if}
+  {#if view.grouping === 'account'}<AccountName account={data.accounts.find(account => account.id === key)} />{:else}<span class="select-option-label">{#if view.grouping === 'protocol' && key}<EntityIcon url={protocols.find(protocol => protocol.value === key)?.iconUrl} label={key} />{:else if view.grouping === 'type'}<TypeIcon type={key} />{:else if view.grouping === 'jurisdiction'}<JurisdictionIcon jurisdiction={key} />{/if}{groups.get(key)!.label}</span>{/if}
 {/snippet}
 
 <!-- Value figures are whole dollars, like the accounts list; one that dropped cents shows the exact amount on hover. -->
@@ -452,6 +457,7 @@
       <div class="asset-filter-fields">
         <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
         {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={accountOptions} />{/if}
+        {#if jurisdictionChoices.length > 1 || view.jurisdictions.length}<SearchSelect label="Country / Jurisdiction" hideLabel bind:value={view.jurisdictions} sort={false} placeholder="All jurisdictions" options={jurisdictionChoices} />{/if}
         <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={availabilityOptions} />
         <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any status" options={qualityOptions} />
         {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}

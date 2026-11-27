@@ -38,6 +38,16 @@ describe('portfolio valuation', () => {
     ]));
   });
 
+  it('groups by a key function, such as each holding’s jurisdiction', () => {
+    const data = state([position, { ...position, id: 'own', manualUnitPrice: '20' }, { ...position, id: 'other', manualUnitPrice: '30' }]);
+    const jurisdictions: Record<string, string> = { p: 'FR', own: 'PT', other: 'FR' };
+    const groups = groupValuation(evaluatePortfolio(data, now), item => jurisdictions[item.positionId!]);
+    expect(groups).toEqual([
+      expect.objectContaining({ key: 'FR', label: 'FR', valueUsd: '800', sharePercent: '80' }),
+      expect.objectContaining({ key: 'PT', label: 'PT', valueUsd: '200', sharePercent: '20' })
+    ]);
+  });
+
   it('keeps an unclassified wallet total unknown and never counts its detail positions twice', () => {
     const data = state([{ ...position, quantity: '1', manualUnitPrice: '80', locked: true, observationId: 'current' }]);
     data.accounts = [{ ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: now, observationId: 'current' }];

@@ -2,6 +2,8 @@
   import { hint } from './hint';
   import { goto } from '$app/navigation';
   import { groupValuation } from '#lib/domain/index.ts';
+  import { jurisdictionKey, jurisdictionName, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
+  import JurisdictionIcon from './JurisdictionIcon.svelte';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import AccountName from './AccountName.svelte';
@@ -30,6 +32,14 @@
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
   let allocation = $derived(groupValuation(valuation, 'assetClass').map(group => ({ ...group, label: classLabels[group.key as keyof typeof classLabels] ?? group.label })));
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
+  let jurisdictionAllocation = $derived.by(() => {
+    const positions = new Map(data.positions.map(position => [position.id, position]));
+    const accounts = new Map(data.accounts.map(account => [account.id, account]));
+    return groupValuation(valuation, item => jurisdictionKey(item.positionId ? positions.get(item.positionId) : undefined, accounts.get(item.accountId)))
+      .map(group => ({ ...group, label: jurisdictionName(group.key) }));
+  });
+  /** Shown once anything has a jurisdiction, set or by default; all unspecified, the panel would say nothing. */
+  let showJurisdictions = $derived(jurisdictionAllocation.some(group => group.key !== UNSPECIFIED));
   let availability = $derived(groupValuation(valuation, 'availability').map(group => ({ ...group, label: availabilityLabels[group.key as keyof typeof availabilityLabels] ?? group.label })));
   let locked = $derived(availability.find(group => group.key === 'locked'));
   // The chart shows the whole portfolio, one category or one account; saved history keeps totals for each.
@@ -121,7 +131,7 @@
     </details>
   {/if}
 
-  <div class="overview-grid">
+  <div class="overview-grid" class:with-jurisdictions={showJurisdictions}>
     <section class="allocation-panel">
       <div class="section-heading"><h2>Asset allocation</h2></div>
       {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
@@ -132,6 +142,12 @@
         <AllocationChart label="By account" groups={accountAllocation} onselect={onopenaccount ? (group) => { const account = data.accounts.find(account => account.id === group.key); if (account) onopenaccount(account); } : undefined}>{#snippet children(group)}<AccountName account={data.accounts.find(account => account.id === group.key)} />{/snippet}</AllocationChart>
       {:else}<p class="muted allocation-empty">No accounts yet.</p><button class="button secondary" onclick={onaddaccount}><ActionIcon name="add" />Add account</button>{/if}
     </section>
+    {#if showJurisdictions}
+      <section class="allocation-panel">
+        <div class="section-heading"><h2>By jurisdiction</h2></div>
+        <AllocationChart label="By jurisdiction" groups={jurisdictionAllocation} colorByKey={{ [UNSPECIFIED]: 'var(--chart-neutral)' }} onselect={(group) => goto(`/assets?jurisdiction=${encodeURIComponent(group.key)}`)}>{#snippet children(group)}<span class="select-option-label"><JurisdictionIcon jurisdiction={group.key} />{group.label}</span>{/snippet}</AllocationChart>
+      </section>
+    {/if}
     <section class="allocation-panel availability-panel">
       <div class="section-heading"><h2>Asset availability</h2></div>
       <AllocationChart variant="bar" label="Asset availability" colorByKey={{ available: 'var(--chart-1)', locked: 'var(--chart-3)', unknown: 'var(--chart-neutral)' }} groups={availability} onselect={(group) => goto(`/assets?availability=${encodeURIComponent(group.key)}`)} />
