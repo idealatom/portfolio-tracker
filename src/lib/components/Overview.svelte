@@ -86,7 +86,7 @@
       <dl class="kpi-strip">
         <div><dt>Assets</dt><dd><RollingNumber text={overviewMoney(valuation.assetsUsd, valuation)} value={valuation.assetsUsd} /></dd></div>
         <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}><RollingNumber text={overviewMoney(valuation.liabilitiesUsd, valuation)} value={valuation.liabilitiesUsd} /></dd></div>
-        <div><dt>Locked</dt><dd><RollingNumber text={locked ? overviewMoney(locked.valueUsd, locked) : '$0'} value={locked?.valueUsd ?? '0'} /></dd></div>
+        <div><dt>Locked</dt><dd><RollingNumber text={locked ? overviewMoney(locked.valueUsd, locked) : overviewMoney('0')} value={locked?.valueUsd ?? '0'} /></dd></div>
         <div><dt>Accounts</dt><dd>{activeAccounts.length}{#if valuation.valuedCount < valuation.totalCount} <small>· {valuation.totalCount - valuation.valuedCount} unvalued</small>{/if}</dd></div>
         <div><dt>Last observation</dt><dd>{#if valuation.latestObservedAt}<RelativeTime value={valuation.latestObservedAt} settings={data.settings} />{:else}Not available{/if}</dd></div>
       </dl>

@@ -270,7 +270,7 @@ test('searches by company, loads a quote, converts display currency and saves a 
   await dialog.getByText('More options', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Currency', exact: true }).fill('EUR');
   await page.getByRole('option', { name: /^EUR ·/ }).click();
-  await expect(dialog.getByText('Price: 80.00 EUR', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Price: €80.00', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('add-stock.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
   await expect(dialog).toBeHidden();

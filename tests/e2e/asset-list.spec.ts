@@ -638,6 +638,27 @@ test('saves preferences as soon as one is chosen, with no save button', async ({
   await expect(twelveHour).toBeChecked();
 });
 
+test('shows numbers and money in the chosen format everywhere', async ({ page }, testInfo) => {
+  await page.goto('/settings');
+  const preferences = page.locator('.settings-panel').filter({ has: page.getByRole('heading', { name: 'Preferences', exact: true }) });
+  await expect(preferences.getByRole('radio', { name: '1,234.56', exact: true })).toBeChecked();
+  await expect(preferences.getByRole('radio', { name: '$1,234', exact: true })).toBeChecked();
+  await preferences.getByRole('radio', { name: /^1\s234,56$/ }).check();
+  // The currency samples follow the number format just chosen.
+  await preferences.getByRole('radio', { name: /^1\s234\sUSD$/ }).check();
+  await expect.poll(() => storedSettings(page)).toMatchObject({ numberFormat: 'space_comma', currencyFormat: 'code_after' });
+  await page.screenshot({ path: testInfo.outputPath('number-preferences.png'), fullPage: true });
+  await page.reload();
+  await expect(preferences.getByRole('radio', { name: /^1\s234\sUSD$/ })).toBeChecked();
+  await page.goto('/assets');
+  await expect(page.getByText(/^100\sUSD$/).filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText(/^66,7%$/).filter({ visible: true }).first()).toBeVisible();
+  await openAssetFilters(page);
+  await expect(page.getByLabel(/^Hide values below 1\sUSD$/)).toBeVisible();
+  await expect(page.getByText('$', { exact: false })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('number-format-assets.png'), fullPage: true });
+});
+
 test('allocation charts retain debts and missing values without drawing negative slices', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
