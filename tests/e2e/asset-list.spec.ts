@@ -111,6 +111,18 @@ test('table settings open above an account dialog and change its columns', async
   await expect(dialog.locator('.share:visible')).toHaveCount(0);
 });
 
+test('values read in whole dollars and give the exact amount on hover', async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions.find((position: { name: string }) => position.name === 'Gamma medium').manualTotalValue = '20.46';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  const value = page.locator('.asset-table tbody tr, .mobile-asset').filter({ visible: true }).filter({ hasText: 'Gamma medium' }).locator('.rounded');
+  await expect(value).toHaveText('$20');
+  await expect(value).toHaveAccessibleDescription('Exact: 20.46');
+});
+
 test('group totals keep holdings hidden below $1', async ({ page }) => {
   const group = page.getByRole('combobox', { name: 'Group by', exact: true });
   await group.fill('Account');
@@ -236,7 +248,7 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   const headings = page.locator('.asset-group:visible, .mobile-asset-group:visible');
   await expect(headings).toHaveCount(1);
   await expect(headings).toContainText('Stocks');
-  await expect(headings).toContainText('$200.00');
+  await expect(headings).toContainText('$200');
   await page.goto('/');
   const allocation = allocationPanel(page, 'Asset allocation');
   await expect(allocation.locator('.allocation-row')).toHaveCount(2);
@@ -767,7 +779,7 @@ test('hides columns from the table settings, keeps the choice and marks an outda
   await expect(visible('Price (USD)')).toHaveCount(0);
   await expect(visible('Share')).toHaveCount(0);
   // With the price hidden, the marker moves beside the value.
-  await expect(marker.locator('..')).toContainText('$100.00');
+  await expect(marker.locator('..')).toContainText('$100');
 
   // The choice stays after a reload, and one action shows every column again.
   await page.reload();

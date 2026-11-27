@@ -18,8 +18,9 @@
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import RollingNumber from './RollingNumber.svelte';
+  import ExactNumber from './ExactNumber.svelte';
   import { allColumns, AssetView, settingLabels, sortLabels, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
-  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
+  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, listMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, accountId, onconfirmall, onclasschange, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
@@ -320,7 +321,8 @@
   {#if view.grouping === 'account'}<AccountName account={data.accounts.find(account => account.id === key)} />{:else}<span class="select-option-label">{#if view.grouping === 'protocol' && key}<EntityIcon url={protocols.find(protocol => protocol.value === key)?.iconUrl} label={key} />{:else if view.grouping === 'type'}<TypeIcon type={key} />{/if}{groups.get(key)!.label}</span>{/if}
 {/snippet}
 
-{#snippet sumValue(sum: Sum)}<RollingNumber text={estimateMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))} value={sum.known ? sum.value.toFixed() : null} />{/snippet}
+<!-- Value figures are whole dollars, like the accounts list; one that dropped cents shows the exact amount on hover. -->
+{#snippet sumValue(sum: Sum)}<ExactNumber text={listMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))} exact={sum.known ? sum.value.toFixed() : null} />{/snippet}
 
 {#snippet groupValue(key: string)}{@render sumValue(groups.get(key)!)}{/snippet}
 
@@ -358,7 +360,7 @@
 {#snippet cell(row: typeof allRows[number], column: Column, index: number)}
   {#if column === 'account'}<td>{@render accountCell(row.account)}<div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
   {:else if column === 'quantity'}<td class="number" {@attach hint(row.quantity ? formatQuantity(row.quantity) : undefined)}><span class="figure">{shortQuantity(row.quantity)}{@render staleMark(row, 'quantity')}</span>{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
-  {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price" {@attach hint(row.price ? `$${formatQuantity(row.price)}` : undefined)}><RollingNumber text={shortPrice(row.price)} value={row.price} /></span>{@render staleMark(row, 'price')}</span></td>
+  {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price"><RollingNumber text={shortPrice(row.price)} value={row.price} /></span>{@render staleMark(row, 'price')}</span></td>
   {:else if column === 'change'}<td class="number trend-cell"><span class="trend">{#if historyLoading && !row.position.closed}{@render trendSkeleton(index)}{:else}{#if row.trend}<Sparkline points={row.trend.points} />{/if}{@render change(row.trend?.change)}{/if}</span></td>
   {:else if column === 'valueUsd'}<td class="number">{@render valueCell(row)}</td>
   {:else}<td class="number share-cell">{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</td>{/if}
@@ -395,7 +397,7 @@
 {/snippet}
 
 {#snippet valueCell(row: typeof allRows[number], card = false)}
-  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><RollingNumber text={estimateMoney(row.valueUsd ?? null, row.value)} value={row.valueUsd} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
+  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>
