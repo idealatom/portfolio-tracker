@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyMutation } from '../../src/lib/shared/operations.ts';
+import { newInstrument } from '../../src/lib/domain/records.ts';
 import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 const owner = '11111111-1111-4111-8111-111111111111';
@@ -110,6 +111,14 @@ describe('shared mutations', () => {
     original.positions.push(position);
     const updated = applyMutation(original, 'confirm_position', { id: position.id, version: 1 }, owner, now).state.positions[0];
     expect(updated).toMatchObject({ observedAt: now, priceObservedAt: now, stale: false });
+  });
+
+  it('confirms the entry price of a holding without a market quote', () => {
+    const original = state();
+    const position: Position = { id: crypto.randomUUID(), ownerId: owner, accountId: account.id, instrumentId: null, name: 'Seed token', assetType: 'crypto', kind: 'standard', direction: 'asset', quantity: '10', valuationMode: 'market', entryPrice: '2', privateInstrument: newInstrument({ id: crypto.randomUUID(), assetType: 'crypto', name: 'Seed token', symbol: 'SEED', provider: 'coingecko', providerId: 'seed-token' }), currency: 'USD', manualUnitPrice: null, manualTotalValue: null, chainId: null, protocol: null, pool: null, observedAt: '2026-01-01T00:00:00Z', priceObservedAt: '2026-01-01T00:00:00Z', observationId: null, source: 'manual', stale: false, note: '', unlockAt: null, withdrawalRestriction: '', closed: false, version: 1 };
+    original.positions.push(position);
+    const updated = applyMutation(original, 'confirm_position', { id: position.id, version: 1 }, owner, now).state.positions[0];
+    expect(updated).toMatchObject({ observedAt: now, priceObservedAt: now });
   });
 
   it('saves a website for a manual asset icon and rejects unsafe addresses', () => {

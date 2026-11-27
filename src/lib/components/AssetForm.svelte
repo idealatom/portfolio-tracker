@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, confirmationDays, Decimal, evaluatePosition, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, confirmationDays, Decimal, evaluatePosition, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
   import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
   import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
@@ -47,10 +47,7 @@
   let selectedInstrument = $derived(data.instruments.find((item) => item.id === draft.instrumentId));
   let stock = $derived(assetCategory(draft.assetType) === 'equity');
   let automaticStock = $derived(stock && draft.valuationMode === 'market');
-  let showsPriceReminder = $derived(draft.source === 'manual' && (
-    draft.valuationMode === 'manual_price' || draft.valuationMode === 'manual_total' ||
-    (draft.valuationMode === 'market' && !!draft.entryPrice && !data.quotes.some(quote => quote.instrumentId === draft.instrumentId && quote.kind !== 'fx'))
-  ));
+  let showsPriceReminder = $derived(draft.source === 'manual' && pricedByHand(draft, quoteIndex(data.quotes)));
   let knownCoin = $derived(popularCoins.find(item => item.id === coin));
   let coinOptions = $derived([
     ...instruments.filter(() => isCrypto).map(item => ({ value: `instrument:${item.id}`, label: `${item.name} · ${item.symbol} · ${chainById(item.chainId)?.name ?? item.provider ?? 'Verified'}`, instrument: item })),
@@ -61,7 +58,7 @@
   let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
   let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
   let showsTerms = $derived(!cash || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent);
-  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -303,18 +300,6 @@
     {/if}
   {/if}
 
-  {#if showsPriceReminder}
-    <label>Price reminder
-      <select bind:value={() => draft.priceReminder ?? '', (value: PriceReminder | '') => draft.priceReminder = value || undefined}>
-        <option value="">Default · every {confirmationDays(draft.assetType)} days</option>
-        {#each PRICE_REMINDERS as reminder}
-          <option value={reminder}>{reminder === 'never' ? 'Never' : `Every ${confirmationDays(draft.assetType, reminder)} days`}</option>
-        {/each}
-      </select>
-      <small>When to ask you to confirm the value you entered.</small>
-    </label>
-  {/if}
-
   <JurisdictionField bind:value={draft.jurisdiction} fallback={jurisdictionKey(undefined, data.accounts.find(account => account.id === draft.accountId))} from="account" />
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
@@ -343,6 +328,17 @@
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<DecimalInput bind:value={quoteUnitFactor} required placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
       {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>{/if}
+      {#if showsPriceReminder}
+        <label>Price reminder
+          <select bind:value={() => draft.priceReminder ?? '', (value: PriceReminder | '') => draft.priceReminder = value || undefined}>
+            <option value="">Default · every {confirmationDays(draft.assetType)} days</option>
+            {#each PRICE_REMINDERS as reminder}
+              <option value={reminder}>{reminder === 'never' ? 'Never' : `Every ${confirmationDays(draft.assetType, reminder)} days`}</option>
+            {/each}
+          </select>
+          <small>When to ask you to confirm the value you entered.</small>
+        </label>
+      {/if}
       {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
       <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>

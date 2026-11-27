@@ -30,6 +30,8 @@ test('disables reminders for a fixed price without renewing the confirmation', a
   await car.getByRole('button', { name: 'Edit position' }).click();
   const form = page.getByRole('dialog', { name: 'Edit asset' });
   const reminder = form.getByRole('combobox', { name: 'Price reminder' });
+  await expect(reminder).toBeHidden();
+  await form.getByText('More options').click();
   await expect(reminder.locator('option:checked')).toHaveText('Default · every 90 days');
   await reminder.selectOption('never');
   await page.screenshot({ path: testInfo.outputPath('price-reminder-setting.png') });
@@ -43,6 +45,11 @@ test('disables reminders for a fixed price without renewing the confirmation', a
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0])).toMatchObject({
     observedAt: confirmed, priceObservedAt: confirmed, priceReminder: 'never'
   });
+  // A chosen reminder opens More options, so it shows when the form opens again.
+  await car.getByRole('button', { name: 'Edit position' }).click();
+  await expect(reminder).toHaveValue('never');
+  await page.keyboard.press('Escape');
+  await expect(form).toBeHidden();
   await page.goto('/');
   await expect(page.locator('.attention-panel')).toHaveCount(0);
 });

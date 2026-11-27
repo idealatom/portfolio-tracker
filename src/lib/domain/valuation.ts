@@ -24,6 +24,12 @@ export function confirmationDays(assetType: AssetType, reminder?: PriceReminder)
   return assetType === 'private' || assetType === 'other' ? reminderDays.quarterly : reminderDays.weekly;
 }
 
+/** Whether the owner's own figure prices a position: a hand-entered price or total, or the entry price of a holding without a market quote. */
+export function pricedByHand(position: Pick<Position, 'valuationMode' | 'instrumentId' | 'entryPrice'>, quotes: QuoteIndex): boolean {
+  return position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total'
+    || (position.valuationMode === 'market' && position.entryPrice !== undefined && !quotes.market(position.instrumentId));
+}
+
 // Plain fiat-pegged tokens by symbol and peg currency. Yield-bearing wrappers (sUSDe, sDAI) stay crypto.
 const stablecoins: Record<string, string> = Object.fromEntries([
   ...'USDC USDT USDT0 DAI USDS USDE FDUSD PYUSD TUSD USDP GUSD BUSD USDBC FRAX FRXUSD LUSD BOLD GHO CRVUSD DOLA USD0 USD1 RLUSD USDG USDTB AUSD USDF FEUSD USDHL USDXL'
@@ -120,7 +126,8 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
 
 function valuePosition(position: Position, instrument: Instrument | undefined, quotes: QuoteIndex, now: string) {
   const market = quotes.market(position.instrumentId);
-  const entryFallback = position.valuationMode === 'market' && !market && position.entryPrice !== undefined;
+  const manualPrice = pricedByHand(position, quotes);
+  const entryFallback = manualPrice && position.valuationMode === 'market';
   // A DeBank holding keeps DeBank's value until its token has a market quote, or when the token has none.
   const debankValue = position.source === 'debank' && (position.valuationMode === 'manual_total' || (position.valuationMode === 'market' && !market));
   const currency = position.valuationMode === 'market' && !entryFallback ? instrument?.currency ?? position.currency : position.currency;
@@ -137,15 +144,13 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   const localValue = value;
   if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
   if (value !== null && position.direction === 'liability') value = value.negated();
-  const manualPrice = entryFallback || position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total';
   const romansonValue = position.source === 'romanson' && position.valuationMode !== 'market';
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
   const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const fxStale = (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
-  const ignoreManualReminder = manualPrice && position.source === 'manual' && position.priceReminder === 'never';
-  const staleWithoutFx = (position.stale && !ignoreManualReminder)
+  const staleWithoutFx = position.stale
     || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson') && olderThan(position.observedAt, now, 1))
     || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType, position.priceReminder) : 1));
@@ -168,7 +173,7 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   return {
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale: staleWithoutFx || fxStale,
-    ...(manualPrice && position.source === 'manual' && fxStale && !staleWithoutFx ? { staleFxOnly: true } : {}),
+    ...(fxStale && !staleWithoutFx ? { staleFxOnly: true } : {}),
     priceKind: (debankValue || romansonValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
     source: (debankValue ? 'debank' : manualPrice && !romansonValue ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,

@@ -166,6 +166,7 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   priceObservedAt: string | null;
   priceKind: Quote['kind'] | 'manual' | 'missing';
   source: 'manual' | 'debank' | 'market';
+  /** Stale only because an exchange rate is out of date. */
   staleFxOnly?: boolean;
   stale: boolean;
 }

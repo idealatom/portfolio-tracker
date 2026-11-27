@@ -215,13 +215,25 @@ describe('portfolio valuation', () => {
       { ...manual, id: 'private', assetType: 'private' },
       { ...manual, id: 'property', assetType: 'other' },
       { ...manual, id: 'monthly', assetType: 'other', priceReminder: 'monthly' },
-      { ...manual, id: 'fixed', assetType: 'other', priceReminder: 'never', currency: 'EUR', stale: true },
+      { ...manual, id: 'fixed', assetType: 'other', priceReminder: 'never', currency: 'EUR' },
     ]);
     data.quotes = [fx('EUR', '1.1')];
     const stalePositions = (at: string) => evaluatePortfolio(data, at).items.filter(item => item.stale).map(item => item.positionId);
     expect(stalePositions(now)).toEqual(['p', 'monthly']);
     expect(stalePositions('2026-12-01T00:00:00Z')).toEqual(['p', 'private', 'property', 'monthly', 'fixed']);
     expect(evaluatePortfolio(data, '2026-12-01T00:00:00Z').items.find(item => item.positionId === 'fixed')).toMatchObject({ valueUsd: '110', staleFxOnly: true });
+  });
+
+  it('tells a value stale only from its exchange rate apart from one with an outdated price', () => {
+    const later = '2026-12-01T00:00:00Z';
+    const data = state([{ ...position, valuationMode: 'market', manualUnitPrice: null, currency: 'EUR' }]);
+    data.instruments = [{ ...instrument, currency: 'EUR' }];
+    const price: Quote = { ...fx('EUR', '50'), id: 'q', instrumentId: 'i', kind: 'close', observedAt: later, fetchedAt: later };
+    data.quotes = [fx('EUR', '1.1'), price];
+    expect(evaluatePortfolio(data, later).items[0]).toMatchObject({ valueUsd: '550', stale: true, staleFxOnly: true });
+    data.quotes = [fx('EUR', '1.1'), { ...price, observedAt: now }];
+    expect(evaluatePortfolio(data, later).items[0]).toMatchObject({ stale: true });
+    expect(evaluatePortfolio(data, later).items[0].staleFxOnly).toBeUndefined();
   });
 
   it('marks carried automatic values stale while allowing a weekend last close', () => {

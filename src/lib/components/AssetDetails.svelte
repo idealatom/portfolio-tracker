@@ -101,7 +101,7 @@
     {:else if staleAbout === 'amount'}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
       <p>Last balance observation: {dateTime(item.observedAt, data.settings)}.</p>
-    {:else if item.priceKind === 'fx' || staleAbout === 'fx'}
+    {:else if staleAbout === 'fx'}
       <strong>Exchange rate is out of date</strong>
       <p>Last exchange rate: {dateTime(item.fxObservedAt, data.settings)}.</p>
     {:else}

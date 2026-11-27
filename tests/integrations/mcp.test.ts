@@ -177,6 +177,17 @@ describe('portfolio tools', () => {
     expect(data.position).toMatchObject({ name: 'Bitcoin', valuation: 'manual_price', unitPrice: '90000', valueUsd: '45000.00', instrument: { coin: 'bitcoin', symbol: 'BTC' } });
   });
 
+  it('sets and clears the price reminder of a hand-priced position without counting it as a check', async () => {
+    const h = harness();
+    const { data: added } = await h.tool('save_position', { accountId: bankId, type: 'other', name: 'Car', valuation: 'manual_total', totalValue: '4000', priceReminder: 'never' });
+    expect(added.position).toMatchObject({ name: 'Car', priceReminder: 'never' });
+    const { data: cleared } = await h.tool('save_position', { id: added.position.id, priceReminder: null });
+    expect(cleared.position.priceReminder).toBeUndefined();
+    expect(cleared.position.checkedAt).toBe(added.position.checkedAt);
+    const invalid = await h.tool('save_position', { id: added.position.id, priceReminder: 'daily' });
+    expect(invalid.result.isError).toBe(true);
+  });
+
   it('returns validation problems as tool errors the agent can fix', async () => {
     const h = harness();
     const missing = await h.tool('save_position', { accountId: bankId, type: 'other', name: 'Watch', valuation: 'manual_price', quantity: '1' });

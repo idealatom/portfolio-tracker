@@ -1,5 +1,5 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { BITCOIN_WALLET_LIMIT, canSyncWallet, CURRENCY_FORMATS, isUuid, NUMBER_FORMATS, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, quoteIndex, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, CURRENCY_FORMATS, isUuid, NUMBER_FORMATS, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, pricedByHand, quoteIndex, switchBalanceSource, validatePortfolio, type QuoteIndex } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, PortfolioSettings, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
@@ -36,13 +36,12 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     record.version += 1;
     return record;
   };
-  function confirmBalance(position: Position, quotes: ReturnType<typeof quoteIndex>) {
+  const confirmBalance = (position: Position, quotes: QuoteIndex) => {
     position.observedAt = now;
     // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
-    const entryFallback = position.valuationMode === 'market' && position.entryPrice !== undefined && !quotes.market(position.instrumentId);
-    if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total' || entryFallback) position.priceObservedAt = now;
+    if (pricedByHand(position, quotes)) position.priceObservedAt = now;
     position.stale = false;
-  }
+  };
 
   switch (action) {
     case 'import_csv': {

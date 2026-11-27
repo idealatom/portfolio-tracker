@@ -1,6 +1,6 @@
 import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/jurisdictions.ts';
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
-import { ACCOUNT_KINDS } from '../domain/types.ts';
+import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
 import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
@@ -161,7 +161,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
       investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
-    withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
+    withdrawalRestriction: position.withdrawalRestriction || null, priceReminder: position.priceReminder, websiteUrl: position.websiteUrl ?? null,
     synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
 }
@@ -339,6 +339,9 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (restriction !== undefined) next.withdrawalRestriction = restriction ?? '';
   const protocol = optionalText(args, 'protocol', 200);
   if (protocol !== undefined) next.protocol = protocol?.trim() || null;
+  const reminder = args.priceReminder === null ? null : choice(args, 'priceReminder', PRICE_REMINDERS);
+  if (reminder === null) delete next.priceReminder;
+  else if (reminder) next.priceReminder = reminder;
   applyJurisdiction(args, next);
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
@@ -623,6 +626,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         protocol: { type: ['string', 'null'], description: 'DeFi protocol name.' },
         note: { type: ['string', 'null'], maxLength: 4000 },
         withdrawalRestriction: { type: ['string', 'null'], maxLength: 4000, description: 'Withdrawal terms, e.g. notice period.' },
+        priceReminder: { type: ['string', 'null'], enum: [...PRICE_REMINDERS, null], description: 'How often to ask for a fresh confirmation of a hand-entered price or total; "never" stops asking. null returns to the default: quarterly for private and other assets, weekly otherwise.' },
         jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized"; null clears it. Unset, the position takes its account’s effective jurisdiction.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the position.' }
       } },
