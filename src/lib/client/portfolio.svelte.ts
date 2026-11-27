@@ -5,6 +5,7 @@ import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } fr
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
 import { clock } from './clock';
+import { applyNumberStyle } from './number-style.svelte.ts';
 import { toasts } from './toasts.svelte.ts';
 
 const environment = publicEnv as Record<string, string | undefined>;
@@ -127,6 +128,7 @@ export const portfolio = new class {
     const same = typeof response.tag === 'string' && response.tag === this.tag;
     if ('state' in response && !same) {
       this.data = response.state;
+      applyNumberStyle(response.state?.settings);
       this.history = response.history ?? historyStatus(response.state?.snapshots);
     }
     if (!response.unchanged) this.tag = typeof response.tag === 'string' ? response.tag : null;
@@ -372,7 +374,7 @@ export const portfolio = new class {
     });
   }
 
-  saveSettings(settings: Pick<PortfolioSettings, 'timezone' | 'timeFormat'>) { return this.mutate('save_settings', { settings }); }
+  saveSettings(settings: Pick<PortfolioSettings, 'timezone' | 'timeFormat' | 'numberFormat' | 'currencyFormat'>) { return this.mutate('save_settings', { settings }); }
 
   private download(content: string, extension: 'json' | 'csv') {
     const blob = new Blob([content], { type: extension === 'json' ? 'application/json' : 'text/csv;charset=utf-8' });

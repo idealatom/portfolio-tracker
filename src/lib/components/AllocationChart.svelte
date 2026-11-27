@@ -3,7 +3,7 @@
   import { Tooltip } from 'bits-ui';
   import type { ValuationGroup } from '#lib/domain/types.ts';
   import { Decimal } from '#lib/domain/index.ts';
-  import { compactMoney, estimateMoney } from './display';
+  import { compactMoney, estimateMoney, formatDigits } from './display';
   import RollingNumber from './RollingNumber.svelte';
   let { groups, label, children, variant = 'donut', colors = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `var(--chart-${index})`), colorByKey, onselect }: {
     groups: ValuationGroup[]; label: string; children?: Snippet<[ValuationGroup]>; variant?: 'donut' | 'bar'; colors?: string[];
@@ -28,7 +28,7 @@
       };
       const middle = offset + Math.max(0, share) / 2, end = offset + Math.max(0, share);
       const path = `M ${point(72, offset)} A 72 72 0 0 1 ${point(72, middle)} A 72 72 0 0 1 ${point(72, end)} L ${point(54, end)} A 54 54 0 0 0 ${point(54, middle)} A 54 54 0 0 0 ${point(54, offset)} Z`;
-      const percent = new Decimal(group.valueUsd).lt(0) || !total.gt(0) ? '—' : `${share > 0 && share < 0.1 ? '<0.1' : share.toFixed(1)}%`;
+      const percent = new Decimal(group.valueUsd).lt(0) || !total.gt(0) ? '—' : `${share > 0 && share < 0.1 ? `<${formatDigits('0.1')}` : formatDigits(share.toFixed(1))}%`;
       const segment = { group, share: Math.max(0, share), offset, percent, path, color: colorByKey?.[group.key] ?? colors[index % colors.length] };
       offset += segment.share;
       return segment;

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, Decimal, evaluatePosition, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
   import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
-  import { assetCategory, checkedAt, englishValidation, localDay } from './display';
+  import { assetCategory, checkedAt, englishValidation, formatMoney, localDay } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { hint } from './hint';
-  import { Decimal, formatQuantity } from '#lib/domain/index.ts';
+  import { Decimal } from '#lib/domain/index.ts';
+  import { formatQuantity } from './display';
   import RollingNumber from './RollingNumber.svelte';
   /** A number rounded for reading. Hovering shows the exact value, and copying a selection inside it copies the exact value. */
   let { text, exact }: { text: string; exact?: string | null } = $props();

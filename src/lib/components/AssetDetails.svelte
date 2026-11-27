@@ -1,7 +1,7 @@
 <script lang="ts">
   import { hint } from './hint';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { Decimal, evaluatePosition, formatMoney, formatQuantity, quoteIndex } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, quoteIndex } from '#lib/domain/index.ts';
   import ActionIcon from './ActionIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import Modal from './Modal.svelte';
@@ -11,7 +11,7 @@
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
+  import { dateTime, formatMoney, formatQuantity, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
   let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
     position: Position;
     data: PortfolioData;
@@ -117,8 +117,8 @@
       <h3 id="investment-heading">Investment</h3>
       <dl class="ledger">
         <div><dt>{profitFeePercent || feePercent ? 'Value before commissions' : 'Current value'}</dt><dd><RollingNumber text={money(investment.grossValue)} value={investment.grossValue} /></dd></div>
-        {#if profitFeePercent}<div><dt>Profit commission <small>{position.profitFeePercent}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
-        {#if feePercent}<div><dt>General commission <small>{position.feePercent}% of invested</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
+        {#if profitFeePercent}<div><dt>Profit commission <small>{formatQuantity(position.profitFeePercent!)}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
+        {#if feePercent}<div><dt>General commission <small>{formatQuantity(position.feePercent!)}% of invested</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
         {#if profitFeePercent || feePercent}<div class="subtotal"><dt>Net proceeds</dt><dd><RollingNumber text={money(investment.netValue)} value={investment.netValue} /></dd></div>{/if}
         <div><dt>Invested {#if quantity !== null}<small><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{:else}<small>{shortPrice(position.entryPrice, position.currency)} entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
         <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}><span><RollingNumber text={`${profit?.gt(0) ? '+' : ''}${money(investment.profit)}`} value={investment.profit} /></span>{#if roi !== null}<span class="roi" {@attach hint('Net profit divided by invested capital, after exit commissions')}>{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>

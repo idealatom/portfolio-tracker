@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, formatMoney, formatQuantity, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
+  import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { chainById } from '#lib/catalog.ts';
@@ -20,7 +20,7 @@
   import RollingNumber from './RollingNumber.svelte';
   import ExactNumber from './ExactNumber.svelte';
   import { allColumns, AssetView, settingLabels, sortLabels, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
-  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, listMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
+  import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, formatDigits, formatMoney, formatQuantity, listMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
   let { data, valuation, onselect, onadd, onaccount, accountId, onconfirmall, onclasschange, limit }: {
     data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void; onadd: () => void;
@@ -386,7 +386,7 @@
 
 {#snippet share(value: string | null, liability = false)}
   {@const percent = shareOf(value, liability)}
-  {#if percent === null}<span class="muted">—</span>{:else}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, percent.toNumber() / largestShare * 100))}%`}></span></span>{percent.lt(0.1) && percent.gt(0) ? '<0.1' : percent.toFixed(1)}%</span>{/if}
+  {#if percent === null}<span class="muted">—</span>{:else}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, percent.toNumber() / largestShare * 100))}%`}></span></span>{percent.lt(0.1) && percent.gt(0) ? `<${formatDigits('0.1')}` : formatDigits(percent.toFixed(1))}%</span>{/if}
 {/snippet}
 
 {#snippet positionReturn(position: Position, investment: typeof allRows[number]['investment'])}

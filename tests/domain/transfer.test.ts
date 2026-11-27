@@ -41,6 +41,14 @@ describe('JSON transfer', () => {
     const invalid = { ...backup(), settings: { ...data.settings, timeFormat: 'bad' } };
     expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.timeFormat', message: 'Invalid timeFormat.' });
   });
+
+  it('round-trips the number style', () => {
+    const data = portfolio();
+    Object.assign(data.settings, { numberFormat: 'apostrophe_dot', currencyFormat: 'code_before' });
+    expect(validateImport(JSON.parse(exportPortfolioJson(data, 'owner', now))).data?.settings).toMatchObject({ numberFormat: 'apostrophe_dot', currencyFormat: 'code_before' });
+    const invalid = { ...backup(), settings: { ...data.settings, currencyFormat: 'bad' } };
+    expect(validateImport(invalid).issues).toContainEqual({ path: 'settings.currencyFormat', message: 'Invalid currencyFormat.' });
+  });
   it('restores a backup from when syncs could pause, with the wallet syncing again', () => {
     const data = portfolio();
     data.accounts.push({ ...data.accounts[0], id: 'wallet', kind: 'evm', source: 'debank', address: `0x${'a'.repeat(40)}` });

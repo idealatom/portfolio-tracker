@@ -3,7 +3,8 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { combineStockGroups, compactMoney, dateTime, estimateMoney, overviewMoney, signedMoney, startOfYear } from './display';
+  import { combineStockGroups, compactMoney, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
+  import { numberStyle } from '#lib/client/number-style.svelte.ts';
   import { theme } from '#lib/client/theme.svelte.ts';
   import RollingNumber from './RollingNumber.svelte';
   let { snapshots, settings, positionId, accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
@@ -139,8 +140,9 @@
 
   $effect(() => {
     if (!chart) return;
-    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the theme changes.
+    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the theme or the number style changes.
     void theme.dark;
+    void [numberStyle.numberFormat, numberStyle.currencyFormat];
     const style = getComputedStyle(container);
     const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
     const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
@@ -213,7 +215,7 @@
       {/if}
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
-          <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {displayChange(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
+          <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {displayChange(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{formatDigits(Number(change.changePercent).toFixed(2))}%</span>{/if}</strong>
           <span class="muted">{startsLate ? `since ${firstSeen}` : periodLabels[period]}</span>
         {:else if startsLate}
           <span class="muted">First observation: {firstSeen}</span>

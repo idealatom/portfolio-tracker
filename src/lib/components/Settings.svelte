@@ -2,20 +2,26 @@
   import { hint } from './hint';
   import { onMount } from 'svelte';
   import { canSyncWallet } from '#lib/domain/accounts.ts';
+  import { CURRENCY_FORMATS, DEFAULT_NUMBER_STYLE, formatMoney, formatQuantity, NUMBER_FORMATS } from '#lib/domain/decimal.ts';
   import type { PortfolioSettings } from '#lib/domain/types.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { toasts } from '#lib/client/toasts.svelte.ts';
-  import { dateTime } from './display';
+  import { dateTime, formatDigits } from './display';
   import ActionIcon from './ActionIcon.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import AgentAccess from './AgentAccess.svelte';
   type TimeFormat = NonNullable<PortfolioSettings['timeFormat']>;
-  let timezone = $state(portfolio.data?.settings.timezone ?? 'UTC');
-  let timeFormat = $state<TimeFormat>(portfolio.data?.settings.timeFormat ?? '24h');
+  type Preferences = Required<Pick<PortfolioSettings, 'timezone' | 'timeFormat' | 'numberFormat' | 'currencyFormat'>>;
+  /** The stored preferences, with the default of each one never chosen. */
+  const storedPreferences = (settings: PortfolioSettings | undefined): Preferences => ({
+    timezone: settings?.timezone ?? 'UTC', timeFormat: settings?.timeFormat ?? '24h',
+    numberFormat: settings?.numberFormat ?? DEFAULT_NUMBER_STYLE.numberFormat, currencyFormat: settings?.currencyFormat ?? DEFAULT_NUMBER_STYLE.currencyFormat
+  });
+  let preferences = $state(storedPreferences(portfolio.data?.settings));
   const timeFormats: [TimeFormat, string][] = [['24h', '24-hour · 23:59'], ['12h', '12-hour · 11:59 PM']];
   let savingPreferences = $state(false);
-  let queuedPreferences: { timezone: string; timeFormat: TimeFormat } | null = null;
+  let queuedPreferences: Preferences | null = null;
   const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let importTimezone = $state('');
   let importFile = $state<File | null>(null);
@@ -47,13 +53,12 @@
   $effect(() => {
     const settings = portfolio.data?.settings;
     if (!settings || savingPreferences) return;
-    timezone = settings.timezone;
-    timeFormat = settings.timeFormat ?? '24h';
+    preferences = storedPreferences(settings);
   });
 
   /** Preferences save as soon as they change. A change made during a save is sent after it, and the last one wins. */
   async function savePreferences() {
-    queuedPreferences = { timezone, timeFormat };
+    queuedPreferences = { ...preferences };
     if (savingPreferences) return;
     savingPreferences = true;
     try {
@@ -62,8 +67,8 @@
         while (portfolio.busy) await new Promise((resolve) => setTimeout(resolve, 100));
         const next = queuedPreferences;
         queuedPreferences = null;
-        const stored = portfolio.data?.settings;
-        if (stored?.timezone === next.timezone && (stored.timeFormat ?? '24h') === next.timeFormat) continue;
+        const stored = storedPreferences(portfolio.data?.settings);
+        if ((Object.keys(next) as (keyof Preferences)[]).every(key => stored[key] === next[key])) continue;
         if (!await run(() => portfolio.saveSettings(next))) queuedPreferences = null;
       }
     } finally { savingPreferences = false; }
@@ -100,14 +105,26 @@
       </div>{/if}
     </div>
     <div class="settings-inline-form">
-      <SearchSelect label="Timezone" bind:value={timezone} options={timezoneOptions} disabled={!portfolio.online} onchange={() => void savePreferences()} required />
-      <button type="button" class="button secondary" disabled={!portfolio.online} onclick={() => { timezone = browserTimezone; void savePreferences(); }}>Use browser timezone</button>
+      <SearchSelect label="Timezone" bind:value={preferences.timezone} options={timezoneOptions} disabled={!portfolio.online} onchange={() => void savePreferences()} required />
+      <button type="button" class="button secondary" disabled={!portfolio.online} onclick={() => { preferences.timezone = browserTimezone; void savePreferences(); }}>Use browser timezone</button>
     </div>
     <div class="display-preferences">
       <fieldset class="segmented-field" disabled={!portfolio.online}>
         <legend>Time format</legend>
         <div class="segmented" role="radiogroup" aria-label="Time format">
-          {#each timeFormats as [value, label] (value)}<label><input type="radio" name="time-format" {value} checked={timeFormat === value} onchange={() => { timeFormat = value; void savePreferences(); }} /><span>{label}</span></label>{/each}
+          {#each timeFormats as [value, label] (value)}<label><input type="radio" name="time-format" {value} checked={preferences.timeFormat === value} onchange={() => { preferences.timeFormat = value; void savePreferences(); }} /><span>{label}</span></label>{/each}
+        </div>
+      </fieldset>
+      <fieldset class="segmented-field" disabled={!portfolio.online}>
+        <legend>Number format</legend>
+        <div class="segmented" role="radiogroup" aria-label="Number format">
+          {#each NUMBER_FORMATS as value (value)}<label><input type="radio" name="number-format" {value} checked={preferences.numberFormat === value} onchange={() => { preferences.numberFormat = value; void savePreferences(); }} /><span>{formatQuantity('1234.56', { ...preferences, numberFormat: value })}</span></label>{/each}
+        </div>
+      </fieldset>
+      <fieldset class="segmented-field" disabled={!portfolio.online}>
+        <legend>Currency format</legend>
+        <div class="segmented" role="radiogroup" aria-label="Currency format">
+          {#each CURRENCY_FORMATS as value (value)}<label><input type="radio" name="currency-format" {value} checked={preferences.currencyFormat === value} onchange={() => { preferences.currencyFormat = value; void savePreferences(); }} /><span>{formatMoney('1234', 'USD', 0, { ...preferences, currencyFormat: value })}</span></label>{/each}
         </div>
       </fieldset>
       <ThemeSwitch variant="settings" />
@@ -161,7 +178,7 @@
     <section class="settings-panel">
       <div class="section-heading"><h2>Server</h2><button class="button secondary small" onclick={async () => { if (await portfolio.loadSystemStatus()) toasts.success('Usage updated.'); }}>Update usage</button></div>
       <dl class="detail-grid">
-        <div><dt>Database size</dt><dd>{(Number(portfolio.systemStatus.databaseBytes) / 1000000).toFixed(1)} MB</dd></div>
+        <div><dt>Database size</dt><dd>{formatDigits((Number(portfolio.systemStatus.databaseBytes) / 1000000).toFixed(1))} MB</dd></div>
         <div><dt>Browser for DeBank</dt><dd>{renderer ? renderer.name === 'chrome' ? 'This server\'s own Chrome' : 'Cloudflare Browser Rendering' : 'Not set up · wallets are confirmed by hand'}</dd></div>
         {#if browserUsage && renderer}<div><dt>Browser time today (UTC)</dt><dd>{browserUsage.chargedSeconds}{renderer.dailyLimitSeconds === null ? '' : ` / ${renderer.dailyLimitSeconds}`} s · {browserUsage.syncs} {browserUsage.syncs === 1 ? 'sync' : 'syncs'}</dd></div>{/if}
       </dl>

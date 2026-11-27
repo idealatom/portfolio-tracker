@@ -1,7 +1,7 @@
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -665,16 +665,21 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     },
     {
       name: 'update_settings', title: 'Update preferences', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      description: 'Changes the portfolio time zone and clock format.',
+      description: 'Changes the portfolio time zone, clock format and how the app shows numbers and money.',
       inputSchema: { type: 'object', additionalProperties: false, properties: {
         timezone: { type: 'string', description: 'IANA time zone, e.g. "Europe/Berlin".' },
-        timeFormat: { type: 'string', enum: ['24h', '12h'] }
+        timeFormat: { type: 'string', enum: ['24h', '12h'] },
+        numberFormat: { type: 'string', enum: [...NUMBER_FORMATS], description: 'Digit grouping and decimal mark: comma_dot 1,234.56; space_comma 1 234,56; dot_comma 1.234,56; apostrophe_dot 1’234.56.' },
+        currencyFormat: { type: 'string', enum: [...CURRENCY_FORMATS], description: 'Currency sign or ISO code, before or after the amount: symbol_before $1,234; symbol_after 1,234 $; code_before USD 1,234; code_after 1,234 USD.' }
       } },
       run: async args => {
         const timezone = text(args, 'timezone', 100);
         const timeFormat = choice(args, 'timeFormat', ['24h', '12h'] as const);
-        const result = await mutate('save_settings', ({ state }) => ({ settings: { timezone: timezone ?? state.settings.timezone, timeFormat: timeFormat ?? state.settings.timeFormat } }));
-        return { settings: { timezone: result.state.settings.timezone, timeFormat: result.state.settings.timeFormat ?? '24h' } };
+        const numberFormat = choice(args, 'numberFormat', NUMBER_FORMATS);
+        const currencyFormat = choice(args, 'currencyFormat', CURRENCY_FORMATS);
+        const result = await mutate('save_settings', ({ state }) => ({ settings: { timezone: timezone ?? state.settings.timezone, timeFormat: timeFormat ?? state.settings.timeFormat, numberFormat: numberFormat ?? state.settings.numberFormat, currencyFormat: currencyFormat ?? state.settings.currencyFormat } }));
+        const { settings } = result.state;
+        return { settings: { timezone: settings.timezone, timeFormat: settings.timeFormat ?? '24h', numberFormat: settings.numberFormat ?? DEFAULT_NUMBER_STYLE.numberFormat, currencyFormat: settings.currencyFormat ?? DEFAULT_NUMBER_STYLE.currencyFormat } };
       }
     },
     {

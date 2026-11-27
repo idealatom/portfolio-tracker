@@ -1,6 +1,6 @@
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
-import { Decimal } from './decimal.ts';
+import { CURRENCY_FORMATS, Decimal, NUMBER_FORMATS } from './decimal.ts';
 import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
 import { newInstrument, newPosition } from './records.ts';
@@ -58,7 +58,7 @@ const schemas: Record<string, Record<string, string>> = {
     priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
     ...precisionFields
   },
-  settings: { timezone: 'timezone', timeFormat: '~12h|24h', observationStartedAt: '?date' },
+  settings: { timezone: 'timezone', timeFormat: '~12h|24h', numberFormat: `~${NUMBER_FORMATS.join('|')}`, currencyFormat: `~${CURRENCY_FORMATS.join('|')}`, observationStartedAt: '?date' },
   breakdown: { supplyUsd: '?decimal', debtUsd: '?decimal', rewardsUsd: '?decimal' },
   groups: { key: 'id', label: 'text', valueUsd: 'signed', sharePercent: '?decimal', missingCount: 'integer', ...precisionFields }
 };
