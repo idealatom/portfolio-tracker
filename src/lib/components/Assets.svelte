@@ -145,17 +145,28 @@
       && matchesQuality && `${row.name} ${instrument?.symbol ?? ''} ${position.protocol ?? ''}`.toLowerCase().includes(view.search.toLowerCase().trim());
   }));
   let filteredRows = $derived(compact || !view.hideSmall ? matchingRows : matchingRows.filter(row => row.valueUsd == null || new Decimal(row.valueUsd).abs().gte(1)));
+  /** A sum of holdings' values in USD; unvalued holdings add nothing. */
+  type Sum = { value: InstanceType<typeof Decimal>; known: boolean; items: ValuedItem[] };
+  const emptySum = (): Sum => ({ value: new Decimal(0), known: false, items: [] });
+  function addTo(sum: Sum, row: typeof allRows[number]) {
+    if (row.valueUsd != null) { sum.value = sum.value.plus(row.valueUsd); sum.known = true; }
+    if (!row.position.closed && row.value) sum.items.push(row.value);
+  }
   let groups = $derived.by(() => {
-    const result = new Map<string, { label: string; value: InstanceType<typeof Decimal>; known: boolean; missing: number; items: ValuedItem[] }>();
+    const result = new Map<string, Sum & { label: string }>();
     for (const row of matchingRows) {
       if (!row.group) continue;
-      const group = result.get(row.group.key) ?? { label: row.group.label, value: new Decimal(0), known: false, missing: 0, items: [] as ValuedItem[] };
-      if (row.valueUsd == null) group.missing++;
-      else { group.value = group.value.plus(row.valueUsd); group.known = true; }
-      if (!row.position.closed && row.value) group.items.push(row.value);
+      const group = result.get(row.group.key) ?? { label: row.group.label, ...emptySum() };
+      addTo(group, row);
       result.set(row.group.key, group);
     }
     return result;
+  });
+  /** The list's total row: every holding the search and filters select, like the group totals. */
+  let total = $derived.by(() => {
+    const sum = emptySum();
+    for (const row of matchingRows) addTo(sum, row);
+    return sum;
   });
   let columns = $derived(allColumns.filter(column => !view.hiddenColumns.includes(column) && (column !== 'account' || !accountId) && (column !== 'change' || showTrends)));
   let sortableColumns = $derived<SortColumn[]>(['name', ...columns]);
@@ -302,10 +313,9 @@
   {#if view.grouping === 'account'}<AccountName account={data.accounts.find(account => account.id === key)} />{:else}<span class="select-option-label">{#if view.grouping === 'protocol' && key}<EntityIcon url={protocols.find(protocol => protocol.value === key)?.iconUrl} label={key} />{:else if view.grouping === 'type'}<TypeIcon type={key} />{/if}{groups.get(key)!.label}</span>{/if}
 {/snippet}
 
-{#snippet groupValue(key: string)}
-  {@const group = groups.get(key)!}
-  {estimateMoney(group.known ? group.value.toFixed() : null, aggregatePrecision(group.items))}{#if group.missing}<small>{' · '}{group.missing} unvalued</small>{/if}
-{/snippet}
+{#snippet sumValue(sum: Sum)}{estimateMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))}{/snippet}
+
+{#snippet groupValue(key: string)}{@render sumValue(groups.get(key)!)}{/snippet}
 
 {#snippet columnHeading(column: SortColumn)}
   {#if compact}{sortLabels[column]}{:else}{@render sortHeading(column)}{/if}
@@ -443,13 +453,13 @@
         {#each columns as column (column)}{@render cell(row, column, index)}{/each}
       </tr>
       {/if}
-    {/each}</tbody></table></div>
+    {/each}</tbody>{#if !compact}<tfoot><tr class="asset-total"><th scope="row" colspan={1 + columns.indexOf('valueUsd')}>Total</th><td class="number">{@render sumValue(total)}</td>{#if columns.includes('share')}<td class="share-cell">{@render share(total.known ? total.value.toFixed() : null)}</td>{/if}</tr></tfoot>{/if}</table></div>
     <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each sortableColumns as column}{@render sortHeading(column)}{/each}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{view.isCollapsed(row.group.key) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !view.isCollapsed(row.group.key)}
       <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{view.period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{view.period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price">{shortPrice(row.price)}</span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>
       {/if}
-    {/each}</div>
+    {/each}{#if !compact}<div class="mobile-asset-total"><span>Total</span><span class="number">{@render sumValue(total)}</span></div>{/if}</div>
   {/if}
 </section>
 </Tooltip.Provider>

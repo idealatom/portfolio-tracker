@@ -315,15 +315,15 @@ test('orders groups by visible net value and recomputes totals after filtering',
   await page.getByRole('option', { name: 'Account', exact: true }).click();
   const groups = page.locator('.asset-group:visible, .mobile-asset-group:visible');
   await expect(groups.nth(0)).toContainText('Wallet');
-  await expect(groups.nth(0).locator('.number')).toHaveText('$119 · 1 unvalued');
-  await expect(groups.nth(0)).toContainText('1 unvalued');
+  await expect(groups.nth(0).locator('.number')).toHaveText('$119');
+  await expect(groups.nth(0)).not.toContainText('unvalued');
   await expect(groups.nth(1).locator('.number')).toHaveText('$1');
   await page.getByRole('button', { name: /Value \(USD\)/ }).filter({ visible: true }).click();
   await expect(groups.nth(0)).toContainText('A small wallet');
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await expect(groups).toHaveCount(1);
-  await expect(groups.locator('.number')).toHaveText('$119 · 1 unvalued');
+  await expect(groups.locator('.number')).toHaveText('$119');
 });
 
 test('shows token amount, separate protocol/network icons and the full ERC-20 contract', async ({ page }) => {

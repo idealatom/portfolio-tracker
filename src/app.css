@@ -480,6 +480,11 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .mobile-list-heading{display:flex;align-items:center;padding:4px 18px;background:var(--surface-subtle);font-size:11px;color:var(--muted);gap:0 16px;flex-wrap:wrap}
 .mobile-list-heading .period-switch{margin-left:auto}
 .mobile-list-heading .table-sort{min-height:36px}
+/* The list total: what the search and filters select, hidden small values included; unvalued holdings add nothing. */
+.asset-total th,.asset-total td{border-top:1px solid var(--line);border-bottom:0;background:var(--surface-subtle)}
+.asset-total td{font-weight:650;color:var(--ink)}
+.mobile-asset-total{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid var(--line);background:var(--surface-subtle);font-weight:650}
+.mobile-asset-total>span:first-child{color:var(--muted);font-size:11px;font-weight:550;text-transform:uppercase;letter-spacing:.55px}
 .select-leading-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);display:flex;pointer-events:none}
 .select-control.has-icon input{padding-left:35px}
 .mobile-asset-group{margin-top:10px;padding-inline:14px}
@@ -547,13 +552,13 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .stale-tooltip strong{color:var(--warning-ink);font-weight:650}
 .stale-tooltip span{color:var(--muted)}
 .stale-tooltip[data-state=closed]{visibility:hidden}
+/* The bubble of `hint` (components/hint.ts): plain-text hints that replace native titles, in the style of the tooltips above. */
+.hint{position:fixed;inset:auto;margin:0;z-index:100;width:max-content;max-width:min(280px,calc(100vw - 16px));overflow:visible;background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-pop);padding:6px 10px;font-size:12px;line-height:1.45;white-space:pre-line;pointer-events:none}
 .group-toggle{border:0;background:transparent;color:inherit;font:inherit;padding:0;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;text-align:left}
 .group-total{display:block;text-align:right}
 .mobile-asset-group{border-inline-end:0;width:100%;text-align:left}
 @media(max-width:680px){
   input,select,textarea,.select-control input,.asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:16px}
-/* The bubble of `hint` (components/hint.ts): plain-text hints that replace native titles, in the style of the tooltips above. */
-.hint{position:fixed;inset:auto;margin:0;z-index:100;width:max-content;max-width:min(280px,calc(100vw - 16px));overflow:visible;background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-pop);padding:6px 10px;font-size:12px;line-height:1.45;white-space:pre-line;pointer-events:none}
   .form-stack label{font-size:13px}
   .chart-filters>*{min-width:0;flex:1 1 100%}
   .select-toggle{width:40px}
