@@ -98,6 +98,18 @@ test('chips appear only while the panel is folded and Clear keeps the sort from 
   await expect(toggle).toBeFocused();
 });
 
+test('group totals keep holdings hidden below $1', async ({ page }) => {
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('Account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  const heading = page.locator('.asset-group:visible, .mobile-asset-group:visible').first();
+  const total = await heading.textContent() ?? '';
+  expect(total).toContain('$120');
+  await page.getByLabel('Hide values below $1', { exact: true }).check();
+  await expect(page.getByText('Alpha dust', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  await expect(heading).toHaveText(total);
+});
+
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {
   await page.goto('/accounts');
   const card = page.getByRole('dialog', { name: 'Wallet' });

@@ -129,10 +129,10 @@
     };
   }));
   let hasPositions = $derived(allRows.some(row => (!accountId || row.position.accountId === accountId) && (view.showClosed || !row.position.closed && !row.account?.archived)));
-  let filteredRows = $derived(allRows.filter((row) => {
+  /** Rows the search and filters select. "Hide values below $1" only hides rows from this set, so group totals keep them. */
+  let matchingRows = $derived(allRows.filter((row) => {
     const { position, instrument, value } = row;
     const matchesQuality = !view.qualities.length || view.qualities.some(quality => quality === 'missing' ? !position.closed && value?.valueUsd == null : quality === 'stale' ? value?.stale : value?.valueUsd != null && !value.stale);
-    const amount = position.closed ? '0' : value?.valueUsd;
     if (compact) return !position.closed && !row.account?.archived && (!accountId || position.accountId === accountId);
     return (view.showClosed || !position.closed && !row.account?.archived)
       && (!accountId || position.accountId === accountId)
@@ -141,12 +141,12 @@
       && (!view.availabilities.length || !position.closed && !row.account?.archived && view.availabilities.includes(row.availability))
       && (!view.selectedNetworks.length || row.chainId !== null && view.selectedNetworks.includes(row.chainId))
       && (!view.selectedProtocols.length || position.protocol !== null && view.selectedProtocols.includes(position.protocol))
-      && (!view.hideSmall || amount == null || new Decimal(amount).abs().gte(1))
       && matchesQuality && `${row.name} ${instrument?.symbol ?? ''} ${position.protocol ?? ''}`.toLowerCase().includes(view.search.toLowerCase().trim());
   }));
+  let filteredRows = $derived(compact || !view.hideSmall ? matchingRows : matchingRows.filter(row => row.valueUsd == null || new Decimal(row.valueUsd).abs().gte(1)));
   let groups = $derived.by(() => {
     const result = new Map<string, { label: string; value: InstanceType<typeof Decimal>; known: boolean; missing: number; items: ValuedItem[] }>();
-    for (const row of filteredRows) {
+    for (const row of matchingRows) {
       if (!row.group) continue;
       const group = result.get(row.group.key) ?? { label: row.group.label, value: new Decimal(0), known: false, missing: 0, items: [] as ValuedItem[] };
       if (row.valueUsd == null) group.missing++;
