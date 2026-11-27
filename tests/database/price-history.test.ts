@@ -10,6 +10,9 @@ let db: PGlite;
 
 const instrument = (id: string) => ({ id, assetType: 'crypto', name: 'ETH', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1', provider: 'defillama', providerId: 'coingecko:ethereum', exchange: null, isin: null, chainId: '1', contractAddress: null, native: true, iconUrl: null });
 const quote = (observedAt: string, price: string) => ({ id: ETH, instrumentId: ETH, currency: 'USD', price, kind: 'delayed', source: 'DefiLlama', observedAt, fetchedAt: observedAt, dataDate: null, stale: false });
+/** The hour a day before the test runs: inside the eight days that keep hourly points, so the history reads back exactly. */
+const HOUR = Math.floor(Date.now() / 3_600_000) * 3_600_000 - 86_400_000;
+const at = (minutes: number) => new Date(HOUR + minutes * 60_000).toISOString();
 const points = async () => (await db.query<{ at: string; price: string }>(`select to_char(at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI') at, price::text from price_history where instrument_id=$1 order by at`, [ETH])).rows;
 
 describe('shared market price history', () => {
@@ -42,8 +45,8 @@ describe('shared market price history', () => {
   });
 
   it('keeps one point per hour from stored quotes and thins points older than 35 days to one a day', async () => {
-    await db.query('select store_quotes($1)', [JSON.stringify([quote('2026-11-14T10:05:00Z', '2000'), quote('2026-11-14T10:55:00Z', '2010'), quote('2026-11-14T11:05:00Z', '2020')])]);
-    expect(await points()).toEqual([{ at: '2026-11-14T10:00', price: '2010' }, { at: '2026-11-14T11:00', price: '2020' }]);
+    await db.query('select store_quotes($1)', [JSON.stringify([quote(at(5), '2000'), quote(at(55), '2010'), quote(at(65), '2020')])]);
+    expect(await points()).toEqual([{ at: at(0).slice(0, 16), price: '2010' }, { at: at(60).slice(0, 16), price: '2020' }]);
     const old = new Date(Date.now() - 40 * 86_400_000);
     const day = old.toISOString().slice(0, 10);
     await db.query('select store_price_history($1,$2)', [JSON.stringify([`${day}T01:00:00Z`, `${day}T05:00:00Z`, `${day}T09:00:00Z`].map((at, index) => ({ instrumentId: ETH, at, price: String(1500 + index) }))), [ETH]]);
@@ -70,10 +73,10 @@ describe('shared market price history', () => {
   });
 
   it('returns history only for instruments the owner holds at market prices', async () => {
-    const own = (await db.query<{ prices: Record<string, [number, string][]> }>('select get_price_history($1,$2) prices', [A, '2026-11-14T00:00:00Z'])).rows[0].prices;
-    expect(own[ETH]).toEqual([[Date.parse('2026-11-14T10:00:00Z') / 1000, '2010'], [Date.parse('2026-11-14T11:00:00Z') / 1000, '2020']]);
-    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [B, '2026-11-14T00:00:00Z'])).rows[0].prices).toEqual({});
+    const own = (await db.query<{ prices: Record<string, [number, string][]> }>('select get_price_history($1,$2) prices', [A, at(-60)])).rows[0].prices;
+    expect(own[ETH]).toEqual([[HOUR / 1000, '2010'], [HOUR / 1000 + 3600, '2020']]);
+    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [B, at(-60)])).rows[0].prices).toEqual({});
     await db.exec(`update positions set data=jsonb_set(data,'{closed}','true') where owner_id='${A}'`);
-    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [A, '2026-11-14T00:00:00Z'])).rows[0].prices).toEqual({});
+    expect((await db.query<{ prices: object }>('select get_price_history($1,$2) prices', [A, at(-60)])).rows[0].prices).toEqual({});
   });
 });
