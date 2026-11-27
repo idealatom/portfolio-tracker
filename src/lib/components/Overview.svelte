@@ -11,7 +11,7 @@
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import RollingNumber from './RollingNumber.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, estimateMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
+  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, overviewMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
   let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
@@ -83,9 +83,9 @@
     {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" title={valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.'}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
-        <div><dt>Assets</dt><dd><RollingNumber text={estimateMoney(valuation.assetsUsd, valuation)} value={valuation.assetsUsd} /></dd></div>
-        <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}><RollingNumber text={estimateMoney(valuation.liabilitiesUsd, valuation)} value={valuation.liabilitiesUsd} /></dd></div>
-        <div><dt>Locked</dt><dd><RollingNumber text={locked ? estimateMoney(locked.valueUsd, locked) : '$0.00'} value={locked?.valueUsd ?? '0'} /></dd></div>
+        <div><dt>Assets</dt><dd><RollingNumber text={overviewMoney(valuation.assetsUsd, valuation)} value={valuation.assetsUsd} /></dd></div>
+        <div><dt>Liabilities</dt><dd class:negative={Number(valuation.liabilitiesUsd) !== 0}><RollingNumber text={overviewMoney(valuation.liabilitiesUsd, valuation)} value={valuation.liabilitiesUsd} /></dd></div>
+        <div><dt>Locked</dt><dd><RollingNumber text={locked ? overviewMoney(locked.valueUsd, locked) : '$0'} value={locked?.valueUsd ?? '0'} /></dd></div>
         <div><dt>Accounts</dt><dd>{activeAccounts.length}{#if valuation.valuedCount < valuation.totalCount} <small>· {valuation.totalCount - valuation.valuedCount} unvalued</small>{/if}</dd></div>
         <div><dt>Last observation</dt><dd>{#if valuation.latestObservedAt}<RelativeTime value={valuation.latestObservedAt} settings={data.settings} />{:else}Not available{/if}</dd></div>
       </dl>

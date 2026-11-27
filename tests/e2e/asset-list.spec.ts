@@ -179,8 +179,8 @@ test('shows equity and funds as one Stocks filter, group, allocation and histori
   await expect(allocation.getByRole('button', { name: /Stocks/ })).toContainText('$200.00');
   await page.getByRole('combobox', { name: 'Chart scope', exact: true }).click();
   await page.getByRole('option', { name: 'Stocks', exact: true }).click();
-  await expect(page.locator('.chart-value')).toHaveText('$200.00');
-  await expect(page.locator('.chart-change strong')).toContainText('$20.00');
+  await expect(page.locator('.chart-value')).toHaveText('$200');
+  await expect(page.locator('.chart-change strong')).toContainText('+$20');
   await expect(page.locator('.change-percent')).toHaveText('+10.00%');
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.snapshots[0].summaries.categories.map((group: { key: string }) => group.key))).toEqual(['equity', 'fund', 'cash']);
 });

@@ -3,7 +3,7 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { combineStockGroups, compactMoney, dateTime, estimateMoney, signedMoney, startOfYear } from './display';
+  import { combineStockGroups, compactMoney, dateTime, estimateMoney, overviewMoney, signedMoney, startOfYear } from './display';
   import { theme } from '#lib/client/theme.svelte.ts';
   import RollingNumber from './RollingNumber.svelte';
   let { snapshots, settings, positionId, accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
@@ -30,6 +30,14 @@
     meta?: Snippet;
     footer?: Snippet;
   } = $props();
+  function displayValue(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
+    return hero ? overviewMoney(value, evidence) : estimateMoney(value, evidence);
+  }
+
+  function displayChange(value: string, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
+    return hero ? overviewMoney(value, evidence, true) : signedMoney(value, evidence);
+  }
+
   let container: HTMLDivElement;
   let chart = $state<ECharts | null>(null);
   let period = $state('30D');
@@ -176,8 +184,8 @@
           const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
           const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
           return `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${muted}">${dateTime(point.timestamp, settings)}</div>`
-            + `<div style="font:600 16px/1.4 system-ui,sans-serif;color:${ink};font-variant-numeric:tabular-nums">${estimateMoney(point.unavailable ? null : point.valueUsd, point)}</div>`
-            + (delta ? `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${delta.lt(0) ? red : accent}">${signedMoney(delta.toFixed())} since ${dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</div>` : '')
+            + `<div style="font:600 16px/1.4 system-ui,sans-serif;color:${ink};font-variant-numeric:tabular-nums">${displayValue(point.unavailable ? null : point.valueUsd, point)}</div>`
+            + (delta ? `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${delta.lt(0) ? red : accent}">${displayChange(delta.toFixed())} since ${dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</div>` : '')
             + (note ? `<div style="font:400 11px/1.5 system-ui,sans-serif;color:${warning};margin-top:2px">${note}</div>` : '');
         }
       },
@@ -198,14 +206,14 @@
   <div class="chart-head">
     <div class="chart-headline">
       {#if scope}
-        <div class="chart-value-row">{#if headline}<div class="chart-value"><RollingNumber text={estimateMoney(headline.valueUsd, headline)} value={headline.valueUsd} /></div>{/if}{@render scope()}</div>
+        <div class="chart-value-row">{#if headline}<div class="chart-value"><RollingNumber text={displayValue(headline.valueUsd, headline)} value={headline.valueUsd} /></div>{/if}{@render scope()}</div>
       {:else}
         <span class="eyebrow">{title}</span>
-        {#if headline}<div class="chart-value"><RollingNumber text={estimateMoney(headline.valueUsd, headline)} value={headline.valueUsd} /></div>{/if}
+        {#if headline}<div class="chart-value"><RollingNumber text={displayValue(headline.valueUsd, headline)} value={headline.valueUsd} /></div>{/if}
       {/if}
       <div class="chart-change" class:up={trend > 0} class:down={trend < 0}>
         {#if change}
-          <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {signedMoney(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
+          <strong><span aria-hidden="true">{trend > 0 ? '▲' : trend < 0 ? '▼' : '•'}</span> {displayChange(change.changeUsd, changePrecision)}{#if !compositionChanges.size && change.changePercent !== null}<span class="change-percent">{Number(change.changePercent) > 0 ? '+' : ''}{Number(change.changePercent).toFixed(2)}%</span>{/if}</strong>
           <span class="muted">{startsLate ? `since ${firstSeen}` : periodLabels[period]}</span>
         {:else if startsLate}
           <span class="muted">First observation: {firstSeen}</span>
