@@ -349,6 +349,45 @@ describe('reading the current state', () => {
     }
   });
 
+  it('frees the app after a save times out and says the change may have been saved', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    const fetchWithHang = vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_url, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
+    try {
+      const save = portfolio.saveSettings(empty().settings);
+      expect(portfolio.busy).toBe(true);
+      timeout.abort();
+      expect(await save).toBe(false);
+      expect(portfolio.error).toContain('may still have been saved');
+      expect(portfolio.busy).toBe(false);
+      api.mockResolvedValueOnce({ state: empty(), version: 1, tag: 'saved' });
+      await portfolio.load();
+      expect(portfolio.version).toBe(1);
+    } finally {
+      fetchWithHang.mockRestore();
+      deadline.mockRestore();
+    }
+  });
+
+  it('keeps the refresh status of an edit over an unchanged reply to the tag it replaced', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    api.mockResolvedValueOnce({ state: empty(), version: 1, tag: 'before' });
+    await portfolio.load();
+    const pending = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(pending.promise);
+    const poll = portfolio.load();
+    api.mockResolvedValueOnce({ state: empty(), version: 2, tag: 'after', refresh: { status: 'complete' } });
+    expect(await portfolio.refresh()).toBe(true);
+    pending.resolve({ unchanged: true, refresh: { status: 'running' } });
+    await poll;
+    expect(portfolio.lastRefresh?.status).toBe('complete');
+    expect(portfolio.version).toBe(2);
+  });
+
   it('polls with the tag of the state it has and keeps that state when nothing changed', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
     portfolio.signedIn = true;

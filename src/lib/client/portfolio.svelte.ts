@@ -30,7 +30,11 @@ export function transportFailure(status?: number) {
 }
 const historyStatus = (snapshots: Snapshot[] = []): HistoryStatus => ({ snapshots: snapshots.length > 0, holdings: snapshots.some(snapshot => snapshot.totalCount > 0) });
 const DAY = 86_400_000;
+/** A poll gives up sooner than other requests, so the next trigger or “Try again” sends a fresh read. */
 const PORTFOLIO_READ_TIMEOUT = 15_000;
+/** Any other request: longer than the server's 62-second refresh budget and the upload of a large import. */
+const REQUEST_TIMEOUT = 120_000;
+const timedOut = () => Object.assign(new Error('The server took too long to respond. Try again.'), { code: 'TIMEOUT' });
 
 export const portfolio = new class {
   /** The current portfolio. The app reads it without snapshots (`snapshots` stays empty) and charts load their own range; the demo keeps all of them. */
@@ -76,7 +80,7 @@ export const portfolio = new class {
   }
 
   /** Sends one API action to the server, or to the demo's server in this tab, and returns its reply. */
-  private async request(action: string, payload: Record<string, unknown> = {}, signal?: AbortSignal) {
+  private async request(action: string, payload: Record<string, unknown> = {}, signal = AbortSignal.timeout(REQUEST_TIMEOUT)) {
     const epoch = this.epoch;
     if (this.demo) {
       const server = await (demoServer ??= import('./demo.ts').then(module => module.demoServer()));
@@ -89,11 +93,11 @@ export const portfolio = new class {
     let response: Response;
     try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }), signal }); }
     catch {
-      if (signal?.aborted) throw new Error('The server took too long to respond. Try again.');
+      if (signal.aborted) throw timedOut();
       throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' });
     }
     const data = await response.json().catch(() => null);
-    if (signal?.aborted) throw new Error('The server took too long to respond. Try again.');
+    if (signal.aborted) throw timedOut();
     this.checkSession(epoch);
     const failure = data?.error ?? (response.ok && data ? null : transportFailure(response.status));
     if (failure) {
@@ -104,13 +108,21 @@ export const portfolio = new class {
     return data;
   }
 
-  /** Quotes can change without a version bump. Return false when competing hashes at that version require a fresh read. */
+  /**
+   * Whether a reply to a request sent while `requestedTag` was shown has to be read again: the shown state changed
+   * since, and the reply holds other content at the same version. Quotes change without a version bump, so only a
+   * fresh read tells which of the two is current.
+   */
+  private competes(response: any, requestedTag: string | null) {
+    return requestedTag !== this.tag && response.version === this.version && response.tag !== this.tag;
+  }
+
+  /** Shows a reply unless it is older than the state shown; `requestedTag` is the tag shown when its request was sent. */
   private accept(response: any, requestedTag = this.tag) {
-    if (!this.signedIn || (typeof response.version === 'number' && response.version < this.version)) return true;
-    if (requestedTag !== this.tag) {
-      if (response.unchanged) return true; // The server confirmed a tag we no longer display.
-      if (response.version === this.version && response.tag !== this.tag) return false;
-    }
+    if (!this.signedIn) return;
+    if (typeof response.version === 'number' && response.version < this.version) return;
+    // The server confirmed a tag no longer shown: it read before the change that replaced it, its refresh status too.
+    if (response.unchanged && requestedTag !== this.tag) return;
     // The same state again is left in place, so charts keep the history they loaded for it.
     const same = typeof response.tag === 'string' && response.tag === this.tag;
     if ('state' in response && !same) {
@@ -122,7 +134,6 @@ export const portfolio = new class {
     if ('debank' in response) this.debank = response.debank;
     if (typeof response.version === 'number') this.version = response.version;
     if (response.refresh) this.lastRefresh = { ...response.refresh, error: response.refresh.error ?? response.refresh.errors?.map((entry: { message?: string; error?: string; code?: string; source?: string }) => entry.message ?? entry.error ?? `${entry.source ?? 'Source'}: ${entry.code?.replaceAll('_', ' ') ?? 'unavailable'}`).join('; ') };
-    return true;
   }
 
   private async run(task: () => Promise<void>) {
@@ -188,12 +199,13 @@ export const portfolio = new class {
     const epoch = this.epoch;
     try {
       const signal = AbortSignal.timeout(PORTFOLIO_READ_TIMEOUT);
-      for (;;) {
-        const tag = this.tag;
-        const response = await this.request('read', tag ? { known: tag } : {}, signal);
+      let tag: string | null, response: any;
+      do {
+        tag = this.tag;
+        response = await this.request('read', tag ? { known: tag } : {}, signal);
         if (epoch !== this.epoch) return;
-        if (this.accept(response, tag)) break;
-      }
+      } while (this.competes(response, tag));
+      this.accept(response, tag);
       this.error = '';
       toasts.resolve('load');
     } catch (error) {
@@ -322,8 +334,15 @@ export const portfolio = new class {
 
   private async applyEdit(action: string, payload: Record<string, unknown>) {
     const tag = this.tag;
-    const response = await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
-    if (!this.accept(response, tag)) {
+    let response;
+    try { response = await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }); }
+    catch (error) {
+      // The server may still have saved it: polls show whether it did, and saving again would repeat it.
+      if ((error as { code?: string }).code === 'TIMEOUT') throw new Error('The server took too long to respond. The change may still have been saved, so check before trying again.');
+      throw error;
+    }
+    if (!this.competes(response, tag)) this.accept(response, tag);
+    else {
       const epoch = this.epoch;
       await this.readCurrent();
       this.checkSession(epoch);
