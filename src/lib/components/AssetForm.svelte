@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, Decimal, evaluatePosition, formatMoney, newInstrument, newPosition, pricingChanged, validatePosition } from '#lib/domain/index.ts';
-  import type { Position, PortfolioData, AssetType, Instrument } from '#lib/domain/types.ts';
+  import { checkDates, confirmationDays, Decimal, evaluatePosition, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
+  import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
+  import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
-  import { assetCategory, checkedAt, englishValidation, localDay } from './display';
+  import { assetCategory, checkedAt, englishValidation, formatMoney, localDay } from './display';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { StockSearchResult } from '#lib/server/stocks.ts';
   import SearchSelect from './SearchSelect.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import WebsiteIconField from './WebsiteIconField.svelte';
+  import JurisdictionField from './JurisdictionField.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
-  let { position, accountId, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
-  const initial = untrack(() => ({ position, ownerId, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
+  let { position, accountId, initialType, data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { position?: Position; accountId?: string; initialType?: string; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (position: Position) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
+  const initial = untrack(() => ({ position, ownerId, type: initialType, accountId: accountId ?? data.accounts.find((a) => !a.archived && a.source === 'manual')?.id ?? '' }));
   let draft = $state<Position>(initial.position ? structuredClone($state.snapshot(initial.position)) : newPosition({ id: crypto.randomUUID(), ownerId: initial.ownerId, accountId: initial.accountId, name: '', quantity: '', observedAt: new Date().toISOString(), version: 0 }));
   // Editing keeps the day the value was last confirmed until a value-defining field changes.
   let checkedOn = $state(localDay(initial.position?.observedAt));
@@ -28,17 +30,6 @@
   let quoteUnitFactor = $state(initial.position?.privateInstrument?.quoteUnitFactor ?? '1');
   let identityKey = $derived(JSON.stringify([draft.instrumentId, privateIdentity, symbol, exchange, contract, providerId, quoteUnitFactor, draft.chainId]));
   let observationFields = $derived(JSON.stringify([draft.quantity, draft.manualUnitPrice, draft.manualTotalValue, draft.currency, draft.valuationMode, draft.assetType, draft.direction, draft.valuationMode === 'market' && !draft.instrumentId ? draft.entryPrice : null, identityKey]));
-  const initialObservation = untrack(() => observationFields);
-  const initialIdentity = untrack(() => identityKey);
-  let previousObservation = initialObservation;
-  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, unlock, availability, identityKey]));
-  $effect(() => { dirty = JSON.stringify([draft, checkedOn, unlock, availability, identityKey]) !== initialFields; });
-  $effect(() => {
-    if (observationFields !== previousObservation) {
-      previousObservation = observationFields;
-      checkedOn = localDay();
-    }
-  });
   const breakdownFields = [{ key: 'supplyUsd', label: 'Supply' }, { key: 'debtUsd', label: 'Debt' }, { key: 'rewardsUsd', label: 'Rewards' }] as const;
   const typeOptions = [
     { value: 'cash', label: 'Cash' }, { value: 'deposits', label: 'Deposit' }, { value: 'equity', label: 'Stocks' }, { value: 'crypto', label: 'Crypto' },
@@ -56,6 +47,7 @@
   let selectedInstrument = $derived(data.instruments.find((item) => item.id === draft.instrumentId));
   let stock = $derived(assetCategory(draft.assetType) === 'equity');
   let automaticStock = $derived(stock && draft.valuationMode === 'market');
+  let showsPriceReminder = $derived(draft.source === 'manual' && pricedByHand(draft, quoteIndex(data.quotes)));
   let knownCoin = $derived(popularCoins.find(item => item.id === coin));
   let coinOptions = $derived([
     ...instruments.filter(() => isCrypto).map(item => ({ value: `instrument:${item.id}`, label: `${item.name} · ${item.symbol} · ${chainById(item.chainId)?.name ?? item.provider ?? 'Verified'}`, instrument: item })),
@@ -66,7 +58,7 @@
   let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
   let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
   let showsTerms = $derived(!cash || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent);
-  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -157,6 +149,20 @@
     if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
   }
+
+  untrack(() => { if (!initial.position && initial.type) setType(initial.type); });
+
+  const initialObservation = untrack(() => observationFields);
+  const initialIdentity = untrack(() => identityKey);
+  let previousObservation = initialObservation;
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, unlock, availability, identityKey]));
+  $effect(() => { dirty = JSON.stringify([draft, checkedOn, unlock, availability, identityKey]) !== initialFields; });
+  $effect(() => {
+    if (observationFields !== previousObservation) {
+      previousObservation = observationFields;
+      checkedOn = localDay();
+    }
+  });
 
   function fallbackName() {
     if (cash) return `${draft.currency.toUpperCase().trim()} ${draft.kind === 'bank_deposit' ? 'deposit' : 'cash'}`;
@@ -294,6 +300,7 @@
     {/if}
   {/if}
 
+  <JurisdictionField bind:value={draft.jurisdiction} fallback={jurisdictionKey(undefined, data.accounts.find(account => account.id === draft.accountId))} from="account" />
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
   <details class="form-details more-options" bind:open={moreOpen}>
@@ -321,6 +328,17 @@
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<DecimalInput bind:value={quoteUnitFactor} required placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
       {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>{/if}
+      {#if showsPriceReminder}
+        <label>Price reminder
+          <select bind:value={() => draft.priceReminder ?? '', (value: PriceReminder | '') => draft.priceReminder = value || undefined}>
+            <option value="">Default · every {confirmationDays(draft.assetType)} days</option>
+            {#each PRICE_REMINDERS as reminder}
+              <option value={reminder}>{reminder === 'never' ? 'Never' : `Every ${confirmationDays(draft.assetType, reminder)} days`}</option>
+            {/each}
+          </select>
+          <small>When to ask you to confirm the value you entered.</small>
+        </label>
+      {/if}
       {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
       <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>

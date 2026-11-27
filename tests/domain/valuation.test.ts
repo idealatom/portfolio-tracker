@@ -38,6 +38,16 @@ describe('portfolio valuation', () => {
     ]));
   });
 
+  it('groups by a key function, such as each holding’s jurisdiction', () => {
+    const data = state([position, { ...position, id: 'own', manualUnitPrice: '20' }, { ...position, id: 'other', manualUnitPrice: '30' }]);
+    const jurisdictions: Record<string, string> = { p: 'FR', own: 'PT', other: 'FR' };
+    const groups = groupValuation(evaluatePortfolio(data, now), item => jurisdictions[item.positionId!]);
+    expect(groups).toEqual([
+      expect.objectContaining({ key: 'FR', label: 'FR', valueUsd: '800', sharePercent: '80' }),
+      expect.objectContaining({ key: 'PT', label: 'PT', valueUsd: '200', sharePercent: '20' })
+    ]);
+  });
+
   it('keeps an unclassified wallet total unknown and never counts its detail positions twice', () => {
     const data = state([{ ...position, quantity: '1', manualUnitPrice: '80', locked: true, observationId: 'current' }]);
     data.accounts = [{ ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', totalObservedAt: now, observationId: 'current' }];
@@ -197,13 +207,33 @@ describe('portfolio valuation', () => {
     expect(reconciliationTolerance('100', '3.5')).toBe('3.5');
   });
 
-  it('asks for a weekly check of hand-entered values but a quarterly one for private investments', () => {
+  it('uses the asset default unless the manual position sets a different reminder', () => {
     const entered = '2026-09-01T00:00:00Z';
-    const manual: Position = { ...position, instrumentId: null, assetType: 'other', quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '100', observedAt: entered, priceObservedAt: entered };
-    const result = evaluatePortfolio(state([manual, { ...manual, id: 'private', assetType: 'private' }]), now);
-    expect(result.items.find(item => item.positionId === 'p')?.stale).toBe(true);
-    expect(result.items.find(item => item.positionId === 'private')?.stale).toBe(false);
-    expect(evaluatePortfolio(state([{ ...manual, assetType: 'private' }]), '2026-12-01T00:00:00Z').items[0].stale).toBe(true);
+    const manual: Position = { ...position, instrumentId: null, quantity: null, valuationMode: 'manual_total', manualUnitPrice: null, manualTotalValue: '100', observedAt: entered, priceObservedAt: entered };
+    const data = state([
+      manual,
+      { ...manual, id: 'private', assetType: 'private' },
+      { ...manual, id: 'property', assetType: 'other' },
+      { ...manual, id: 'monthly', assetType: 'other', priceReminder: 'monthly' },
+      { ...manual, id: 'fixed', assetType: 'other', priceReminder: 'never', currency: 'EUR' },
+    ]);
+    data.quotes = [fx('EUR', '1.1')];
+    const stalePositions = (at: string) => evaluatePortfolio(data, at).items.filter(item => item.stale).map(item => item.positionId);
+    expect(stalePositions(now)).toEqual(['p', 'monthly']);
+    expect(stalePositions('2026-12-01T00:00:00Z')).toEqual(['p', 'private', 'property', 'monthly', 'fixed']);
+    expect(evaluatePortfolio(data, '2026-12-01T00:00:00Z').items.find(item => item.positionId === 'fixed')).toMatchObject({ valueUsd: '110', staleFxOnly: true });
+  });
+
+  it('tells a value stale only from its exchange rate apart from one with an outdated price', () => {
+    const later = '2026-12-01T00:00:00Z';
+    const data = state([{ ...position, valuationMode: 'market', manualUnitPrice: null, currency: 'EUR' }]);
+    data.instruments = [{ ...instrument, currency: 'EUR' }];
+    const price: Quote = { ...fx('EUR', '50'), id: 'q', instrumentId: 'i', kind: 'close', observedAt: later, fetchedAt: later };
+    data.quotes = [fx('EUR', '1.1'), price];
+    expect(evaluatePortfolio(data, later).items[0]).toMatchObject({ valueUsd: '550', stale: true, staleFxOnly: true });
+    data.quotes = [fx('EUR', '1.1'), { ...price, observedAt: now }];
+    expect(evaluatePortfolio(data, later).items[0]).toMatchObject({ stale: true });
+    expect(evaluatePortfolio(data, later).items[0].staleFxOnly).toBeUndefined();
   });
 
   it('marks carried automatic values stale while allowing a weekend last close', () => {

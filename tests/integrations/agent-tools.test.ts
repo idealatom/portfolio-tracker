@@ -113,6 +113,15 @@ describe('agent account patches', () => {
     expect(() => buildAccount({ id: bankId, kind: 'broker' }, data(), now)).toThrow(/cannot change/);
   });
 
+  it('sets a jurisdiction in any letter case and clears it with null', async () => {
+    expect(buildAccount({ id: bankId, jurisdiction: 'cy' }, data(), now).jurisdiction).toBe('CY');
+    const portfolio = data([cash({ jurisdiction: 'PT' })]);
+    expect(await build({ id: positionId, jurisdiction: 'Decentralized' }, portfolio)).toMatchObject({ jurisdiction: 'decentralized' });
+    expect(await build({ id: positionId, jurisdiction: null }, portfolio)).not.toHaveProperty('jurisdiction');
+    expect(await build({ id: positionId, note: 'Kept' }, portfolio)).toMatchObject({ jurisdiction: 'PT' });
+    await expect(build({ id: positionId, jurisdiction: 'XX' }, portfolio)).rejects.toThrow(/country code/);
+  });
+
   it('records a manual wallet total only for wallets valued by their total', () => {
     expect(() => buildAccount({ id: bankId, totalValueUsd: '10' }, data(), now)).toThrow(/account_total/);
     const portfolio = data([]);

@@ -182,19 +182,34 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .attention-list small{color:var(--warning-ink)}
 .attention-list :is(a,button){white-space:nowrap}
 .asset-section{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 0 8px;margin-top:20px;box-shadow:var(--card-shadow)}
+/* A list that ends with its Total row ends at the card's edge; the row follows the card's rounded corners. */
+.asset-section:has(.asset-total){padding-bottom:0}
+.asset-section .table-scroll,.asset-section .mobile-assets{border-radius:0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px)}
 .asset-section>.section-heading{padding:0 27px}
-/* Asset toolbar: search and view options on one line, filters in an even grid below; phones fold both behind a toggle. */
-.asset-toolbar{display:grid;grid-template-columns:minmax(220px,1fr) auto;grid-template-areas:"search view" "filters filters";gap:10px 18px;align-items:center;padding:0 27px;margin-bottom:16px}
-.asset-toolbar .search-label{grid-area:search;min-width:0}
+/* Search, the filter toggle and the open panel (or its chips) stay at the top of the scrolled list. */
+.asset-toolbar{position:sticky;top:0;z-index:4;display:flex;flex-direction:column;gap:10px;padding:10px 27px 16px;margin:-10px 0 -1px;border-bottom:1px solid var(--line);background:var(--surface)}
+.asset-toolbar-row{display:flex;align-items:center;gap:8px}
+.asset-toolbar .search-label{flex:1;min-width:0}
 .asset-toolbar input[type=search],.asset-toolbar .select-control input{font-size:12px;min-height:40px}
-.filter-toggle{grid-area:toggle;display:none}
-.asset-view-options{grid-area:view;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 18px}
+.filter-toggle{flex:none;min-height:40px;padding:8px 12px;font-size:12px;gap:7px}
+.filter-toggle svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.filter-toggle[aria-expanded=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-dark)}
+.filter-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:650}
+.active-asset-filters{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.filter-chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:3px 9px;border:1px solid var(--line);border-radius:1rem;background:var(--fill);color:var(--ink);font-size:12px;overflow-wrap:anywhere}
+.filter-chip:hover{border-color:var(--accent)}
+.asset-view-options{display:flex;align-items:center;flex-wrap:wrap;gap:4px 18px}
 .asset-view-options .check-label{color:var(--muted);font-size:12px;min-height:40px;white-space:nowrap}
+.asset-view-options .clear-filters{margin-left:auto}
 .group-by>.search-select{flex-direction:row;align-items:center;gap:8px}
 .group-by>.search-select>label{font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap}
 .group-by .select-control{width:170px}
-.asset-filter-fields{grid-area:filters;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.clear-filters{font-size:12px;min-height:40px;padding-inline:4px}
+/* Up to four filters share one row; five or six split into two even rows of three. */
+.asset-filter-fields{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
+.asset-filter-fields:has(>:nth-child(5)){grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}
+/* Clear undoes every chip at once, so it is red rather than another neutral pill. */
+.clear-filters{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:3px 11px 3px 8px;border:1px solid transparent;border-radius:1rem;background:var(--red-soft);color:var(--red);font-size:12px;font-weight:600;white-space:nowrap}
+.clear-filters:hover{border-color:var(--red)}
 .type-icon{width:16px;height:16px;flex:0 0 16px;color:var(--chip-ink)}
 .select-type-icon{display:inline-flex}
 .table-scroll{overflow-x:auto}
@@ -243,11 +258,15 @@ tbody tr:hover{background:var(--row-hover)}
 .refresh-entry{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:12px;background:var(--surface-subtle);font-size:11px}
 .refresh-entry>p{width:100%;margin-top:12px}
 .refresh-entry>span{font-size:11px;color:var(--muted)}
-dialog{border:1px solid var(--line);border-radius:14px;padding:26px;width:min(560px,calc(100% - 32px));max-height:calc(100dvh - 48px);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-dialog)}
+/* Only the body scrolls, so the title and its close button stay in view. */
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;overflow:hidden;width:min(560px,calc(100% - 32px));max-height:calc(100dvh - 48px);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-dialog)}
+dialog[open]{display:flex;flex-direction:column}
 dialog.wide{width:min(1000px,calc(100% - 32px))}
 dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
 .dialog-heading>.icon-button{flex-shrink:0}
-.dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:15px;margin:-5px -8px 20px 0}
+.dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:15px;flex:none;padding:21px 18px 12px 26px;border-bottom:1px solid transparent;transition:border-color .15s}
+.dialog-heading.scrolled{border-bottom-color:var(--line)}
+.dialog-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 26px 26px}
 .dialog-heading h2{min-width:0;overflow-wrap:anywhere;font-size:22px;letter-spacing:-.7px}
 .form-stack{display:flex;flex-direction:column;gap:18px}
 .form-stack>.notice{margin:0}
@@ -261,7 +280,7 @@ dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
 .user-note{white-space:pre-wrap;overflow-wrap:anywhere}
 dialog .chart-panel{padding:18px;margin-top:15px}
 dialog .chart-wrap{height:180px}
-dialog .asset-section{border:0;padding:0}
+dialog .asset-section{border:0;padding:0;border-radius:0;box-shadow:none}
 dialog .asset-section>.section-heading,dialog .asset-toolbar{padding-inline:0}
 dialog .asset-table{font-size:11px}
 dialog .periods button{min-width:33px;padding-inline:6px}
@@ -312,8 +331,6 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .chart-panel>.section-heading{align-items:flex-start}
   .periods{flex-wrap:wrap;justify-content:flex-end}
   .periods button{min-width:30px}
-  .asset-toolbar{grid-template-columns:1fr;grid-template-areas:"search" "view" "filters"}
-  .asset-view-options{justify-content:flex-start}
   .asset-table th,.asset-table td{padding-inline:11px}
   .asset-table th:first-child,.asset-table td:first-child{padding-left:24px}
   .asset-table td:last-child,.asset-table th:last-child{padding-right:14px}
@@ -366,23 +383,29 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .asset-section>.section-heading{padding-inline:18px}
   .asset-section h2{font-size:16px}
   .asset-section>.section-heading .button{font-size:11px;padding-inline:10px}
-  .asset-toolbar{grid-template-columns:1fr auto;grid-template-areas:"search toggle" "filters filters" "view view";padding-inline:18px;gap:8px}
-  .filter-toggle{display:inline-flex}
-  .asset-toolbar:not(.expanded) .asset-filter-fields,.asset-toolbar:not(.expanded) .asset-view-options{display:none}
-  .asset-filter-fields{grid-template-columns:1fr}
+  .asset-toolbar{padding-inline:18px;gap:8px}
+  /* An open panel would cover most of a phone screen, so only the folded bar stays at the top there. */
+  .asset-toolbar:has(>.asset-filter-fields){position:static}
+  /* Phones keep search, Filters and the gear on one row: the toggle shows its icon and count, and says "Filters" to screen readers only. */
+  .filter-toggle{min-width:44px;padding-inline:10px}
+  .filter-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .asset-filter-fields,.asset-filter-fields:has(>:nth-child(5)){grid-auto-flow:row;grid-template-columns:1fr;gap:8px}
   .asset-view-options{flex-direction:column;align-items:stretch;gap:2px}
   .group-by .select-control{width:auto;flex:1}
-  .clear-filters{align-self:flex-start}
+  .asset-view-options .clear-filters{margin-left:0;align-self:flex-start}
   .asset-table{display:none}
-  .mobile-assets{display:flex;flex-direction:column}
-  .mobile-asset{padding:17px 18px;display:flex;gap:10px;align-items:center;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);min-height:85px;text-align:left;color:var(--ink)}
+  .mobile-assets{display:flex;flex-direction:column;overflow:hidden}
+  /* A phone's row: what the asset is on the left, what it is worth on the right; the whole row opens it. */
+  .mobile-asset{padding:15px 18px;display:flex;gap:12px;align-items:flex-start;background:var(--surface);border:0;border-radius:0;border-bottom:1px solid var(--line-soft);text-align:left;color:var(--ink);cursor:pointer}
   .mobile-asset:last-child{border-bottom:0}
-  .mobile-asset .asset-icon{width:31px;min-width:31px;height:31px;font-size:11px}
+  .mobile-asset .asset-icon{width:32px;min-width:32px;height:32px;font-size:11px;margin-top:3px}
   .mobile-asset-name{flex:1;min-width:0}
   .mobile-asset-title>strong{display:block;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
-  .mobile-asset small{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+  .mobile-asset small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
   .mobile-asset>.number>.figure>strong{font-size:14px;font-weight:550}
-  .mobile-asset>.number{max-width:41%;white-space:normal;overflow-wrap:anywhere}
+  .mobile-asset>.number{flex:none;max-width:48%;white-space:normal;overflow-wrap:anywhere}
+  /* The list runs to the dialog's edges, as it runs to its card's edges on a page. */
+  dialog .mobile-assets{margin-inline:-18px}
   .section-heading{align-items:flex-start;flex-wrap:wrap}
   .section-heading>.inline-actions{width:100%;margin-top:6px}
   .section-heading>.inline-actions>.button{flex:1}
@@ -399,9 +422,10 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .detail-grid dd{font-size:11px;overflow-wrap:anywhere}
   .detail-grid dt{font-size:11px}
   .demo-banner{font-size:11px;padding:10px 12px}
-  dialog{padding:22px 18px;width:calc(100% - 20px);max-height:calc(100dvh - 24px)}
+  dialog{width:calc(100% - 20px);max-height:calc(100dvh - 24px)}
   dialog.wide{width:calc(100% - 20px)}
-  .dialog-heading{margin-right:-6px}
+  .dialog-heading{padding:17px 12px 12px 18px}
+  .dialog-body{padding:8px 18px 22px}
   .dialog-heading h2{font-size:20px}
   .form-grid{gap:16px;grid-template-columns:minmax(0,1fr)}
   .form-actions.split{flex-direction:column-reverse}
@@ -467,7 +491,20 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .asset-group-heading small{font-size:11px;font-weight:400}
 .account-name,.select-option-label{display:inline-flex;align-items:center;gap:7px;min-width:0}
 .account-name>span:last-child{overflow-wrap:anywhere}
-.mobile-list-heading{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;background:var(--surface-subtle);font-size:11px;color:var(--muted);gap:8px;flex-wrap:wrap}
+.mobile-list-heading{display:flex;align-items:center;padding:4px 18px;background:var(--surface-subtle);font-size:11px;color:var(--muted);gap:0 16px;flex-wrap:wrap}
+.mobile-list-heading .period-switch{margin-left:auto}
+/* A phone sorts assets from one menu that names the current order. */
+.mobile-sort{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px}
+.mobile-sort>strong{color:var(--ink);font-weight:650}
+.mobile-sort>.select-chevron{margin-left:2px;width:7px;height:7px}
+.sort-direction{margin-left:auto;color:var(--muted)}
+/* Prices and values show their dollar sign on a phone, so the unit is left to screen readers there. */
+.mobile-list-heading .sort-unit{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+/* The list total: what the search and filters select, hidden small values included; unvalued holdings add nothing. */
+.asset-total th,.asset-total td{border-top:1px solid var(--line);border-bottom:0;background:var(--surface-subtle)}
+.asset-total td{font-weight:650;color:var(--ink)}
+.mobile-asset-total{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid var(--line);background:var(--surface-subtle);font-weight:650}
+.mobile-asset-total>span:first-child{color:var(--muted);font-size:11px;font-weight:550;text-transform:uppercase;letter-spacing:.55px}
 .select-leading-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);display:flex;pointer-events:none}
 .select-control.has-icon input{padding-left:35px}
 .mobile-asset-group{margin-top:10px;padding-inline:14px}
@@ -492,7 +529,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .contract-address .address{flex:0 1 auto;max-width:100%}
 .copy-address{border:0;background:transparent;color:var(--muted);min-width:32px;min-height:32px;font-size:18px;padding:3px}
 .copy-address:hover{color:var(--accent);background:var(--accent-soft)}
-.mobile-asset-title{display:block;border:0;background:transparent;color:inherit;text-align:left;padding:0;min-height:44px;width:100%}
+.mobile-asset-title{display:block;border:0;background:transparent;color:inherit;text-align:left;padding:0;width:100%}
 .asset-group th:first-child,.mobile-asset-group{border-left:0}
 .asset-group td.number small{display:block;font-size:11px;font-weight:400;letter-spacing:0}
 .asset-group td{border-left:0}
@@ -535,6 +572,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .stale-tooltip strong{color:var(--warning-ink);font-weight:650}
 .stale-tooltip span{color:var(--muted)}
 .stale-tooltip[data-state=closed]{visibility:hidden}
+/* The bubble of `hint` (components/hint.ts): plain-text hints that replace native titles, in the style of the tooltips above. */
+.hint{position:fixed;inset:auto;margin:0;z-index:100;width:max-content;max-width:min(280px,calc(100vw - 16px));overflow:visible;background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-pop);padding:6px 10px;font-size:12px;line-height:1.45;white-space:pre-line;pointer-events:none}
 .group-toggle{border:0;background:transparent;color:inherit;font:inherit;padding:0;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;text-align:left}
 .group-total{display:block;text-align:right}
 .mobile-asset-group{border-inline-end:0;width:100%;text-align:left}
@@ -555,6 +594,8 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .kpi-strip dd small{font-size:12px;font-weight:400;color:var(--muted)}
 .chart-panel.hero{padding:26px 28px 22px}
 .overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-bottom:20px;align-items:start}
+/* A fourth panel, By jurisdiction, takes the third column; availability then spans the row below. */
+.overview-grid.with-jurisdictions>.availability-panel{grid-column:1/-1}
 .overview-grid>.allocation-panel>.section-heading{margin-bottom:14px}
 /* The link keeps its tap target without pushing its heading below the neighbouring panels' headings. */
 .overview-grid>.allocation-panel>.section-heading>.text-link{margin-block:-8px}
@@ -566,6 +607,7 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 @media(max-width:1200px){
   .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .availability-panel{grid-column:1/-1}
+  .overview-grid.with-jurisdictions>.availability-panel{grid-column:auto}
   .main-content{padding-top:26px}
   .chart-panel.hero{padding:22px}
 }

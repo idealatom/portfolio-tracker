@@ -14,6 +14,8 @@ export default defineConfig({
   plugins: [sveltekit({
     adapter: adapter(),
     preprocess: vitePreprocess(),
+    // The app is a dashboard left open for days, often visible the whole time, so it looks for a new build more often than the hourly default.
+    version: { pollInterval: 5 * 60_000 },
     csp: { mode: 'hash', directives: {
       'default-src': ['self'], 'script-src': ['self', themeScriptHash], 'style-src': ['self', 'unsafe-inline'],
       'img-src': ['self', 'data:', ...iconOrigins],

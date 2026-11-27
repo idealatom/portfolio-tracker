@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends string | string[]">
   import { Combobox } from 'bits-ui';
   import EntityIcon from './EntityIcon.svelte';
+  import JurisdictionIcon from './JurisdictionIcon.svelte';
   import CurrencyFlags from './CurrencyFlags.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import { matchOptions } from './display';
@@ -9,8 +10,8 @@
   let { label, value = $bindable(), options, onchange, onquery, disabled = false, required = false, placeholder = 'Select…', hideLabel = false, resetValue, sort = true }: {
     label: string;
     value: T;
-    /** `type` shows the line icon of an asset type or category; consecutive options with the same `group` sit under its heading. */
-    options: { value: string; label: string; iconUrl?: string | null; website?: string | null; chainId?: string; currency?: string; instrument?: Instrument; type?: string; group?: string }[];
+    /** `type` shows the line icon of an asset type or category, `jurisdiction` a flag or jurisdiction mark; consecutive options with the same `group` sit under its heading. */
+    options: { value: string; label: string; iconUrl?: string | null; website?: string | null; chainId?: string; currency?: string; jurisdiction?: string; instrument?: Instrument; type?: string; group?: string }[];
     onchange?: (value: T) => void;
     onquery?: (query: string) => void;
     disabled?: boolean;
@@ -48,6 +49,7 @@
 
 {#snippet optionIcon(option: typeof options[number])}
   {#if option.type}<span class="select-type-icon"><TypeIcon type={option.type} /></span>
+  {:else if option.jurisdiction}<JurisdictionIcon jurisdiction={option.jurisdiction} />
   {:else if option.currency}<span class="select-currency-icon"><CurrencyFlags currency={option.currency} /></span>
   {:else if option.iconUrl !== undefined || option.website !== undefined || option.chainId || option.instrument}<EntityIcon url={option.iconUrl} website={option.website} chainId={option.chainId} instrument={option.instrument} label={option.instrument?.symbol || option.label} />{/if}
 {/snippet}
@@ -62,7 +64,7 @@
   <label for={id} class:sr-only={hideLabel}>{label}</label>
   <Combobox.Root {...rootProps} items={sorted} {disabled} allowDeselect={multiple} bind:open
     onOpenChange={(next) => { if (!next) query = ''; }}>
-    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || selectedIcon.website !== undefined || !!selectedIcon.chainId || !!selectedIcon.currency || !!selectedIcon.instrument || !!selectedIcon.type)} class:has-reset={canReset}>
+    <div class="select-control" class:has-icon={!!selectedIcon && (selectedIcon.iconUrl !== undefined || selectedIcon.website !== undefined || !!selectedIcon.chainId || !!selectedIcon.jurisdiction || !!selectedIcon.currency || !!selectedIcon.instrument || !!selectedIcon.type)} class:has-reset={canReset}>
       {#if selectedIcon}<span class="select-leading-icon">{@render optionIcon(selectedIcon)}</span>{/if}
       <Combobox.Input {id} bind:ref={input} {placeholder} aria-label={label} {required} autocomplete="off"
         onclick={() => open = true} oninput={(event) => { query = event.currentTarget.value; onquery?.(query); open = true; }}>

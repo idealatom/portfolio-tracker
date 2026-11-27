@@ -1,7 +1,8 @@
+import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/jurisdictions.ts';
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
-import { ACCOUNT_KINDS } from '../domain/types.ts';
+import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, Decimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -132,6 +133,20 @@ function describeInstrument(position: Position, data: PortfolioData) {
   });
 }
 
+/** The jurisdiction that applies, own, inherited or by default; null when none does. */
+function effectiveJurisdiction(position: Position | undefined, account: Account | undefined) {
+  const key = jurisdictionKey(position, account);
+  return key === UNSPECIFIED ? null : key;
+}
+
+/** Sets or clears `jurisdiction` from the argument of that name: null or an empty string clears it, absent leaves it. */
+function applyJurisdiction(args: Record<string, unknown>, record: { jurisdiction?: string }) {
+  const value = optionalText(args, 'jurisdiction', 32);
+  if (value === undefined) return;
+  if (value?.trim()) record.jurisdiction = normalizeJurisdiction(value);
+  else delete record.jurisdiction;
+}
+
 function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
   const account = data.accounts.find(row => row.id === position.accountId);
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
@@ -145,7 +160,8 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     ...(position.entryPrice !== undefined ? { entryPrice: position.entryPrice, feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
-    withdrawalRestriction: position.withdrawalRestriction || null, websiteUrl: position.websiteUrl ?? null,
+    jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
+    withdrawalRestriction: position.withdrawalRestriction || null, priceReminder: position.priceReminder, websiteUrl: position.websiteUrl ?? null,
     synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
 }
@@ -154,7 +170,7 @@ function describeAccount(account: Account, data: PortfolioData, value: Valuation
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
   const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'romanson') && value?.missingCount;
   return compact({
-    id: account.id, name: account.name, kind: account.kind, address: account.address, websiteUrl: account.websiteUrl ?? null,
+    id: account.id, name: account.name, kind: account.kind, jurisdiction: account.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
     ...(isSynced(account) ? { lastSyncedAt: account.totalObservedAt } : {}),
     ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
@@ -323,6 +339,10 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (restriction !== undefined) next.withdrawalRestriction = restriction ?? '';
   const protocol = optionalText(args, 'protocol', 200);
   if (protocol !== undefined) next.protocol = protocol?.trim() || null;
+  const reminder = args.priceReminder === null ? null : choice(args, 'priceReminder', PRICE_REMINDERS);
+  if (reminder === null) delete next.priceReminder;
+  else if (reminder) next.priceReminder = reminder;
+  applyJurisdiction(args, next);
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   if (cash) next.websiteUrl = null;
@@ -367,6 +387,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const name = text(args, 'name');
   if (name !== undefined) next.name = name.trim();
   if (!next.name) fail('name is required to create an account.');
+  applyJurisdiction(args, next);
   const website = optionalText(args, 'websiteUrl', 2000);
   if (website !== undefined) next.websiteUrl = website?.trim() || null;
   next.valuationMode = choice(args, 'valuation', ['detailed', 'account_total'] as const) ?? next.valuationMode;
@@ -521,6 +542,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         address: { type: 'string', description: 'EVM wallet address (0x…); required for kind "evm", set only when creating.' },
         bitcoinXpub: { type: 'string', description: 'Bitcoin mainnet account public key (xpub, ypub or zpub). Required for Bitcoin accounts on creation.' },
         bitcoinScanMode: { type: 'string', enum: ['auto', ...BITCOIN_FORMATS], description: 'Optional for xpub. Auto searches Legacy, Nested SegWit and Native SegWit. ypub and zpub select their own format.' },
+        jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized" for self-custody; null clears it. Unset, EVM and Bitcoin wallets count as decentralized and other accounts as unspecified.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
         sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and Romanson sync are configured in the web app.' },
@@ -604,6 +626,8 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         protocol: { type: ['string', 'null'], description: 'DeFi protocol name.' },
         note: { type: ['string', 'null'], maxLength: 4000 },
         withdrawalRestriction: { type: ['string', 'null'], maxLength: 4000, description: 'Withdrawal terms, e.g. notice period.' },
+        priceReminder: { type: ['string', 'null'], enum: [...PRICE_REMINDERS, null], description: 'How often to ask for a fresh confirmation of a hand-entered price or total; "never" stops asking. null returns to the default: quarterly for private and other assets, weekly otherwise.' },
+        jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized"; null clears it. Unset, the position takes its account’s effective jurisdiction.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the position.' }
       } },
       run: async args => {
@@ -665,16 +689,21 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     },
     {
       name: 'update_settings', title: 'Update preferences', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      description: 'Changes the portfolio time zone and clock format.',
+      description: 'Changes the portfolio time zone, clock format and how the app shows numbers and money.',
       inputSchema: { type: 'object', additionalProperties: false, properties: {
         timezone: { type: 'string', description: 'IANA time zone, e.g. "Europe/Berlin".' },
-        timeFormat: { type: 'string', enum: ['24h', '12h'] }
+        timeFormat: { type: 'string', enum: ['24h', '12h'] },
+        numberFormat: { type: 'string', enum: [...NUMBER_FORMATS], description: 'Digit grouping and decimal mark: comma_dot 1,234.56; space_comma 1 234,56; dot_comma 1.234,56; apostrophe_dot 1’234.56.' },
+        currencyFormat: { type: 'string', enum: [...CURRENCY_FORMATS], description: 'Currency sign or ISO code, before or after the amount: symbol_before $1,234; symbol_after 1,234 $; code_before USD 1,234; code_after 1,234 USD.' }
       } },
       run: async args => {
         const timezone = text(args, 'timezone', 100);
         const timeFormat = choice(args, 'timeFormat', ['24h', '12h'] as const);
-        const result = await mutate('save_settings', ({ state }) => ({ settings: { timezone: timezone ?? state.settings.timezone, timeFormat: timeFormat ?? state.settings.timeFormat } }));
-        return { settings: { timezone: result.state.settings.timezone, timeFormat: result.state.settings.timeFormat ?? '24h' } };
+        const numberFormat = choice(args, 'numberFormat', NUMBER_FORMATS);
+        const currencyFormat = choice(args, 'currencyFormat', CURRENCY_FORMATS);
+        const result = await mutate('save_settings', ({ state }) => ({ settings: { timezone: timezone ?? state.settings.timezone, timeFormat: timeFormat ?? state.settings.timeFormat, numberFormat: numberFormat ?? state.settings.numberFormat, currencyFormat: currencyFormat ?? state.settings.currencyFormat } }));
+        const { settings } = result.state;
+        return { settings: { timezone: settings.timezone, timeFormat: settings.timeFormat ?? '24h', numberFormat: settings.numberFormat ?? DEFAULT_NUMBER_STYLE.numberFormat, currencyFormat: settings.currencyFormat ?? DEFAULT_NUMBER_STYLE.currencyFormat } };
       }
     },
     {

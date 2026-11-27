@@ -1,10 +1,11 @@
+import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
-import { Decimal } from './decimal.ts';
+import { CURRENCY_FORMATS, Decimal, NUMBER_FORMATS } from './decimal.ts';
 import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
 import { newInstrument, newPosition } from './records.ts';
-import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, VALUATION_MODES } from './types.ts';
+import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
 import type { Instrument, PortfolioData, PortfolioExport, Position, ValidationIssue } from './types.ts';
 
 const assetTypes = ASSET_TYPES.join('|');
@@ -16,7 +17,7 @@ const schemas: Record<string, Record<string, string>> = {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
     bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', romansonLogin: '~id',
-    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', websiteUrl: '~?url'
+    detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', jurisdiction: '~text', websiteUrl: '~?url'
   },
   instruments: {
     id: 'id', assetType: assetTypes, name: 'id', symbol: 'text', currency: 'currency', quoteUnitFactor: 'decimal',
@@ -29,8 +30,8 @@ const schemas: Record<string, Record<string, string>> = {
     valuationMode: VALUATION_MODES.join('|'), currency: 'currency', manualUnitPrice: '?decimal',
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
-    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', websiteUrl: '~?url',
-    sourceValueUsd: '~decimal'
+    unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', jurisdiction: '~text', websiteUrl: '~?url',
+    sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
@@ -55,10 +56,10 @@ const schemas: Record<string, Record<string, string>> = {
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',
     includedInTotal: 'boolean', includedInAllocation: 'boolean', observedAt: '?date', priceObservedAt: '?date',
-    priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
+    priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', staleFxOnly: '~boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
     ...precisionFields
   },
-  settings: { timezone: 'timezone', timeFormat: '~12h|24h', observationStartedAt: '?date' },
+  settings: { timezone: 'timezone', timeFormat: '~12h|24h', numberFormat: `~${NUMBER_FORMATS.join('|')}`, currencyFormat: `~${CURRENCY_FORMATS.join('|')}`, observationStartedAt: '?date' },
   breakdown: { supplyUsd: '?decimal', debtUsd: '?decimal', rewardsUsd: '?decimal' },
   groups: { key: 'id', label: 'text', valueUsd: 'signed', sharePercent: '?decimal', missingCount: 'integer', ...precisionFields }
 };
@@ -278,7 +279,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
   return { ...portfolio, quotes: [] };
 }
 
-export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction'];
+export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction', 'jurisdiction', 'price_reminder'];
 export const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
 
 export function positionsToCsv(data: PortfolioData): string {
@@ -288,7 +289,7 @@ export function positionsToCsv(data: PortfolioData): string {
     return [account?.name, account?.kind, position.assetType, position.instrumentId, instrument?.symbol, instrument?.exchange,
       position.currency, position.quantity, position.valuationMode, position.manualUnitPrice, position.manualTotalValue,
       position.direction, instrument?.chainId ?? position.chainId, instrument?.contractAddress, position.protocol, position.observedAt, position.note,
-      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction];
+      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction, position.jurisdiction, position.priceReminder];
   });
   return [csvColumns, ...rows].map((row) => row.map((value, index) => {
     let text = value ?? '';
@@ -384,10 +385,12 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
       manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null,
       observedAt, priceObservedAt: item.unit_price ? observedAt : null, note: item.note, unlockAt: item.unlock_at || null,
       withdrawalRestriction: item.withdrawal_restriction || '',
+      ...(item.jurisdiction ? { jurisdiction: normalizeJurisdiction(item.jurisdiction) } : {}),
       ...(item.locked ? { locked: item.locked === 'true' } : {}),
       ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
       ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),
       ...(item.profit_fee_percent ? { profitFeePercent: item.profit_fee_percent } : {}),
+      ...(item.price_reminder ? { priceReminder: item.price_reminder as Position['priceReminder'] } : {}),
       ...(privateInstrument ? { privateInstrument } : {})
     });
     issues.push(...validatePosition(position, data.instruments).map((issue) => ({ ...issue, path: `${path}.${issue.path}` })));

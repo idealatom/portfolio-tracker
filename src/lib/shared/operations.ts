@@ -1,6 +1,6 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { BITCOIN_WALLET_LIMIT, canSyncWallet, isUuid, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, switchBalanceSource, validatePortfolio } from '../domain/index.ts';
-import type { Account, Observation, PortfolioData, Position, Snapshot } from '../domain/types.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, CURRENCY_FORMATS, isUuid, NUMBER_FORMATS, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, pricedByHand, quoteIndex, switchBalanceSource, validatePortfolio, type QuoteIndex } from '../domain/index.ts';
+import type { Account, Observation, PortfolioData, PortfolioSettings, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
@@ -36,10 +36,10 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     record.version += 1;
     return record;
   };
-  const confirmBalance = (position: Position) => {
+  const confirmBalance = (position: Position, quotes: QuoteIndex) => {
     position.observedAt = now;
     // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
-    if (position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total') position.priceObservedAt = now;
+    if (pricedByHand(position, quotes)) position.priceObservedAt = now;
     position.stale = false;
   };
 
@@ -155,7 +155,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
     case 'confirm_position': {
       const position = existing(state.positions);
       if (position.source !== 'manual' || position.closed) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
-      confirmBalance(position);
+      confirmBalance(position, quoteIndex(state.quotes));
       break;
     }
     case 'confirm_account_positions': {
@@ -164,8 +164,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (account.archived || account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Choose an active manual account.');
       const positions = state.positions.filter(row => row.accountId === account.id && row.ownerId === ownerId && row.source === 'manual' && !row.closed);
       if (!positions.length) throw new RequestError('INVALID_REQUEST', 'This account has no open manual positions to confirm.');
+      const quotes = quoteIndex(state.quotes);
       for (const position of positions) {
-        confirmBalance(position);
+        confirmBalance(position, quotes);
         position.version += 1;
       }
       break;
@@ -183,12 +184,16 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       break;
     }
     case 'save_settings': {
-      const settings = payload.settings as { timezone?: string; timeFormat?: '12h' | '24h' };
+      const settings = payload.settings as Partial<Pick<PortfolioSettings, 'timezone' | 'timeFormat' | 'numberFormat' | 'currencyFormat'>>;
       try { if (typeof settings?.timezone !== 'string') throw new Error(); new Intl.DateTimeFormat('en-US', { timeZone: settings.timezone }); }
       catch { throw new RequestError('INVALID_REQUEST', 'Choose a valid IANA time zone.'); }
       if (settings.timeFormat !== undefined && !['12h', '24h'].includes(settings.timeFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid time format.');
+      if (settings.numberFormat !== undefined && !NUMBER_FORMATS.includes(settings.numberFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid number format.');
+      if (settings.currencyFormat !== undefined && !CURRENCY_FORMATS.includes(settings.currencyFormat)) throw new RequestError('INVALID_REQUEST', 'Choose a valid currency format.');
       state.settings.timezone = settings.timezone!;
       if (settings.timeFormat !== undefined) state.settings.timeFormat = settings.timeFormat;
+      if (settings.numberFormat !== undefined) state.settings.numberFormat = settings.numberFormat;
+      if (settings.currencyFormat !== undefined) state.settings.currencyFormat = settings.currencyFormat;
       break;
     }
     default: throw new RequestError('INVALID_REQUEST', 'Unknown operation.');

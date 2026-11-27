@@ -1,9 +1,11 @@
 import type { BitcoinFormat, BitcoinScanMode } from './bitcoin.ts';
+import type { CurrencyFormat, NumberFormat } from './decimal.ts';
 
 export type DecimalString = string;
 export const ASSET_TYPES = ['crypto', 'equity', 'fund', 'cash', 'private', 'other'] as const;
 export const ACCOUNT_KINDS = ['bank', 'broker', 'exchange', 'evm', 'bitcoin', 'a2dao', 'other'] as const;
 export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] as const;
+export const PRICE_REMINDERS = ['weekly', 'monthly', 'quarterly', 'yearly', 'never'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
 export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'romanson'] as const;
@@ -12,12 +14,15 @@ export type AssetType = typeof ASSET_TYPES[number];
 export type AssetClass = typeof ASSET_CLASSES[number];
 export type AccountKind = typeof ACCOUNT_KINDS[number];
 export type ValuationMode = typeof VALUATION_MODES[number];
+export type PriceReminder = typeof PRICE_REMINDERS[number];
 export type Quality = 'complete' | 'mixed' | 'partial';
 
 export interface Account {
   id: string;
   ownerId: string;
   name: string;
+  /** A country code or "decentralized"; unset, the account kind decides (see `jurisdictionKey`). */
+  jurisdiction?: string;
   websiteUrl?: string | null;
   kind: AccountKind;
   address: string | null;
@@ -61,6 +66,8 @@ export interface Position {
   privateInstrument?: Instrument;
   iconUrl?: string | null;
   protocolIconUrl?: string | null;
+  /** Overrides the account's jurisdiction for this position. */
+  jurisdiction?: string;
   /** Website whose favicon replaces the automatic icon of a manual position. */
   websiteUrl?: string | null;
   name: string;
@@ -77,6 +84,8 @@ export interface Position {
   pool: string | null;
   observedAt: string;
   priceObservedAt: string | null;
+  /** Omit to use the default for this asset type. */
+  priceReminder?: PriceReminder;
   observationId: string | null;
   source: BalanceSource;
   stale: boolean;
@@ -157,6 +166,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   priceObservedAt: string | null;
   priceKind: Quote['kind'] | 'manual' | 'missing';
   source: 'manual' | 'debank' | 'market';
+  /** Stale only because an exchange rate is out of date. */
+  staleFxOnly?: boolean;
   stale: boolean;
 }
 
@@ -197,6 +208,8 @@ export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
 export interface PortfolioSettings {
   timezone: string;
   timeFormat?: '12h' | '24h';
+  numberFormat?: NumberFormat;
+  currencyFormat?: CurrencyFormat;
   observationStartedAt: string | null;
 }
 
