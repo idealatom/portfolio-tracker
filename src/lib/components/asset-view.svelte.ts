@@ -1,12 +1,13 @@
 import { availabilityLabels, classLabels, savedTrendPeriod, saveTrendPeriod, type TrendPeriod } from './display';
 
 /** Columns after Asset, in table order. Asset and Value always show; the others can be hidden in the table settings. */
-const columnLabels = { account: 'Account', quantity: 'Amount', price: 'Price (USD)', change: 'Change', valueUsd: 'Value (USD)', share: 'Share' };
+const columnLabels = { account: 'Account', quantity: 'Amount', price: 'Price', change: 'Change', valueUsd: 'Value', share: 'Share' };
 export type Column = keyof typeof columnLabels;
 export const allColumns = Object.keys(columnLabels) as Column[];
-export const settingLabels: Record<Column, string> = { account: 'Account', quantity: 'Amount', price: 'Price', change: 'Change', valueUsd: 'Value', share: 'Share' };
 /** Every column sorts, and so does the asset name: names A to Z first, figures largest first. */
 export const sortLabels = { name: 'Asset', ...columnLabels };
+/** The currency a column's figures are in, named after its heading. */
+export const sortUnits: Partial<Record<SortColumn, string>> = { price: 'USD', valueUsd: 'USD' };
 export type SortColumn = keyof typeof sortLabels;
 export type NumberSort = Exclude<SortColumn, 'name' | 'account'>;
 export const textSorts: SortColumn[] = ['name', 'account'];

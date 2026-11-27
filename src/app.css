@@ -493,7 +493,13 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .account-name>span:last-child{overflow-wrap:anywhere}
 .mobile-list-heading{display:flex;align-items:center;padding:4px 18px;background:var(--surface-subtle);font-size:11px;color:var(--muted);gap:0 16px;flex-wrap:wrap}
 .mobile-list-heading .period-switch{margin-left:auto}
-.mobile-list-heading .table-sort{min-height:36px}
+/* A phone sorts assets from one menu that names the current order. */
+.mobile-sort{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px}
+.mobile-sort>strong{color:var(--ink);font-weight:650}
+.mobile-sort>.select-chevron{margin-left:2px;width:7px;height:7px}
+.sort-direction{margin-left:auto;color:var(--muted)}
+/* Prices and values show their dollar sign on a phone, so the unit is left to screen readers there. */
+.mobile-list-heading .sort-unit{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 /* The list total: what the search and filters select, hidden small values included; unvalued holdings add nothing. */
 .asset-total th,.asset-total td{border-top:1px solid var(--line);border-bottom:0;background:var(--surface-subtle)}
 .asset-total td{font-weight:650;color:var(--ink)}
