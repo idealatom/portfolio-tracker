@@ -40,7 +40,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('clears search and filters from an empty result while keeping the small-balance preference after reload', async ({ page }) => {
-  await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0);
   await openAssetFilters(page);
   await page.getByLabel('Hide values below $1', { exact: true }).check();
   await openAssetFilters(page);
@@ -66,7 +66,7 @@ test('collapsed controls show both selected classes and preserve the view via th
     await page.getByRole('option', { name: label, exact: true }).click();
   }
   await classes.press('Escape');
-  const toggle = page.getByRole('button', { name: /^Filters & sorting/ });
+  const toggle = page.getByRole('button', { name: /^Filters(?: · \d+)?$/ });
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await page.screenshot({ path: testInfo.outputPath('filters-open.png') });
   await toggle.click();
@@ -78,6 +78,24 @@ test('collapsed controls show both selected classes and preserve the view via th
   await page.getByRole('button', { name: 'Remove Class · Stocks' }).click();
   await expect(page).toHaveURL(/class=crypto$/);
   await expect(page.getByRole('button', { name: 'Remove Class · Crypto' })).toBeVisible();
+});
+
+test('chips appear only while the panel is folded and Clear keeps the sort from the headings', async ({ page }) => {
+  await page.getByRole('button', { name: 'Asset', exact: true }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(/sort=name/);
+  const group = page.getByRole('combobox', { name: 'Group by', exact: true });
+  await group.fill('Account');
+  await page.getByRole('option', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Remove Group · Account' })).toHaveCount(0);
+  const toggle = page.getByRole('button', { name: /^Filters(?: · \d+)?$/ });
+  await expect(toggle).toHaveAccessibleName('Filters · 1');
+  await toggle.click();
+  await expect(page.getByRole('button', { name: 'Remove Group · Account' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Remove Sort/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(page).not.toHaveURL(/group=/);
+  await expect(page).toHaveURL(/sort=name/);
+  await expect(toggle).toBeFocused();
 });
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {

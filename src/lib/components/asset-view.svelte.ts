@@ -32,7 +32,7 @@ function savedHiddenColumns(): Column[] {
 /**
  * How the asset list is shown: search, filters, grouping, sorting and collapsed groups, which the full list keeps for the
  * browser session and mirrors in the address bar, and the preferences this browser keeps (hidden columns, small values,
- * the filter toggle and the change period).
+ * whether the filter panel is open, and the change period).
  */
 export class AssetView {
   search = $state('');
@@ -48,30 +48,32 @@ export class AssetView {
   descending = $state(true);
   showClosed = $state(false);
   collapsed = $state<string[]>([]);
-  /** Keep the panel in the state the user last chose. */
-  filtersOpen = $state(false);
+  /** The filter panel starts open; this browser remembers the last choice everywhere the list appears. */
+  filtersOpen = $state(true);
   hideSmall = $state(true);
   /** Columns this browser hid; one choice serves the overview, the Assets page and account dialogs. */
   hiddenColumns = $state<Column[]>(savedHiddenColumns());
   period = $state<TrendPeriod>('7D');
   filterCount = $derived(this.types.length + this.accounts.length + this.selectedNetworks.length + this.selectedProtocols.length + this.qualities.length + this.availabilities.length);
   hasFilters = $derived(!!this.search.trim() || this.filterCount > 0);
-  hasSort = $derived(this.sortColumn !== 'valueUsd' || !this.descending);
-  hasViewChanges = $derived(this.hasFilters || this.hasSort || this.grouping !== 'none' || this.showClosed);
+  /** What the panel changes besides search: filter selections, grouping and closed positions; the toggle shows it. */
+  activeCount = $derived(this.filterCount + (this.grouping !== 'none' ? 1 : 0) + (this.showClosed ? 1 : 0));
+  /** Whether "Clear" has anything to reset. Sorting is left alone: the column headings set it. */
+  clearable = $derived(!!this.search.trim() || this.activeCount > 0);
 
   /** Reads this browser's preferences; storage is read only once the list is in the page. */
   loadPreferences() {
     remember(() => {
       this.hideSmall = localStorage.getItem(HIDE_SMALL_KEY) !== 'false';
-      this.filtersOpen = localStorage.getItem(FILTERS_OPEN_KEY) === 'true';
+      this.filtersOpen = localStorage.getItem(FILTERS_OPEN_KEY) !== 'false';
     });
     this.period = savedTrendPeriod();
   }
 
   /** The part of the view a browser session keeps. */
   private session() {
-    const { search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen } = this;
-    return { search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed, filtersOpen };
+    const { search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed } = this;
+    return { search, types, accounts, selectedNetworks, selectedProtocols, qualities, availabilities, grouping, sortColumn, descending, showClosed, collapsed };
   }
 
   /** Restores what this session last showed under `key`, keeping only fields of the expected kind. */
@@ -108,7 +110,7 @@ export class AssetView {
     return params;
   }
 
-  /** Takes filters, grouping and sorting from an address; collapsed groups and the filter toggle stay as they are. */
+  /** Takes filters, grouping and sorting from an address; collapsed groups and the filter panel stay as they are. */
   applyParams(params: URLSearchParams) {
     const list = (name: string, allowed?: (value: string) => boolean) => [...new Set(params.getAll(name).filter(value => value && (!allowed || allowed(value))))];
     this.search = params.get('q') ?? '';
@@ -126,10 +128,10 @@ export class AssetView {
     this.descending = params.get('order') !== 'asc';
   }
 
-  clearFilters() {
+  /** Clears search, filters, grouping and closed positions; sorting stays. */
+  clear() {
     this.search = ''; this.types = []; this.accounts = []; this.selectedNetworks = []; this.selectedProtocols = []; this.qualities = []; this.availabilities = [];
-    this.grouping = 'none'; this.collapsed = [];
-    this.sortColumn = 'valueUsd'; this.descending = true; this.showClosed = false;
+    this.grouping = 'none'; this.collapsed = []; this.showClosed = false;
   }
 
   setHideSmall(value: boolean) {

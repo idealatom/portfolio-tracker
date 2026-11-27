@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Popover, Tooltip } from 'bits-ui';
   import { page } from '$app/state';
   import { afterNavigate, replaceState } from '$app/navigation';
@@ -204,15 +204,32 @@
       remove: () => { view[key] = view[key].filter(selected => selected !== value); }
     }));
   }
-  let activeFilters = $derived([
+  /** What the folded panel shows as removable chips: every filter value, grouping and closed positions. */
+  let chips = $derived([
     ...selections('types', 'Class', typeOptions),
     ...selections('accounts', 'Account', accountOptions),
     ...selections('availabilities', 'Availability', availabilityOptions),
     ...selections('qualities', 'Status', qualityOptions),
     ...selections('selectedNetworks', 'Network', networks),
-    ...selections('selectedProtocols', 'Protocol', protocols)
+    ...selections('selectedProtocols', 'Protocol', protocols),
+    ...view.grouping === 'none' ? [] : [{ id: 'grouping', label: `Group · ${groupOptions.find(option => option.value === view.grouping)?.label ?? view.grouping}`, remove: () => { view.grouping = 'none'; } }],
+    ...view.showClosed ? [{ id: 'closed', label: 'Closed positions', remove: () => { view.showClosed = false; } }] : []
   ]);
-  function resetSort() { view.sortColumn = 'valueUsd'; view.descending = true; }
+  /** An empty list with filters offers its own "Clear filters", so the toolbar does not repeat it. */
+  let emptyOffersClear = $derived(!rows.length && hasPositions && view.hasFilters);
+  let filterToggle = $state<HTMLButtonElement>();
+  let chipRow = $state<HTMLElement>();
+  /** Keyboard focus moves to the chip that took the removed one's place, or back to the toggle. */
+  async function removeChip(remove: () => void, index: number) {
+    remove();
+    await tick();
+    const rest = chipRow?.querySelectorAll<HTMLButtonElement>('.filter-chip') ?? [];
+    (rest[Math.min(index, rest.length - 1)] ?? filterToggle)?.focus();
+  }
+  function clear() {
+    view.clear();
+    filterToggle?.focus();
+  }
 
   function sortBy(column: SortColumn) {
     view.descending = sortKey === column ? !sortDescending : !textSorts.includes(column);
@@ -381,39 +398,39 @@
       {/if}
     </div>
   {/if}
-  <div class="asset-toolbar" class:expanded={view.filtersOpen}>
-    <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search assets…" /></label>
-    <button class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}>Filters &amp; sorting{view.filterCount ? ` · ${view.filterCount}` : ''}</button>
-    <div class="asset-view-options">
-      <div class="group-by"><SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={groupOptions} /></div>
-      <label class="check-label"><input type="checkbox" checked={view.hideSmall} onchange={(event) => view.setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
-      <label class="check-label"><input type="checkbox" bind:checked={view.showClosed} />Include closed positions</label>
-      <div class="group-by"><SearchSelect label="Sort by" value={sortKey} onchange={(key) => { if (key && key !== sortKey) sortBy(key as SortColumn); }} options={sortableColumns.map(value => ({ value, label: sortLabels[value] }))} sort={false} /></div>
-      <button class="button secondary" onclick={() => sortBy(sortKey)} aria-label={sortDescending ? 'Change to ascending' : 'Change to descending'}>{sortDescending ? 'Descending' : 'Ascending'}</button>
+  <!-- Search, the filter panel and its chips stay at the top while the list scrolls. Sorting is set from the column headings. -->
+  <div class="asset-toolbar">
+    <div class="asset-toolbar-row">
+      <label class="search-label"><span class="sr-only">Search assets</span><input type="search" bind:value={view.search} placeholder="Search assets…" /></label>
+      <button bind:this={filterToggle} class="button secondary filter-toggle" aria-expanded={view.filtersOpen} onclick={() => view.toggleFilters()}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 5h16l-6 7.5V18l-4 2v-7.5z" /></svg>Filters{#if view.activeCount}<span class="filter-count"><span class="sr-only"> · </span>{view.activeCount}</span>{/if}</button>
       {@render tableSettings()}
     </div>
-    <div class="asset-filter-fields">
-      <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
-      {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={accountOptions} />{/if}
-      <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={availabilityOptions} />
-      <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any valuation status" options={qualityOptions} />
-      {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}
-      {#if protocols.length}<SearchSelect label="DeFi protocols" hideLabel bind:value={view.selectedProtocols} options={protocols} placeholder="All DeFi protocols" />{/if}
-    </div>
-    {#if view.hasViewChanges}
-      <div class="active-asset-filters" role="group" aria-label="Active filters and sorting">
-        {#each activeFilters as filter (filter.id)}
-          <button class="filter-chip" aria-label={`Remove ${filter.label}`} onclick={filter.remove}>{filter.label}<span aria-hidden="true">×</span></button>
+    {#if view.filtersOpen}
+      <div class="asset-filter-fields">
+        <SearchSelect label="Asset class" hideLabel bind:value={view.types} placeholder="All classes" options={typeOptions} />
+        {#if !accountId}<SearchSelect label="Account" hideLabel bind:value={view.accounts} placeholder="All accounts" options={accountOptions} />{/if}
+        <SearchSelect label="Availability" hideLabel bind:value={view.availabilities} sort={false} placeholder="Any availability" options={availabilityOptions} />
+        <SearchSelect label="Valuation quality" hideLabel bind:value={view.qualities} sort={false} placeholder="Any status" options={qualityOptions} />
+        {#if networks.length}<SearchSelect label="Networks" hideLabel bind:value={view.selectedNetworks} options={networks} placeholder="All networks" />{/if}
+        {#if protocols.length}<SearchSelect label="DeFi protocols" hideLabel bind:value={view.selectedProtocols} options={protocols} placeholder="All protocols" />{/if}
+      </div>
+      <div class="asset-view-options">
+        <div class="group-by"><SearchSelect label="Group by" bind:value={view.grouping} sort={false} options={groupOptions} /></div>
+        <label class="check-label"><input type="checkbox" checked={view.hideSmall} onchange={(event) => view.setHideSmall(event.currentTarget.checked)} />Hide values below $1</label>
+        <label class="check-label"><input type="checkbox" bind:checked={view.showClosed} />Include closed positions</label>
+        {#if view.clearable && !emptyOffersClear}<button class="button text clear-filters" onclick={clear}>Clear</button>{/if}
+      </div>
+    {:else if view.clearable}
+      <div class="active-asset-filters" role="group" aria-label="Active filters" bind:this={chipRow}>
+        {#each chips as chip, index (chip.id)}
+          <button class="filter-chip" aria-label={`Remove ${chip.label}`} onclick={() => removeChip(chip.remove, index)}>{chip.label}<span aria-hidden="true">×</span></button>
         {/each}
-        {#if view.grouping !== 'none'}<button class="filter-chip" onclick={() => view.grouping = 'none'}>Group · {groupOptions.find(option => option.value === view.grouping)?.label}<span aria-hidden="true">×</span></button>{/if}
-        {#if view.hasSort}<button class="filter-chip" onclick={resetSort}>Sort · {sortLabels[sortKey]} {sortDescending ? '↓' : '↑'}<span aria-hidden="true">×</span></button>{/if}
-        {#if view.showClosed}<button class="filter-chip" onclick={() => view.showClosed = false}>Closed positions<span aria-hidden="true">×</span></button>{/if}
-        {#if rows.length || !hasPositions}<button class="button text clear-filters" onclick={() => view.clearFilters()}>Clear filters</button>{/if}
+        {#if !emptyOffersClear}<button class="button text clear-filters" onclick={clear}>Clear</button>{/if}
       </div>
     {/if}
   </div>
   {/if}
-  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && view.hasViewChanges}<button class="button secondary" onclick={() => view.clearFilters()}>Clear filters</button>{:else if hasPositions && view.hideSmall}<button class="button secondary" onclick={() => view.setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions && mayAdd}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
+  {#if !rows.length}<div class="empty-state compact"><h3>{hasPositions ? 'No matching assets' : accountId ? 'No positions in this account' : 'No active assets yet'}</h3>{#if hasPositions && view.hasFilters}<button class="button secondary" onclick={clear}>Clear filters</button>{:else if hasPositions && view.hideSmall}<button class="button secondary" onclick={() => view.setHideSmall(false)}>Show values below $1</button>{:else if !hasPositions && mayAdd}<button class="button secondary" onclick={onadd}>Add your first asset</button>{/if}</div>
   {:else}
     <!-- One table for the overview and the Assets page: the overview shows the top rows by value, without filters or sorting. -->
     <div class="table-scroll asset-table"><table aria-busy={historyLoading}><thead><tr><th aria-sort={ariaSort('name')}>{@render columnHeading('name')}</th>{#each columns as column}<th class:number={column !== 'account'} class:trend-heading={column === 'change'} class:share-heading={column === 'share'} aria-sort={ariaSort(column)}>{#if column === 'change'}<span class="trend-head">{@render periodSwitch()}{@render columnHeading(column)}</span>{:else}{@render columnHeading(column)}{/if}</th>{/each}</tr></thead><tbody>
