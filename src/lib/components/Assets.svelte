@@ -17,6 +17,7 @@
   import PositionAvailability from './PositionAvailability.svelte';
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
+  import RollingNumber from './RollingNumber.svelte';
   import { allColumns, AssetView, settingLabels, sortLabels, textSorts, type Column, type NumberSort, type SortColumn } from './asset-view.svelte.ts';
   import { assetCategory, attentionReason, compareAmounts, compareNames, availabilityLabels, classLabels, dateTime, estimateMoney, positionAvailability, positionName, positionPriceSeries, positionTrends,  shortPrice, shortQuantity, signedMoney, staleLabel, staleSubject, trendHistoryDays, unitPriceUsd, trendPeriods, type PositionHistory, type TrendPeriod, type ValueChange } from './display';
 
@@ -313,7 +314,7 @@
   {#if view.grouping === 'account'}<AccountName account={data.accounts.find(account => account.id === key)} />{:else}<span class="select-option-label">{#if view.grouping === 'protocol' && key}<EntityIcon url={protocols.find(protocol => protocol.value === key)?.iconUrl} label={key} />{:else if view.grouping === 'type'}<TypeIcon type={key} />{/if}{groups.get(key)!.label}</span>{/if}
 {/snippet}
 
-{#snippet sumValue(sum: Sum)}{estimateMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))}{/snippet}
+{#snippet sumValue(sum: Sum)}<RollingNumber text={estimateMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))} value={sum.known ? sum.value.toFixed() : null} />{/snippet}
 
 {#snippet groupValue(key: string)}{@render sumValue(groups.get(key)!)}{/snippet}
 
@@ -351,7 +352,7 @@
 {#snippet cell(row: typeof allRows[number], column: Column, index: number)}
   {#if column === 'account'}<td>{@render accountCell(row.account)}<div class="asset-locations">{@render location(row.chainId, row.position)}</div></td>
   {:else if column === 'quantity'}<td class="number" {@attach hint(row.quantity ? formatQuantity(row.quantity) : undefined)}><span class="figure">{shortQuantity(row.quantity)}{@render staleMark(row, 'quantity')}</span>{#if row.position.direction === 'liability'}<small>Liability</small>{/if}</td>
-  {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price" {@attach hint(row.price ? `$${formatQuantity(row.price)}` : undefined)}>{shortPrice(row.price)}</span>{@render staleMark(row, 'price')}</span></td>
+  {:else if column === 'price'}<td class="number"><span class="figure"><span class="asset-price" {@attach hint(row.price ? `$${formatQuantity(row.price)}` : undefined)}><RollingNumber text={shortPrice(row.price)} value={row.price} /></span>{@render staleMark(row, 'price')}</span></td>
   {:else if column === 'change'}<td class="number trend-cell"><span class="trend">{#if historyLoading && !row.position.closed}{@render trendSkeleton(index)}{:else}{#if row.trend}<Sparkline points={row.trend.points} />{/if}{@render change(row.trend?.change)}{/if}</span></td>
   {:else if column === 'valueUsd'}<td class="number">{@render valueCell(row)}</td>
   {:else}<td class="number share-cell">{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</td>{/if}
@@ -388,7 +389,7 @@
 {/snippet}
 
 {#snippet valueCell(row: typeof allRows[number], card = false)}
-  <span class="figure"><strong class:negative={row.position.direction === 'liability'}>{estimateMoney(row.valueUsd ?? null, row.value)}</strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
+  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><RollingNumber text={estimateMoney(row.valueUsd ?? null, row.value)} value={row.valueUsd} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>
@@ -457,7 +458,7 @@
     <div class="mobile-assets">{#if !compact || columns.includes('change')}<div class="mobile-list-heading" role="group" aria-label={compact ? 'Change period' : 'Sort assets'}>{#if !compact}{#each sortableColumns as column}{@render sortHeading(column)}{/each}{/if}{#if columns.includes('change')}{@render periodSwitch()}{/if}</div>{/if}{#each rows as row, index (row.position.id)}
       {#if row.group && (index === 0 || row.group.key !== rows[index - 1].group?.key)}<button class="mobile-asset-group asset-group-heading" aria-label={groups.get(row.group.key)!.label} aria-expanded={!view.isCollapsed(row.group.key)} onclick={() => view.toggleGroup(row.group!.key)}><span class="select-option-label"><span aria-hidden="true">{view.isCollapsed(row.group.key) ? '▸' : '▾'}</span>{@render groupName(row.group.key)}</span><span class="number">{@render groupValue(row.group.key)}</span></button>{/if}
       {#if !row.group || !view.isCollapsed(row.group.key)}
-      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{view.period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{view.period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price">{shortPrice(row.price)}</span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>
+      <div class="mobile-asset"><AssetIcon position={row.position} instrument={row.instrument} /><span class="mobile-asset-name"><button class="mobile-asset-title" onclick={() => onselect(row.position)}><strong>{row.name}</strong></button><small>{row.subtitle}</small><PositionAvailability position={row.position} settings={data.settings} compact />{#if columns.includes('account')}<small>{@render accountCell(row.account)}</small>{/if}<span class="asset-locations">{@render location(row.chainId, row.position)}</span></span><span class="number">{@render valueCell(row, true)}{#if columns.includes('change') && historyLoading && !row.position.closed}<small>{view.period} {@render trendSkeleton(index, false)}</small>{:else if columns.includes('change') && row.trend?.change}<small>{view.period} {@render change(row.trend.change)}</small>{/if}{#if row.quantity !== null && (columns.includes('quantity') || columns.includes('price') && row.price !== null)}<small>{#if columns.includes('quantity')}<span class="figure"><span>{shortQuantity(row.quantity)}</span>{@render staleMark(row, 'quantity', true)}</span>{/if}{#if columns.includes('price') && row.price !== null}{#if columns.includes('quantity')}{' × '}{/if}<span class="figure"><span class="asset-price"><RollingNumber text={shortPrice(row.price)} value={row.price} /></span>{@render staleMark(row, 'price', true)}</span>{/if}</small>{/if}{#if columns.includes('share')}<small>{@render share(row.valueUsd ?? null, row.position.direction === 'liability')}</small>{/if}</span></div>
       {/if}
     {/each}{#if !compact}<div class="mobile-asset-total"><span>Total</span><span class="number">{@render sumValue(total)}</span></div>{/if}</div>
   {/if}

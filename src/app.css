@@ -258,11 +258,15 @@ tbody tr:hover{background:var(--row-hover)}
 .refresh-entry{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:12px;background:var(--surface-subtle);font-size:11px}
 .refresh-entry>p{width:100%;margin-top:12px}
 .refresh-entry>span{font-size:11px;color:var(--muted)}
-dialog{border:1px solid var(--line);border-radius:14px;padding:26px;width:min(560px,calc(100% - 32px));max-height:calc(100dvh - 48px);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-dialog)}
+/* Only the body scrolls, so the title and its close button stay in view. */
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;overflow:hidden;width:min(560px,calc(100% - 32px));max-height:calc(100dvh - 48px);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-dialog)}
+dialog[open]{display:flex;flex-direction:column}
 dialog.wide{width:min(1000px,calc(100% - 32px))}
 dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(3px)}
 .dialog-heading>.icon-button{flex-shrink:0}
-.dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:15px;margin:-5px -8px 20px 0}
+.dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:15px;flex:none;padding:21px 18px 12px 26px;border-bottom:1px solid transparent;transition:border-color .15s}
+.dialog-heading.scrolled{border-bottom-color:var(--line)}
+.dialog-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 26px 26px}
 .dialog-heading h2{min-width:0;overflow-wrap:anywhere;font-size:22px;letter-spacing:-.7px}
 .form-stack{display:flex;flex-direction:column;gap:18px}
 .form-stack>.notice{margin:0}
@@ -415,9 +419,10 @@ dialog .periods button{min-width:33px;padding-inline:6px}
   .detail-grid dd{font-size:11px;overflow-wrap:anywhere}
   .detail-grid dt{font-size:11px}
   .demo-banner{font-size:11px;padding:10px 12px}
-  dialog{padding:22px 18px;width:calc(100% - 20px);max-height:calc(100dvh - 24px)}
+  dialog{width:calc(100% - 20px);max-height:calc(100dvh - 24px)}
   dialog.wide{width:calc(100% - 20px)}
-  .dialog-heading{margin-right:-6px}
+  .dialog-heading{padding:17px 12px 12px 18px}
+  .dialog-body{padding:8px 18px 22px}
   .dialog-heading h2{font-size:20px}
   .form-grid{gap:16px;grid-template-columns:minmax(0,1fr)}
   .form-actions.split{flex-direction:column-reverse}

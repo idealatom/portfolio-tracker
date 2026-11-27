@@ -244,6 +244,150 @@ describe('reading the current state', () => {
   });
   const profile = { id: 'user-one' };
 
+  it('shares a pending read, ignores a reply after a newer state arrives and clears a prior error', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    const { toasts } = await import('../../src/lib/client/toasts.svelte.ts');
+    portfolio.signedIn = true;
+    api.mockResolvedValueOnce({ error: { message: 'Temporary error' } });
+    await portfolio.load();
+    expect(toasts.items).toHaveLength(1);
+
+    const pending = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(pending.promise);
+    const reads = [portfolio.load(), portfolio.load(), portfolio.load()];
+    expect(api).toHaveBeenCalledTimes(2);
+    const saved = empty();
+    saved.settings.timezone = 'Europe/Paris';
+    api.mockResolvedValueOnce({ state: saved, version: 0, tag: 'saved' });
+    await portfolio.mutate('save_settings', { settings: saved.settings });
+    api.mockResolvedValueOnce({ unchanged: true });
+    pending.resolve({ state: empty(), version: 0, tag: 'old' });
+    await Promise.all(reads);
+
+    expect(portfolio.data?.settings.timezone).toBe('Europe/Paris');
+    expect(toasts.items).toHaveLength(0);
+    api.mockResolvedValueOnce({ unchanged: true });
+    await portfolio.load();
+    expect(api).toHaveBeenLastCalledWith({ action: 'read', known: 'saved' });
+  });
+
+  it('accepts a delayed poll with a higher version than the completed edit directly', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const pending = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(pending.promise);
+    const poll = portfolio.load();
+    const saved = empty();
+    saved.settings.timezone = 'Europe/Paris';
+    api.mockResolvedValueOnce({ state: saved, version: 1, tag: 'saved' });
+    expect(await portfolio.saveSettings(saved.settings)).toBe(true);
+    const next = { ...saved, settings: { ...saved.settings, timeFormat: '24h' } };
+    pending.resolve({ state: next, version: 2, tag: 'newer' });
+    await poll;
+    expect(portfolio.data).toEqual(next);
+    expect(portfolio.version).toBe(2);
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['save first', 'poll first'])('rechecks competing snapshots at the same version (%s)', async (order) => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const saved = empty();
+    saved.settings.timezone = 'Europe/Paris';
+    const quote: Quote = { id: 'fx:EUR', instrumentId: null, currency: 'EUR', price: '1.1', kind: 'fx', source: 'FX',
+      observedAt: '2026-11-01T10:00:00Z', fetchedAt: '2026-11-01T10:00:00Z', dataDate: null, stale: false };
+    saved.quotes = [quote];
+    const latest = { ...saved, quotes: [{ ...quote, price: '1.2', observedAt: '2026-11-01T11:00:00Z' }] };
+    const savedReply = { state: saved, tag: 'saved', version: 1 };
+    const latestReply = { state: latest, tag: 'latest', version: 1 };
+    const read = Promise.withResolvers<unknown>();
+    const edit = Promise.withResolvers<unknown>();
+    const recheck = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(read.promise).mockReturnValueOnce(edit.promise).mockReturnValueOnce(recheck.promise);
+    const poll = portfolio.load();
+    const save = portfolio.saveSettings(saved.settings);
+    if (order === 'poll first') {
+      read.resolve(latestReply);
+      await poll;
+      edit.resolve(savedReply);
+    } else {
+      edit.resolve(savedReply);
+      await save;
+      read.resolve(latestReply);
+    }
+    const known = order === 'poll first' ? 'latest' : 'saved';
+    await vi.waitFor(() => expect(api).toHaveBeenLastCalledWith({ action: 'read', known }));
+    expect(portfolio.data?.quotes[0].price).toBe(order === 'poll first' ? '1.2' : '1.1');
+    const refresh = { status: 'complete' };
+    recheck.resolve(order === 'poll first' ? { unchanged: true, refresh } : { ...latestReply, refresh });
+    expect(await save).toBe(true);
+    await poll;
+    expect(portfolio.data).toEqual(latest);
+    expect(portfolio.lastRefresh?.status).toBe('complete');
+    expect(api).toHaveBeenCalledTimes(3);
+  });
+
+  it('allows a retry after a hanging read times out', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    const fetchWithHang = vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_url, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
+    try {
+      const read = portfolio.load();
+      timeout.abort();
+      await read;
+      expect(portfolio.error).toContain('too long');
+      api.mockResolvedValueOnce({ state: empty(), version: 1, tag: 'recovered' });
+      await portfolio.load();
+      expect(portfolio.data).toEqual(empty());
+      expect(portfolio.error).toBe('');
+    } finally {
+      fetchWithHang.mockRestore();
+      deadline.mockRestore();
+    }
+  });
+
+  it('frees the app after a save times out and says the change may have been saved', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    const fetchWithHang = vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_url, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))));
+    try {
+      const save = portfolio.saveSettings(empty().settings);
+      expect(portfolio.busy).toBe(true);
+      timeout.abort();
+      expect(await save).toBe(false);
+      expect(portfolio.error).toContain('may still have been saved');
+      expect(portfolio.busy).toBe(false);
+      api.mockResolvedValueOnce({ state: empty(), version: 1, tag: 'saved' });
+      await portfolio.load();
+      expect(portfolio.version).toBe(1);
+    } finally {
+      fetchWithHang.mockRestore();
+      deadline.mockRestore();
+    }
+  });
+
+  it('keeps the refresh status of an edit over an unchanged reply to the tag it replaced', async () => {
+    const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
+    portfolio.signedIn = true;
+    api.mockResolvedValueOnce({ state: empty(), version: 1, tag: 'before' });
+    await portfolio.load();
+    const pending = Promise.withResolvers<unknown>();
+    api.mockReturnValueOnce(pending.promise);
+    const poll = portfolio.load();
+    api.mockResolvedValueOnce({ state: empty(), version: 2, tag: 'after', refresh: { status: 'complete' } });
+    expect(await portfolio.refresh()).toBe(true);
+    pending.resolve({ unchanged: true, refresh: { status: 'running' } });
+    await poll;
+    expect(portfolio.lastRefresh?.status).toBe('complete');
+    expect(portfolio.version).toBe(2);
+  });
+
   it('polls with the tag of the state it has and keeps that state when nothing changed', async () => {
     const { portfolio } = await import('../../src/lib/client/portfolio.svelte.ts');
     portfolio.signedIn = true;

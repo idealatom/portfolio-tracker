@@ -66,6 +66,24 @@ export function shortPrice(value: string | null, currency = 'USD') {
   return currency === 'USD' ? `${sign}$${amount}` : `${sign}${amount} ${currency}`;
 }
 
+/** A run of a figure's new text; `old` marks a digit that changed and holds the character it replaces ('' when there was none). */
+export interface RollingPart { text: string; old?: string }
+
+/** The new text of a figure in runs, aligned at the right with the old text so that units line up with units. */
+export function rollingParts(before: string, after: string): RollingPart[] {
+  const parts: RollingPart[] = [];
+  const shift = before.length - after.length;
+  for (let index = 0; index < after.length; index++) {
+    const char = after[index];
+    const old = before[index + shift] ?? '';
+    const last = parts.at(-1);
+    if (char !== old && /\d/.test(char)) parts.push({ text: char, old });
+    else if (last && last.old === undefined) last.text += char;
+    else parts.push({ text: char });
+  }
+  return parts;
+}
+
 /**
  * How a position moved over a period. `price` compares the USD price of one unit, so deposits and withdrawals do not
  * count; `value` compares the whole holding and is used only when the position has no amount (a manual total, a DeFi net position).
@@ -337,6 +355,16 @@ export function listMoney(value: string | null, evidence?: Pick<ValuedItem, 'pre
 export function signedMoney(value: string, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>) {
   const formatted = estimateMoney(value, evidence);
   return new Decimal(value).gt(0) ? `+${formatted}` : formatted;
+}
+
+/** Overview amounts retain the sign and distinguish a small balance from zero. */
+export function overviewMoney(value: string | null, evidence?: Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>, signed = false) {
+  if (value === null) return estimateMoney(value);
+  const amount = new Decimal(value);
+  const sign = amount.lt(0) ? '-' : signed && amount.gt(0) ? '+' : '';
+  if (!amount.isZero() && amount.abs().lt(1)) return `${sign}<$1`;
+  const rounded = formatMoney(amount.abs().toFixed(), 'USD', 0);
+  return evidence?.precision === 'less_than' ? `${sign}<${rounded}` : `${sign}${rounded}`;
 }
 
 /** Short currency amount for compact labels such as chart centres: $646.8K. */

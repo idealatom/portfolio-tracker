@@ -13,6 +13,7 @@
   import { accountLabels, compareAmounts, compareKnown, compareNames, knownTime, listMoney } from './display';
   import { accountKey, formatShare, type AccountRow } from './account-rows.ts';
   import CopyButton from './CopyButton.svelte';
+  import RollingNumber from './RollingNumber.svelte';
   let { data, valuation, rows, busy, syncing, onadd, onselect, onedit, onsync, onarchive, ondelete }: {
     data: PortfolioData; valuation: PortfolioValuation; rows: AccountRow[]; busy: boolean; syncing: string | null;
     onadd: () => void;
@@ -139,7 +140,7 @@
 <section aria-label="Accounts">
   <div class="accounts-toolbar">
     <div class="accounts-summary">
-      <p class="accounts-total"><strong>{listMoney(valuation.valueUsd, valuation)}</strong><span>{activeCount} {activeCount === 1 ? 'account' : 'accounts'}{valuation.valuedCount < valuation.totalCount ? ` · ${valuation.totalCount - valuation.valuedCount} unvalued` : ''}</span></p>
+      <p class="accounts-total"><strong><RollingNumber text={listMoney(valuation.valueUsd, valuation)} value={valuation.valueUsd} /></strong><span>{activeCount} {activeCount === 1 ? 'account' : 'accounts'}{valuation.valuedCount < valuation.totalCount ? ` · ${valuation.totalCount - valuation.valuedCount} unvalued` : ''}</span></p>
       {#if hasDeBank}<small aria-live="polite">{!portfolio.debank ? 'DeBank sync is not set up on this server' : portfolio.debank.walletLimit === null ? `${syncingCount} ${syncingCount === 1 ? 'wallet syncs' : 'wallets sync'} with DeBank` : `${syncingCount} of ${portfolio.debank.walletLimit} DeBank sync slots in use`}{outsideSyncLimit.size ? ` · ${outsideSyncLimit.size} deferred` : ''}</small>{/if}
     </div>
     <button class="button primary" onclick={() => onadd()}><ActionIcon name="add" />Add account</button>
@@ -167,7 +168,7 @@
                 {#if row.sameNames.length}<small class="account-meta warning">Possible duplicate name</small>{/if}
               </td>
               <td class="assets-cell" {@attach hint(assetCount(row) === null ? 'One net value, without a breakdown into assets' : assetsLabel(assetCount(row)!))}>{assetCount(row) ?? '—'}</td>
-              <td class="value-cell"><strong>{account.archived ? 'Archived' : listMoney(row.shownValue, row.value)}</strong></td>
+              <td class="value-cell"><strong><RollingNumber text={account.archived ? 'Archived' : listMoney(row.shownValue, row.value)} value={account.archived ? null : row.shownValue} /></strong></td>
               <td class="share-cell">{#if row.share !== null}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, row.share / largestShare * 100))}%`}></span></span>{formatShare(row.share)}</span>{:else}<span class="muted">—</span>{/if}</td>
               <td class="balance-cell" {@attach hint(row.status.hint)}>{@render balance(row)}</td>
               <td class="actions-cell">{@render menu(row)}</td>

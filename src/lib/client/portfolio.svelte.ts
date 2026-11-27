@@ -30,6 +30,11 @@ export function transportFailure(status?: number) {
 }
 const historyStatus = (snapshots: Snapshot[] = []): HistoryStatus => ({ snapshots: snapshots.length > 0, holdings: snapshots.some(snapshot => snapshot.totalCount > 0) });
 const DAY = 86_400_000;
+/** A poll gives up sooner than other requests, so the next trigger or “Try again” sends a fresh read. */
+const PORTFOLIO_READ_TIMEOUT = 15_000;
+/** Any other request: longer than the server's 62-second refresh budget and the upload of a large import. */
+const REQUEST_TIMEOUT = 120_000;
+const timedOut = () => Object.assign(new Error('The server took too long to respond. Try again.'), { code: 'TIMEOUT' });
 
 export const portfolio = new class {
   /** The current portfolio. The app reads it without snapshots (`snapshots` stays empty) and charts load their own range; the demo keeps all of them. */
@@ -60,6 +65,7 @@ export const portfolio = new class {
   version = 0;
   /** Identifies the portfolio state last received, so a poll can ask whether anything changed instead of reading it again. */
   private tag: string | null = null;
+  private pendingRead: Promise<void> | null = null;
   /** The overview chart's default 30 days, requested on start together with the portfolio so the chart does not wait for it. */
   private startHistory: { from: number; to: number; snapshots: Promise<Snapshot[]> } | null = null;
   private epoch = 0;
@@ -74,7 +80,7 @@ export const portfolio = new class {
   }
 
   /** Sends one API action to the server, or to the demo's server in this tab, and returns its reply. */
-  private async request(action: string, payload: Record<string, unknown> = {}) {
+  private async request(action: string, payload: Record<string, unknown> = {}, signal = AbortSignal.timeout(REQUEST_TIMEOUT)) {
     const epoch = this.epoch;
     if (this.demo) {
       const server = await (demoServer ??= import('./demo.ts').then(module => module.demoServer()));
@@ -85,9 +91,13 @@ export const portfolio = new class {
     }
     if (!navigator.onLine) throw new Error('You are offline. Changes have not been saved.');
     let response: Response;
-    try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }) }); }
-    catch { throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' }); }
+    try { response = await fetch(API, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...payload }), signal }); }
+    catch {
+      if (signal.aborted) throw timedOut();
+      throw Object.assign(new Error(transportFailure().message), { code: 'NETWORK_ERROR' });
+    }
     const data = await response.json().catch(() => null);
+    if (signal.aborted) throw timedOut();
     this.checkSession(epoch);
     const failure = data?.error ?? (response.ok && data ? null : transportFailure(response.status));
     if (failure) {
@@ -98,9 +108,21 @@ export const portfolio = new class {
     return data;
   }
 
-  private accept(response: any) {
+  /**
+   * Whether a reply to a request sent while `requestedTag` was shown has to be read again: the shown state changed
+   * since, and the reply holds other content at the same version. Quotes change without a version bump, so only a
+   * fresh read tells which of the two is current.
+   */
+  private competes(response: any, requestedTag: string | null) {
+    return requestedTag !== this.tag && response.version === this.version && response.tag !== this.tag;
+  }
+
+  /** Shows a reply unless it is older than the state shown; `requestedTag` is the tag shown when its request was sent. */
+  private accept(response: any, requestedTag = this.tag) {
     if (!this.signedIn) return;
     if (typeof response.version === 'number' && response.version < this.version) return;
+    // The server confirmed a tag no longer shown: it read before the change that replaced it, its refresh status too.
+    if (response.unchanged && requestedTag !== this.tag) return;
     // The same state again is left in place, so charts keep the history they loaded for it.
     const same = typeof response.tag === 'string' && response.tag === this.tag;
     if ('state' in response && !same) {
@@ -166,12 +188,26 @@ export const portfolio = new class {
 
   async load() {
     if (this.demo || !this.signedIn || !this.online || this.busy) return;
+    if (this.pendingRead) return this.pendingRead;
+    const pending = this.readCurrent();
+    this.pendingRead = pending;
+    try { await pending; }
+    finally { if (this.pendingRead === pending) this.pendingRead = null; }
+  }
+
+  private async readCurrent() {
     const epoch = this.epoch;
     try {
-      const response = await this.request('read', this.tag ? { known: this.tag } : {});
-      if (epoch !== this.epoch) return;
-      this.accept(response);
-      if (epoch === this.epoch) { this.error = ''; toasts.resolve('load'); }
+      const signal = AbortSignal.timeout(PORTFOLIO_READ_TIMEOUT);
+      let tag: string | null, response: any;
+      do {
+        tag = this.tag;
+        response = await this.request('read', tag ? { known: tag } : {}, signal);
+        if (epoch !== this.epoch) return;
+      } while (this.competes(response, tag));
+      this.accept(response, tag);
+      this.error = '';
+      toasts.resolve('load');
     } catch (error) {
       if (epoch === this.epoch) {
         this.error = error instanceof Error ? error.message : 'Unable to load your portfolio.';
@@ -267,6 +303,7 @@ export const portfolio = new class {
 
   private clear() {
     this.epoch++;
+    this.pendingRead = null;
     this.busy = false;
     this.positionHistory = null;
     this.data = null;
@@ -296,7 +333,21 @@ export const portfolio = new class {
   }
 
   private async applyEdit(action: string, payload: Record<string, unknown>) {
-    this.accept(await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }));
+    const tag = this.tag;
+    let response;
+    try { response = await this.request(action, { ...payload, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() }); }
+    catch (error) {
+      // The server may still have saved it: polls show whether it did, and saving again would repeat it.
+      if ((error as { code?: string }).code === 'TIMEOUT') throw new Error('The server took too long to respond. The change may still have been saved, so check before trying again.');
+      throw error;
+    }
+    if (!this.competes(response, tag)) this.accept(response, tag);
+    else {
+      const epoch = this.epoch;
+      await this.readCurrent();
+      this.checkSession(epoch);
+    }
+    return response;
   }
 
   async mutate(action: string, payload: Record<string, unknown> = {}) {
@@ -310,8 +361,7 @@ export const portfolio = new class {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
       if (this.demo) { toasts.info('Demo mode uses manual values. Market data refreshes on a running server.', { key: 'refresh' }); return; }
-      const response = await this.request('refresh', { accountId, trigger, expectedVersion: this.version, idempotencyKey: crypto.randomUUID() });
-      this.accept(response);
+      const response = await this.applyEdit('refresh', { accountId, trigger });
       if (trigger !== 'manual') return;
       const status = response.refresh?.status;
       if (status === 'complete') toasts.success('Manual balances keep their confirmation dates.', { key: 'refresh', title: 'Refresh completed' });
@@ -381,7 +431,7 @@ export const portfolio = new class {
       if (!pending?.canConfirm) throw new Error('Preview and validate an import first.');
       if (pending.version !== this.version) throw new Error('Your portfolio changed. Preview the import again.');
       if (pending.format === 'csv') await this.applyEdit('import_csv', { csv: pending.csv, timezone: pending.timezone, selectedRows: selectedRows ?? [] });
-      else this.accept(await this.request('import_json', { backup: pending.backup, expectedVersion: pending.version, idempotencyKey: crypto.randomUUID() }));
+      else await this.applyEdit('import_json', { backup: pending.backup });
       this.resetImport();
       toasts.success('Import completed.');
     });

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { hint } from './hint';
   import { Decimal, formatQuantity } from '#lib/domain/index.ts';
+  import RollingNumber from './RollingNumber.svelte';
   /** A number rounded for reading. Hovering shows the exact value, and copying a selection inside it copies the exact value. */
   let { text, exact }: { text: string; exact?: string | null } = $props();
   let element: HTMLSpanElement;
@@ -18,7 +19,7 @@
   }
 </script>
 
-<span bind:this={element} class:rounded {@attach hint(rounded ? `Exact: ${formatQuantity(exact!)}` : undefined)} oncopy={copy}>{text}</span>
+<span bind:this={element} class:rounded {@attach hint(rounded ? `Exact: ${formatQuantity(exact!)}` : undefined)} oncopy={copy}><RollingNumber {text} value={exact} /></span>
 
 <style>
   .rounded { text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 4px; cursor: help; }
