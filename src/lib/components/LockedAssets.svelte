@@ -4,6 +4,7 @@
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
   import { estimateMoney, positionName } from './display';
+  import RollingNumber from './RollingNumber.svelte';
 
   let { data, valuation, onselect }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void } = $props();
   let rows = $derived(valuation.items.flatMap(item => {
@@ -19,7 +20,7 @@
       <li><button onclick={() => onselect(position)}>
         <AssetIcon {position} instrument={position.privateInstrument ?? data.instruments.find(instrument => instrument.id === position.instrumentId)} />
         <span class="locked-name"><strong>{positionName(position)}</strong><small><AccountName account={data.accounts.find(account => account.id === position.accountId)} /></small></span>
-        <span class="locked-value"><strong>{estimateMoney(item.valueUsd, item)}</strong><PositionAvailability {position} settings={data.settings} countdown /></span>
+        <span class="locked-value"><strong><RollingNumber text={estimateMoney(item.valueUsd, item)} value={item.valueUsd} /></strong><PositionAvailability {position} settings={data.settings} countdown /></span>
       </button></li>
     {/each}</ul>
 </div>

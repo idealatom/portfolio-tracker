@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, compareAmounts, compareKnown, compareNames, dateTime, knownTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, compareAmounts, compareKnown, compareNames, dateTime, knownTime, localDay, matchOptions, positionAvailability, positionName, positionPriceSeries, positionTrends, rollingParts, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
 import { Decimal } from '../../src/lib/domain/decimal';
@@ -239,4 +239,13 @@ it('sorts amounts, times and names either way and keeps unknown values last', ()
   expect([...times].sort((a, b) => compareKnown(a, b, (left, right) => left - right, true))).toEqual([times[2], times[0], null]);
   expect(['Wallet 10', 'wallet 2', 'Alpha'].sort(compareNames)).toEqual(['Alpha', 'wallet 2', 'Wallet 10']);
   expect(compareNames('ledger', 'Ledger')).toBe(0);
+});
+
+it('rolls only the digits that changed, aligned from the right', () => {
+  expect(rollingParts('$1,234.56', '$1,234.57')).toEqual([{ text: '$1,234.5' }, { text: '7', old: '6' }]);
+  expect(rollingParts('$1,234.56', '$1,240.06')).toEqual([{ text: '$1,2' }, { text: '4', old: '3' }, { text: '0', old: '4' }, { text: '.' }, { text: '0', old: '5' }, { text: '6' }]);
+  // A longer number: new leading digits roll in from nothing, and the comma and the sign just appear.
+  expect(rollingParts('$999.99', '$1,000.01')).toEqual([{ text: '$' }, { text: '1', old: '' }, { text: ',' }, { text: '0', old: '9' }, { text: '0', old: '9' }, { text: '0', old: '9' }, { text: '.' }, { text: '0', old: '9' }, { text: '1', old: '9' }]);
+  expect(rollingParts('$1,000.01', '$999.99')).toEqual([{ text: '$' }, { text: '9', old: '0' }, { text: '9', old: '0' }, { text: '9', old: '0' }, { text: '.' }, { text: '9', old: '0' }, { text: '9', old: '1' }]);
+  expect(rollingParts('1.50 EUR', '1.50 EUR')).toEqual([{ text: '1.50 EUR' }]);
 });
