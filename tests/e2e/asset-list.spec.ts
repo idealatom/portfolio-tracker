@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openAssetFilters } from './filters';
+import { chooseAccountAction } from './account-actions';
 import type { PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 /** Preferences save on change; in demo mode they land in session storage. */
@@ -80,7 +81,7 @@ test('DeBank sync explains a cooldown, preserves its retry time after reload and
   // The wallet's own warning stays; the wait adds none of its own.
   await expect(card.locator('.status-badge')).toHaveText('Partial breakdown');
   const before = await lastSync.innerText();
-  await card.getByRole('button', { name: 'Sync DeBank', exact: true }).click();
+  await chooseAccountAction(card, 'Sync DeBank');
   await expect(page.getByRole('status').filter({ hasText: 'Demo mode uses manual values' })).toBeVisible();
   await expect(lastSync).toHaveText(before);
 });
