@@ -56,7 +56,6 @@
   let closing = $state(false);
   async function run(action: () => Promise<void>) { error = ''; try { await action(); } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; } }
   /** Prices and FX rates converted between currencies carry dozens of meaningless digits; 15 significant digits is exact enough. */
-  const exact = (value: string) => new Decimal(value).toSignificantDigits(15).toFixed();
   const money = (value: string | null) => formatMoney(value, position.currency);
   const deduction = (value: string | null) => value === null ? money(null) : `−${money(value)}`;
 </script>
@@ -70,9 +69,9 @@
         {/if}
         {#if quantity !== null}<div><dt>{position.source === 'romanson' ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
         {#if position.valuationMode === 'fx'}
-          {#if position.currency !== 'USD'}<div><dt>USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
+          {#if position.currency !== 'USD'}<div><dt>USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={item.fxRate} />{:else}Not available{/if}</dd></div>{/if}
         {:else if unitPrice || position.valuationMode !== 'manual_total'}
-          <div><dt>Unit price</dt><dd>{#if unitPrice}<ExactNumber text={shortPrice(unitPrice, position.currency)} exact={exact(unitPrice)} />{:else}Not available{/if} <small class="fact-note">{modeLabel}</small></dd></div>
+          <div><dt>Unit price</dt><dd>{#if unitPrice}<ExactNumber text={shortPrice(unitPrice, position.currency)} exact={unitPrice} />{:else}Not available{/if} <small class="fact-note">{modeLabel}</small></dd></div>
         {:else}
           <div><dt>Valuation</dt><dd>{modeLabel}</dd></div>
         {/if}
@@ -163,7 +162,7 @@
     {:else}
       <div><dt>{position.valuationMode === 'manual_total' ? 'Value observed' : 'Price observed'}</dt><dd>{dateTime(item?.priceObservedAt, data.settings)}</dd></div>
     {/if}
-    {#if position.valuationMode !== 'fx' && (position.currency !== 'USD' || item?.fxRate !== '1')}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={exact(item.fxRate)} />{:else}Not available{/if}</dd></div>{/if}
+    {#if position.valuationMode !== 'fx' && (position.currency !== 'USD' || item?.fxRate !== '1')}<div><dt>Applied FX · USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={item.fxRate} />{:else}Not available{/if}</dd></div>{/if}
     {#if instrument?.exchange}<div><dt>Exchange</dt><dd>{instrument.exchange}</dd></div>{/if}
     {#if instrument?.isin}<div><dt>ISIN</dt><dd>{instrument.isin}</dd></div>{/if}
     {#if instrument?.providerId}<div><dt>Verified provider ID</dt><dd>{instrument.provider} / {instrument.providerId}</dd></div>{/if}

@@ -51,3 +51,12 @@ export function formatQuantity(value: string | null, style: NumberStyle): string
   if (value === null) return '—';
   return formatDigits(new Decimal(value).toFixed(), style);
 }
+
+/**
+ * The most digits the app shows or hands out for an amount: eight decimals, enough for bitcoin, or eight significant
+ * digits below 1, so a computed value never carries Decimal's long tail: 30238.21219573, 0.000012345679.
+ */
+export function detailDecimal(value: string): string {
+  const amount = new Decimal(value);
+  return amount.toDecimalPlaces(Math.max(8, 7 - amount.e)).toFixed();
+}

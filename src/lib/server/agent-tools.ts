@@ -2,7 +2,7 @@ import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/j
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -30,7 +30,7 @@ type PositionType = typeof POSITION_TYPES[number];
 
 export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks, brokers, exchanges, EVM and Bitcoin wallets, other) hold positions: cash, bank deposits, stocks, funds, crypto, DeFi, private investments and other assets. Values are converted to USD.
 - Start with get_portfolio: it lists every account and position with its id and current USD value.
-- Amounts are decimal strings such as "1234.56"; dates are ISO 8601. Fields without a value are left out; valueUsd null means the value is unknown.
+- Amounts are decimal strings such as "1234.56": money values in cents, other amounts to at most eight decimals (eight significant digits below 1). Dates are ISO 8601. Fields without a value are left out; valueUsd null means the value is unknown.
 - To change a balance, call save_position with the position id and only the fields that change, such as quantity.
 - Cash and deposits are valued at the shared exchange rate: give quantity and currency.
 - To add a listed stock or ETF, find its ticker with find_instruments and pass it as symbol; its price then updates automatically. Crypto is priced by hand (unitPrice) unless find_instruments returns an instrumentId with marketPrice true.
@@ -43,6 +43,7 @@ const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never =>
 
 const money = (value: string | null | undefined) => value == null ? null : new Decimal(value).toDecimalPlaces(2).toFixed(2);
 const percent = (value: string | null | undefined) => value == null ? null : new Decimal(value).toDecimalPlaces(2).toFixed();
+const amount = <T extends string | null | undefined>(value: T) => value == null ? value : detailDecimal(value);
 
 function text(args: Record<string, unknown>, field: string, max = 200): string | undefined {
   const value = args[field];
@@ -152,13 +153,13 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
   return compact({
     id: position.id, accountId: position.accountId, account: account?.name ?? null, name: position.name, type: positionType(position),
-    direction: position.direction, quantity: position.quantity, currency: position.currency, valuation: position.valuationMode,
-    unitPrice: position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null,
-    totalValue: position.manualTotalValue, valueUsd: position.closed ? '0.00' : money(item?.valueUsd), priceSource: item?.priceKind ?? null,
+    direction: position.direction, quantity: amount(position.quantity), currency: position.currency, valuation: position.valuationMode,
+    unitPrice: amount(position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null),
+    totalValue: amount(position.manualTotalValue), valueUsd: position.closed ? '0.00' : money(item?.valueUsd), priceSource: item?.priceKind ?? null,
     priceObservedAt: item?.priceObservedAt ?? position.priceObservedAt, checkedAt: position.observedAt, stale: item?.stale ?? position.stale,
     locked: position.locked ?? false, unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
-    ...(position.entryPrice !== undefined ? { entryPrice: position.entryPrice, feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
-      investment: investment && { invested: investment.invested, netValue: investment.netValue, profit: investment.profit, roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
+    ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
+      investment: investment && { invested: money(investment.invested), netValue: money(investment.netValue), profit: money(investment.profit), roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
     withdrawalRestriction: position.withdrawalRestriction || null, priceReminder: position.priceReminder, websiteUrl: position.websiteUrl ?? null,

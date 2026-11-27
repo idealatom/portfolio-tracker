@@ -164,6 +164,16 @@ describe('portfolio tools', () => {
     expect(h.stored().snapshots).toHaveLength(1);
   });
 
+  it('reports amounts to eight decimals and investment results in cents', async () => {
+    const h = harness();
+    const { data } = await h.tool('save_position', {
+      accountId: bankId, type: 'other', name: 'Fund', currency: 'EUR', quantity: '894.0939597315432', unitPrice: '24.493712345', entryPrice: '2.729524810449666'
+    });
+    expect(data.position).toMatchObject({ quantity: '894.09395973', unitPrice: '24.49371235', entryPrice: '2.72952481' });
+    expect(data.position.investment).toMatchObject({ invested: '2440.45', netValue: expect.stringMatching(/^\d+\.\d{2}$/), profit: expect.stringMatching(/^\d+\.\d{2}$/) });
+    expect(h.stored().positions.at(-1)).toMatchObject({ quantity: '894.0939597315432', entryPrice: '2.729524810449666' });
+  });
+
   it('adds a listed stock by ticker with its market price', async () => {
     const h = harness();
     const { data } = await h.tool('save_position', { accountId: bankId, type: 'stock', symbol: 'AAPL', quantity: '10' });

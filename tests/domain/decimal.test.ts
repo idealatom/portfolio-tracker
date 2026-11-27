@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { DEFAULT_NUMBER_STYLE, formatMoney, formatQuantity, type NumberStyle } from '../../src/lib/domain/decimal.ts';
+import { DEFAULT_NUMBER_STYLE, detailDecimal, formatMoney, formatQuantity, type NumberStyle } from '../../src/lib/domain/decimal.ts';
 
 const style = (numberFormat: NumberStyle['numberFormat'], currencyFormat: NumberStyle['currencyFormat'] = 'symbol_before'): NumberStyle => ({ numberFormat, currencyFormat });
 
@@ -8,6 +8,16 @@ it('formats source precision without fabricating cents or losing large decimal v
   expect(formatMoney('-12.35', 'EUR', 1, DEFAULT_NUMBER_STYLE)).toBe('-€12.4');
   expect(formatMoney('9007199254740993.25', 'USD', 2, DEFAULT_NUMBER_STYLE)).toBe('$9,007,199,254,740,993.25');
   expect(formatMoney(null, 'USD', 0, DEFAULT_NUMBER_STYLE)).toBe('Not valued');
+});
+
+it('cuts an amount to eight decimals, or eight significant digits below 1, and keeps bitcoin whole', () => {
+  expect(detailDecimal('30238.2121957333457515304314671317686501869734332527370207397840419301064772403')).toBe('30238.21219573');
+  expect(detailDecimal('1.234567890123456789')).toBe('1.23456789');
+  expect(detailDecimal('0.12345678')).toBe('0.12345678');
+  expect(detailDecimal('0.0000123456789123')).toBe('0.000012345679');
+  expect(detailDecimal('-0.5000000001234')).toBe('-0.5');
+  expect(detailDecimal('1500')).toBe('1500');
+  expect(detailDecimal('0')).toBe('0');
 });
 
 it('groups digits and marks decimals in each number format', () => {

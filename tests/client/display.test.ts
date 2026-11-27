@@ -107,12 +107,9 @@ it('gives holdings inside wallet-total accounts unknown availability unless a lo
   expect(positionAvailability({ ...position, unlockAt: '2026-11-01T00:00:00Z', locked: true }, { valuationMode: 'detailed' }, now)).toBe('available');
 });
 
-it('cuts the long tail of a computed amount in hover details', () => {
-  expect(detailQuantity('30238.2121957333457515304314671317686501869734332527370207397840419301064772403')).toBe('30,238.212196');
-  expect(detailQuantity('0.0000123456789123')).toBe('0.0000123457');
-  expect(detailQuantity('-0.5000000001234')).toBe('-0.5');
-  expect(detailQuantity('894.0939597315432')).toBe('894.09396');
-  expect(detailQuantity('0')).toBe('0');
+it('formats a hover detail cut to eight decimals', () => {
+  expect(detailQuantity('30238.2121957333457515304314671317686501869734332527370207397840419301064772403')).toBe('30,238.21219573');
+  expect(detailQuantity('894.0939597315432')).toBe('894.09395973');
 });
 
 it('shortens list amounts and prices without losing their sign', () => {
