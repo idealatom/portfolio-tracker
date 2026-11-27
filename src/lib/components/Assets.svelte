@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  import { aggregatePrecision, assetClassOfType, Decimal, evaluatePosition, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
+  import { aggregatePrecision, assetClassOfType, centsDecimal, Decimal, evaluatePosition, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { jurisdictionKey, jurisdictionName, jurisdictionOptions, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
@@ -338,7 +338,7 @@
 {/snippet}
 
 <!-- Value figures are whole dollars, like the accounts list; one that dropped cents shows the exact amount on hover. -->
-{#snippet sumValue(sum: Sum)}<ExactNumber text={listMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))} exact={sum.known ? sum.value.toFixed() : null} />{/snippet}
+{#snippet sumValue(sum: Sum)}<ExactNumber text={listMoney(sum.known ? sum.value.toFixed() : null, aggregatePrecision(sum.items))} exact={sum.known ? centsDecimal(sum.value.toFixed()) : null} />{/snippet}
 
 {#snippet groupValue(key: string)}{@render sumValue(groups.get(key)!)}{/snippet}
 
@@ -425,7 +425,7 @@
 {/snippet}
 
 {#snippet valueCell(row: typeof allRows[number], card = false)}
-  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
+  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd && centsDecimal(row.valueUsd)} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>

@@ -2,7 +2,7 @@ import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/j
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -41,7 +41,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
 
-const money = (value: string | null | undefined) => value == null ? null : new Decimal(value).toDecimalPlaces(2).toFixed(2);
+const money = (value: string | null | undefined) => value == null ? null : centsDecimal(value);
 const percent = (value: string | null | undefined) => value == null ? null : new Decimal(value).toDecimalPlaces(2).toFixed();
 const amount = <T extends string | null | undefined>(value: T) => value == null ? value : detailDecimal(value);
 

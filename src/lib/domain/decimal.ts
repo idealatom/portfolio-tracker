@@ -52,9 +52,15 @@ export function formatQuantity(value: string | null, style: NumberStyle): string
   return formatDigits(new Decimal(value).toFixed(), style);
 }
 
+/** A money value to the cent, the most the app shows or hands out for money, whatever the asset: 11263.53. */
+export function centsDecimal(value: string): string {
+  return new Decimal(value).toFixed(2);
+}
+
 /**
- * The most digits the app shows or hands out for an amount: eight decimals, enough for bitcoin, or eight significant
- * digits below 1, so a computed value never carries Decimal's long tail: 30238.21219573, 0.000012345679.
+ * The most digits the app shows or hands out for an amount that is not money, such as a quantity, a price or a rate:
+ * eight decimals, enough for bitcoin, or eight significant digits below 1, so a computed value never carries
+ * Decimal's long tail: 30238.21219573, 0.000012345679.
  */
 export function detailDecimal(value: string): string {
   const amount = new Decimal(value);

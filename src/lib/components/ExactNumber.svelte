@@ -3,7 +3,7 @@
   import { Decimal, detailDecimal } from '#lib/domain/index.ts';
   import { formatQuantity } from './display';
   import RollingNumber from './RollingNumber.svelte';
-  /** A number rounded for reading. Hovering shows the value to eight decimals (`detailDecimal`), and copying a selection inside it copies that value. */
+  /** A number rounded for reading. Hovering shows the value to eight decimals (`detailDecimal`), and copying a selection inside it copies that value; money comes in cents (`centsDecimal`). */
   let { text, exact }: { text: string; exact?: string | null } = $props();
   let element: HTMLSpanElement;
   let detail = $derived(exact ? detailDecimal(exact) : null);
