@@ -7,12 +7,14 @@ import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
 import { stableUuid } from './hash.ts';
-import { sourceProblem, withBudget } from './http.ts';
+import { fetchEtherFiCashDebt } from './etherfi.ts';
+import { sourceProblem, SourceError, withBudget } from './http.ts';
 import { fetchCryptoPrices } from './prices.ts';
 import type { PageRenderer } from './renderer.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 import { lockedByLabel, storeWalletPrices, walletInstrument, type FetchedPrices } from './wallets.ts';
 
+const CASH_DEBT_SOURCE_ID = 'etherfi-cash:optimism:debt';
 const DEBANK_PARSER_VERSION = 'debank-dom-v5';
 
 interface DeBankPosition {
@@ -30,7 +32,7 @@ interface DeBankPosition {
   protocol_icon_url?: string | null;
   value_usd: string;
   quantity: string | null;
-  precision: 'rounded';
+  precision: 'rounded' | 'exact';
   rounding_error_usd: string;
 }
 
@@ -266,7 +268,7 @@ export async function fetchDeBank(address: string, config: { renderer: PageRende
  * then market prices for the tokens, checked against DeBank's own value of each holding.
  */
 export async function refreshDeBankWallet(account: Account, context: SyncContext): Promise<SyncOutcome> {
-  const { state, rpc, config: { renderer }, transport, errors, lease } = context;
+  const { state, rpc, config: { renderer, etherFiCash }, transport, errors, lease } = context;
   const problem = (code: string) => errors.push({ source: 'debank', accountId: account.id, code });
   if (!renderer) { problem('source_unverified'); return {}; }
   if (context.outsideSyncLimit.has(account.id)) { problem('wallet_limit'); return { deferred: { keepTurn: false } }; }
@@ -286,6 +288,39 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     return {};
   }
   const { ownerId } = current;
+  const debtId = stableUuid(`${ownerId}:${account.id}:${CASH_DEBT_SOURCE_ID}`);
+  if (etherFiCash?.vaults.has(result.address)) {
+    try {
+      const remaining = context.deadline - Date.now();
+      if (remaining <= 0) throw new SourceError('etherfi_unavailable');
+      const debtUsd = new Decimal(await fetchEtherFiCashDebt(etherFiCash, result.address, transport, remaining));
+      if (debtUsd.gt(0)) {
+        // A net protocol row or unexplained remainder could already include this debt.
+        const overlap = result.positions.some(position => {
+          const protocol = position.protocol ?? '';
+          return /ether\s*\.?\s*fi.{0,16}cash/i.test(protocol) ||
+            (position.chain_id === null || position.chain_id === '10') &&
+            (/aave\s*v?\s*4/i.test(protocol) || new Decimal(position.value_usd).lt(0));
+        });
+        if (overlap || result.reconciliation_warning || result.detail_complete) {
+          throw new SourceError('etherfi_overlap');
+        }
+        result.total_usd = new Decimal(result.total_usd!).minus(debtUsd).toFixed();
+        result.positions.push({
+          source_id: CASH_DEBT_SOURCE_ID, name: 'ether.fi Cash debt', symbol: null, chain_id: '10', provider_chain_id: 'op',
+          contract_address: null, native: false, protocol: 'ether.fi Cash', pool: 'Borrowed', icon_url: null,
+          value_usd: debtUsd.negated().toFixed(), quantity: null, precision: 'exact', rounding_error_usd: '0'
+        });
+      }
+    } catch (error) {
+      errors.push(sourceProblem('etherfi', error, 'etherfi_unavailable', { accountId: account.id }));
+      return {};
+    }
+  } else if (state.positions.some(position => position.id === debtId && !position.closed)) {
+    // Removing the configuration must not silently drop a recorded liability.
+    errors.push({ source: 'etherfi', accountId: account.id, code: 'etherfi_missing_config' });
+    return {};
+  }
   const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId: account.id, source: 'debank', observedAt: result.fetched_at, fetchedAt: result.fetched_at, sourceAge: result.source_age, parserVersion: result.parser_version, totalValueUsd: result.total_usd, detailComplete: result.detail_complete, precision: result.precision ?? undefined, roundingErrorUsd: result.total_rounding_error_usd });
   const stale = debankObservationStale(observation, result.fetched_at);
   state.observations.push(observation);
@@ -299,7 +334,8 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     const index = state.positions.findIndex((position) => position.id === id);
     const value = new Decimal(detail.value_usd);
     const identified = detail.chain_id && (detail.contract_address || detail.native);
-    const position = newPosition({ id, ownerId, accountId: account.id, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool), version: index < 0 ? 1 : state.positions[index].version + 1, iconUrl: detail.icon_url, protocolIconUrl: detail.protocol_icon_url });
+    const fromCashLens = id === debtId;
+    const position = newPosition({ id, ...(fromCashLens ? { valueSource: 'etherfi_cashlens' } : {}), ownerId, accountId: account.id, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: fromCashLens ? result.fetched_at : result.source_updated_at, observationId: observation.id, source: 'debank', stale, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool), version: index < 0 ? 1 : state.positions[index].version + 1, iconUrl: detail.icon_url, protocolIconUrl: detail.protocol_icon_url });
     if (identified) position.privateInstrument = newInstrument({ id: detail.source_id, assetType: 'crypto', name: detail.name, symbol: detail.symbol ?? '', provider: 'DeBank', providerId: detail.source_id, chainId: detail.chain_id, contractAddress: detail.contract_address, native: detail.native, iconUrl: detail.icon_url });
     if (index < 0) state.positions.push(position); else state.positions[index] = position;
   }

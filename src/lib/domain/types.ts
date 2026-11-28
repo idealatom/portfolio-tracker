@@ -101,6 +101,8 @@ export interface Position {
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
   /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
   sourceValueUsd?: DecimalString;
+  /** Separate valuation provider when the wallet's sync supplements its own balances. */
+  valueSource?: 'etherfi_cashlens';
 }
 
 export interface Quote {

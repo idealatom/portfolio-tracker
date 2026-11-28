@@ -1,6 +1,7 @@
 import type { Observation, PortfolioData } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { Database } from './database.ts';
+import type { EtherFiCashConfig } from './etherfi.ts';
 import type { PageRenderer } from './renderer.ts';
 
 export interface ServerConfig {
@@ -9,6 +10,7 @@ export interface ServerConfig {
   /** The browser that reads wallet pages from DeBank. Without one, wallets are confirmed by hand. */
   renderer?: PageRenderer | null;
   bitcoinEsploraUrl?: string;
+  etherFiCash?: EtherFiCashConfig;
 }
 
 /** The portfolio as the database stores it, with the version a change must name. */

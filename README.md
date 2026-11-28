@@ -108,6 +108,12 @@ Choose **Manual** as the balance source instead to keep the balance by hand, as 
 
 The account key stays in your portfolio and its JSON backups. The server derives addresses and queries the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress) at Blockstream. Set `BITCOIN_ESPLORA_URL` to the base URL of your own mainnet Esplora instance to query that instead.
 
+## Track ether.fi Cash debt
+
+Add the vault as an EVM wallet using DeBank balances. To include Cash credit debt, set `ETHERFI_CASH_VAULTS` to the vault address (or a comma-separated list) and `OPTIMISM_RPC_URL` to a trusted OP Mainnet node. Each configured address is sent to that node during a DeBank sync. The server verifies the vault against the ether.fi Safe factory and reads total debt from the [CashLens contract](https://github.com/etherfi-protocol/cash-v3/blob/main/src/modules/cash/CashLens.sol), which covers both the legacy and Aave V4 credit engines.
+
+Enable this only when DeBank shows the matching vault's assets and does not already net the Cash debt. The next sync saves the debt as one read-only liability with the wallet's other holdings. A confirmed zero closes the liability. If the debt cannot be read, or the DeBank data appears to overlap or omit collateral, the sync keeps its previous balances. Keep the vault configured while it has a recorded debt.
+
 ## Self-host with Docker Compose
 
 You need a machine with Docker and Compose v2.

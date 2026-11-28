@@ -28,6 +28,8 @@ services:
       ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
       ADDRESS_HEADER: ${ADDRESS_HEADER:-}
       BITCOIN_ESPLORA_URL: ${BITCOIN_ESPLORA_URL:-}
+      ETHERFI_CASH_VAULTS: ${ETHERFI_CASH_VAULTS:-}
+      OPTIMISM_RPC_URL: ${OPTIMISM_RPC_URL:-}
       # The browser that reads wallet pages from DeBank: the Chrome below unless told otherwise.
       BROWSER_URL: ${BROWSER_URL-http://browser:9222}
       DEBANK_RENDERER: ${DEBANK_RENDERER:-}
