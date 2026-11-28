@@ -58,7 +58,7 @@
   let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
   let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
   let showsTerms = $derived(!cash || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent);
-  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || (!!started.note && started.assetType !== 'other') || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -148,6 +148,7 @@
     draft.valuationMode = draft.assetType === 'cash' ? 'fx' : value === 'equity' ? 'market' : draft.kind === 'defi' || value === 'private' ? 'manual_total' : 'manual_price';
     if (value === 'equity' && !position) draft.direction = 'asset';
     draft.manualUnitPrice = null; draft.manualTotalValue = value === 'private' ? recordedTotal : null;
+    if (value === 'other' && !draft.quantity) draft.quantity = '1';
   }
 
   untrack(() => { if (!initial.position && initial.type) setType(initial.type); });
@@ -300,6 +301,11 @@
     {/if}
   {/if}
 
+  {#if draft.assetType === 'other'}
+    <label>Location or note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="City, country or other details"></textarea></label>
+  {/if}
+
+
   <JurisdictionField bind:value={draft.jurisdiction} fallback={jurisdictionKey(undefined, data.accounts.find(account => account.id === draft.accountId))} from="account" />
   {#if inlineAvailability}{@render availabilityControl()}{/if}
 
@@ -340,7 +346,7 @@
         </label>
       {/if}
       {#if !cash}<WebsiteIconField bind:value={draft.websiteUrl} label={draft.name || fallbackName()} instrument={draft.privateInstrument ?? selectedInstrument ?? (knownCoin ? coinInstrument(knownCoin) : undefined)} />{/if}
-      <label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>
+      {#if draft.assetType !== 'other'}<label>Note<textarea bind:value={draft.note} rows="2" maxlength="4000" placeholder="Optional"></textarea></label>{/if}
       <label>Withdrawal restrictions<input bind:value={draft.withdrawalRestriction} maxlength="1000" placeholder="Optional" /></label>
     </div>
   </details>

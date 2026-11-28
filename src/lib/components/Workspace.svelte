@@ -10,6 +10,7 @@
   import AccountForm from './AccountForm.svelte';
   import AssetForm from './AssetForm.svelte';
   import Assets from './Assets.svelte';
+  import OtherAssets from './OtherAssets.svelte';
   import AssetDetails from './AssetDetails.svelte';
   import AssetIcon from './AssetIcon.svelte';
   import Accounts from './Accounts.svelte';
@@ -26,6 +27,7 @@
   const navigation = [
     { id: 'overview', label: 'Overview', href: '/', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
     { id: 'assets', label: 'Assets', href: '/assets', icon: 'M4 21V11h4v10M10 21V3h4v18M16 21V7h4v14' },
+    { id: 'other-assets', label: 'Other assets', href: '/other-assets', icon: 'M3 11l9-8 9 8M5 10v11h14V10M10 21v-7h4v7' },
     { id: 'accounts', label: 'Accounts', href: '/accounts', icon: 'M3 7h18v14H3zM3 7l9-4 9 4M7 11v6M12 11v6M17 11v6' },
     { id: 'settings', label: 'Settings', href: '/settings', icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' }
   ];
@@ -68,10 +70,10 @@
   function addAsset() {
     if (!portfolio.data?.accounts.some((account) => !account.archived && account.source === 'manual')) {
       toasts.info('Add a manual account before adding your first asset.');
-      addAccount();
+      addAccount(active.id === 'other-assets' ? 'other' : 'bank');
       return;
     }
-    initialAssetType = active.id === 'assets' && modal !== 'account_detail' ? selectedAssetClass : undefined;
+    initialAssetType = active.id === 'other-assets' && modal !== 'account_detail' ? 'other' : active.id === 'assets' && modal !== 'account_detail' ? selectedAssetClass : undefined;
     if (modal !== 'account_detail') selectedAccount = undefined;
     editingPosition = undefined;
     modal = 'asset';
@@ -149,7 +151,7 @@
               <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} {@attach hint('Refresh market prices and exchange rates')}><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
               <button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button>
             </div>
-          {:else if active.id === 'assets'}
+          {:else if active.id === 'assets' || active.id === 'other-assets'}
             <div class="inline-actions"><button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button></div>
           {/if}
         </div>
@@ -161,6 +163,8 @@
 
           {:else if active.id === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onclasschange={(type) => selectedAssetClass = type} />
+          {:else if active.id === 'other-assets'}
+            <OtherAssets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} />
           {:else if active.id === 'accounts'}
             <Accounts data={portfolio.data} valuation={portfolio.valuation} rows={accountRows} busy={portfolio.busy || offline} syncing={syncingAccount}
               onadd={() => addAccount()} onselect={showAccount} onedit={editAccount}
