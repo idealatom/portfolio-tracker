@@ -200,7 +200,7 @@
   .accounts-total strong { color: var(--ink); font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
   .accounts-total span { font-size: 13px; }
   .accounts-summary small { font-size: 11px; }
-  .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .accounts-list { container-type: inline-size; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .accounts-table { table-layout: fixed; }
   th:first-child { width: 30%; }
   th.assets-cell { width: 9%; }
@@ -252,8 +252,10 @@
     .share-bar { width: 36px; }
   }
   @media (max-width: 700px) {
-    .mobile-account-sort { display: flex; }
     .accounts-toolbar { align-items: flex-start; flex-direction: column; gap: 12px; }
+  }
+  @container (max-width: 670px) {
+    .mobile-account-sort { display: flex; }
     .accounts-table, tbody { display: block; }
     thead { display: none; }
     .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; grid-template-areas: 'name value actions' 'balance share actions'; align-items: start; gap: 6px 12px; padding: 12px 8px 12px 14px; border-bottom: 1px solid var(--line); }

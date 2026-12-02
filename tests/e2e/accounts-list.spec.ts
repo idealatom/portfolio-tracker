@@ -288,6 +288,7 @@ test('adds a wallet as Manual when every DeBank slot is in use, then frees a slo
 });
 
 test('syncs from account rows and respects the DeBank cap when a wallet turns Manual', async ({ page }, testInfo) => {
+  await page.clock.install({ time: new Date('2026-10-08T07:23:00Z') });
   const data = debankPortfolio(12);
   data.accounts.reverse();
   await page.goto('/accounts');
@@ -315,6 +316,18 @@ test('syncs from account rows and respects the DeBank cap when a wallet turns Ma
   await expect(page.getByText('Account saved.', { exact: true })).toBeHidden();
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('account-sync.png'), animations: 'disabled', scale: 'css' });
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width > 700) {
+    const updated = wallet.locator('.balance-line time');
+    await expect(updated).toHaveText('23 minutes ago');
+    for (const width of [701, 800, 901]) {
+      await page.setViewportSize({ ...viewport, width });
+      const timeBox = (await updated.boundingBox())!;
+      const syncBox = (await sync.boundingBox())!;
+      expect(timeBox.x + timeBox.width).toBeLessThan(syncBox.x);
+    }
+    await page.setViewportSize(viewport);
+  }
   await sync.click();
   await expect(page.getByText(/^Demo mode uses manual values/)).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
