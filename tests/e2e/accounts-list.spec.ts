@@ -287,7 +287,7 @@ test('adds a wallet as Manual when every DeBank slot is in use, then frees a slo
   await expect(row('Backup wallet')).toContainText('EVM wallet · DeBank');
 });
 
-test('shows why wallets exceed the DeBank cap and promotes the next wallet when one turns Manual', async ({ page }) => {
+test('syncs from account rows and respects the DeBank cap when a wallet turns Manual', async ({ page }, testInfo) => {
   const data = debankPortfolio(12);
   data.accounts.reverse();
   await page.goto('/accounts');
@@ -296,6 +296,8 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 2 deferred')).toBeVisible();
   const wallet = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet 11', exact: true }) });
   await expect(wallet).toContainText('No sync slot');
+  const sync = page.getByRole('button', { name: 'Sync DeBank for Wallet 11', exact: true });
+  await expect(sync).toBeDisabled();
   await expect(wallet.locator('.value-cell')).toContainText('$125');
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet 11' });
@@ -306,6 +308,16 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await switchSource(page, 'Wallet 1', 'Manual');
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 1 deferred')).toBeVisible();
   await expect(wallet).not.toContainText('No sync slot');
+  await expect(page.getByRole('button', { name: 'Sync DeBank for Wallet 1', exact: true })).toHaveCount(0);
+  await expect(sync).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(page.getByText('Account saved.', { exact: true })).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('account-sync.png'), animations: 'disabled', scale: 'css' });
+  await sync.click();
+  await expect(page.getByText(/^Demo mode uses manual values/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
   await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeEnabled());
   await expect(wallet.locator('.value-cell')).toContainText('$125');

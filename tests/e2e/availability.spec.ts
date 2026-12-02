@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { PortfolioData, Position } from '../../src/lib/domain/types';
+import type { PortfolioData, Position, Quote } from '../../src/lib/domain/types';
 import { openAssetFilters } from './filters';
 
 const now = '2026-10-27T12:00:00.000Z';
@@ -37,12 +37,51 @@ test('shows an honest availability split and sorted locks that open the existing
   await expect(locks.getByRole('button').first()).toContainText('Listed locked stock');
   await expect(locks.getByRole('button').first()).toContainText('3 days left');
   await expect(locks.getByRole('button').last()).toContainText('Unlock date unknown');
+  await expect(locks.getByRole('button').first()).toContainText('ROI +79%');
+  await expect(locks.getByRole('button').last()).not.toContainText('ROI');
   await page.screenshot({ path: testInfo.outputPath('availability.png'), fullPage: true });
-  await chart.screenshot({ path: testInfo.outputPath('availability-chart.png') });
+  await chart.screenshot({ path: testInfo.outputPath('availability-chart.png'), scale: 'css' });
   await locks.screenshot({ path: testInfo.outputPath('availability-locks.png') });
   await locks.getByRole('button').first().click();
   await expect(page.getByRole('dialog')).toContainText('Invested');
   await expect(page.getByRole('dialog')).toContainText('$100.00');
+});
+
+test('shows the last market quote fetch beside Refresh prices and keeps it after a no-op refresh', async ({ page }, testInfo) => {
+  const heading = page.locator('.overview-heading');
+  await expect(heading.getByText('No price updates yet', { exact: true })).toBeVisible();
+  const latest = '2026-10-27T10:00:00.000Z';
+  const quote: Quote = { id: 'stock', instrumentId: 'stock', currency: 'USD', price: '20', kind: 'close', source: 'fixture', observedAt: '2026-10-26T17:00:00.000Z', fetchedAt: latest, dataDate: null, stale: false };
+  const quotes: Quote[] = [
+    quote,
+    { ...quote, id: 'older', instrumentId: 'older', fetchedAt: '2026-10-27T09:00:00.000Z' },
+    { ...quote, id: 'fx', instrumentId: null, kind: 'fx', currency: 'EUR', fetchedAt: now }
+  ];
+  await page.evaluate(quotes => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.quotes = quotes;
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  }, quotes);
+  await page.reload();
+  const updated = heading.locator('time');
+  await expect(updated).toHaveAttribute('datetime', latest);
+  await expect(updated).toHaveText('2 hours ago');
+  await expect(updated).toHaveAccessibleDescription(/Oct 27, 2026.*10:00/);
+  await heading.screenshot({ path: testInfo.outputPath('price-update.png'), animations: 'disabled', scale: 'css' });
+  await heading.getByRole('button', { name: 'Refresh prices', exact: true }).click();
+  await expect(page.getByText(/^Demo mode uses manual values/)).toBeVisible();
+  await expect(updated).toHaveAttribute('datetime', latest);
+});
+
+test('includes the days left in the Assets lock tooltip when the date is known', async ({ page }, testInfo) => {
+  await page.goto('/assets');
+  const lock = (name: string) => page.locator('.asset-row:visible, .mobile-asset:visible').filter({ hasText: name }).locator('.position-availability');
+  const dated = lock('Listed locked stock');
+  await expect(dated).toHaveAccessibleDescription('Locked until Oct 30, 2026 (3 days left)');
+  await expect(lock('Unknown-date venture')).toHaveAccessibleDescription('Locked — date unknown');
+  await dated.hover();
+  await expect(page.locator('.hint:popover-open')).toHaveText('Locked until Oct 30, 2026 (3 days left)');
+  await page.screenshot({ path: testInfo.outputPath('locked-tooltip.png'), animations: 'disabled', scale: 'css' });
 });
 
 test('asset details break exit commissions down step by step and open the owning account', async ({ page }) => {
