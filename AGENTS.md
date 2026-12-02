@@ -1,13 +1,13 @@
 # Portfolio tracker: contributing, landing and releases
 
-The code lives on GitHub in `idealatom/portfolio-tracker` (private). `main` is the only integration and release branch: production always runs a commit that is on `origin/main`. `README.md` covers setup, the local demo and the code map.
+The code lives on GitHub in `idealatom/portfolio-tracker`. `main` is the only integration and release branch: production always runs a commit that is on `origin/main`. `README.md` covers setup, the local demo and the code map.
 
 ## Owner or contributor
 
 Run `gh api user --jq .login` to see whose account you push as:
 
 * `idealatom`: you work for the owner. Do the work on a branch, then land it on `main` yourself (see "Landing on main").
-* Any other account: you work for a contributor. Do the work on a branch, then open a pull request (see "Contributors: pull requests"). Never push to `main` and never deploy. Nothing on GitHub stops a push to `main`, because a private repository on the Free plan has no branch protection, so following this rule is the only safeguard.
+* Any other account: you work for a contributor. Do the work on a branch, then open a pull request (see "Contributors: pull requests"). Never push to `main` and never deploy.
 
 ## Branches
 
@@ -49,7 +49,7 @@ The owner lands a pull request after its local checks pass, the same way as any 
 
 ## Checks
 
-Run these locally before landing or opening a pull request. The GitHub Actions CI workflow is disabled.
+Run these locally before landing or opening a pull request. GitHub Actions is disabled for this repository.
 
 * Run `npm run check` and `npm test`. For UI changes, also run `npm run test:e2e`, or at least `npx playwright test --project=desktop` (install the browser once with `npx playwright install chromium`).
 * None of these checks touch a real database. SQL tests run the migrations in an in-memory PostgreSQL, and browser tests use the local demo (`PUBLIC_DEMO_MODE=true`).
