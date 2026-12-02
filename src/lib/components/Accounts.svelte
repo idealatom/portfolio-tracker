@@ -121,7 +121,7 @@
   {/if}
 {/snippet}
 
-{#snippet menu(row: AccountRow)}
+{#snippet menu(row: AccountRow, syncDisabled: boolean)}
   {@const account = row.account}
   <DropdownMenu.Root>
     <DropdownMenu.Trigger class="icon-button row-menu-trigger" aria-label={`Actions for ${account.name}`} {@attach hint('Actions')}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></DropdownMenu.Trigger>
@@ -129,6 +129,7 @@
       <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />Edit</DropdownMenu.Item>
+        {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={syncDisabled} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
         <DropdownMenu.Separator class="row-menu-separator" />
         <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>
@@ -161,6 +162,7 @@
           {#each shown as row (row.account.id)}
             {@const account = row.account}
             {@const key = accountKey(account)}
+            {@const syncDisabled = busy || syncing !== null || row.withoutSlot}
             <tr class="account-row" class:archived={account.archived} onclick={(event) => openRow(event, account)}>
               <td class="name-cell">
                 <button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button>
@@ -175,11 +177,11 @@
                 {#if row.syncs}
                   {@const syncingRow = syncing === account.id}
                   {@const syncLabel = `Sync ${row.provider} for ${account.name}`}
-                  <button class="button secondary small row-sync" aria-label={syncLabel} aria-busy={syncingRow} disabled={busy || syncing !== null || row.withoutSlot} onclick={() => onsync(account)} {@attach hint(syncLabel)}>
+                  <button class="button secondary small row-sync" aria-label={syncLabel} aria-busy={syncingRow} disabled={syncDisabled} onclick={() => onsync(account)} {@attach hint(syncLabel)}>
                     <span class="sync-icon" class:rotating={syncingRow} aria-hidden="true"><ActionIcon name="sync" size={14} /></span>Sync
                   </button>
                 {/if}
-                {@render menu(row)}
+                {@render menu(row, syncDisabled)}
               </div></td>
             </tr>
           {/each}
@@ -254,11 +256,15 @@
   @media (max-width: 700px) {
     .accounts-toolbar { align-items: flex-start; flex-direction: column; gap: 12px; }
   }
+  @media (hover: none) and (pointer: coarse) {
+    th.actions-cell.with-sync { width: 60px; }
+    .row-sync { display: none; }
+  }
   @container (max-width: 670px) {
     .mobile-account-sort { display: flex; }
     .accounts-table, tbody { display: block; }
     thead { display: none; }
-    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; grid-template-areas: 'name value actions' 'balance share actions'; align-items: start; gap: 6px 12px; padding: 12px 8px 12px 14px; border-bottom: 1px solid var(--line); }
+    .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 36px; grid-template-areas: 'name value actions' 'balance share actions'; align-items: start; gap: 6px 12px; padding: 12px 8px 12px 14px; border-bottom: 1px solid var(--line); }
     .account-row:last-child { border-bottom: 0; }
     .account-row td { display: block; min-width: 0; border: 0; padding: 0; }
     .name-cell { grid-area: name; }
@@ -269,9 +275,7 @@
     .phone-count { display: inline; }
     .balance-cell { grid-area: balance; font-size: 12px; }
     .actions-cell { grid-area: actions; align-self: center; }
-    .row-actions { flex-direction: column; gap: 2px; }
-    .row-sync { width: 44px; min-height: 44px; padding: 0; }
-    .row-sync .sync-icon { display: none; }
+    .row-sync { display: none; }
     .share-bar { width: 32px; }
   }
 </style>
