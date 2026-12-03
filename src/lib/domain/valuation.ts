@@ -249,7 +249,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         availability: isPositionLocked(position, now) ? 'locked' : 'available',
         chainId: position.chainId ?? position.privateInstrument?.chainId ?? instrument?.chainId ?? null,
         protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
-        ...(values.source === 'debank' ? { precision: 'rounded' as const } : {}),
+        ...(values.source === 'debank' ? { precision: position.valueSource === 'etherfi_cashlens' ? 'exact' as const : 'rounded' as const } : {}),
         includedInTotal: account.valuationMode === 'detailed',
         includedInAllocation: account.valuationMode === 'detailed' || (account.observationId !== null && position.observationId === account.observationId),
       });

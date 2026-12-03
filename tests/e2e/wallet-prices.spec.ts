@@ -73,3 +73,21 @@ test('shows a bundled Bitcoin logo for the DefiLlama instrument used by Bitcoin 
   await expect(icon).toHaveAttribute('src', /^data:image\/svg\+xml,/);
   await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 });
+
+test('identifies CashLens as the source of a synced liability', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const saved: { state: PortfolioData } = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const original = saved.state.positions[0];
+    saved.state.positions = [{ ...original, id: '00000000-0000-4000-8000-000000000023', instrumentId: null,
+      name: 'ether.fi Cash debt', direction: 'liability', quantity: null, valuationMode: 'manual_total',
+      manualTotalValue: '12.5', protocol: 'ether.fi Cash', valueSource: 'etherfi_cashlens' }];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.locator('.asset-name-button:visible, .mobile-asset-title:visible').filter({ hasText: 'ether.fi Cash debt' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Valuation details', { exact: true }).click();
+  await expect(dialog.getByText('ether.fi CashLens · OP Mainnet', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('On-chain debt at the last sync', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('cashlens.png') });
+});
