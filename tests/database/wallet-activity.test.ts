@@ -44,7 +44,7 @@ const transport: typeof fetch = async (input,init) => {
   if (index === 10) return Response.json({items:[event(70,first.address!,external,0,'9')],next_page_params:{index:9,block_number:70}});
   if (index === 9) return Response.json({items:[event(65,first.address!,external,0,'10',now-31*day)],next_page_params:{index:8,block_number:65}});
   // Same symbol and value on an unrelated contract. A zero-value log is also common address poisoning.
-  const counterfeit={...event(88,external,first.address!,0,'50000000'),token:{address_hash:'0x'+'e'.repeat(40),type:'ERC-20',symbol:'TEST'}};
+  const counterfeit={...event(89,external,first.address!,0,'50000000'),token:{address_hash:'0x'+'e'.repeat(40),type:'ERC-20',symbol:'TEST'}};
   return Response.json({items:[event(105,external,first.address!,0,'7'),shared,receive,counterfeit,event(88,external,first.address!,0,'0')],next_page_params:{index:10,block_number:90}});
 };
 const read = (accountId?:string) => rpc<WalletActivity>('get_wallet_activity',{p_owner_id:owner,p_account_id:accountId});

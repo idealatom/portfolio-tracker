@@ -17,7 +17,7 @@ export async function legacyTransferPage(wallet: string, chainId: string, transp
   const url = new URL('/api',network.explorer);
   url.search = new URLSearchParams({module:'account',action:'tokentx',address:wallet,endblock:String(endBlock),page:String(page),
     offset:String(pageSize),sort:'desc'}).toString();
-  const body = jsonObject(await fetchJson(transport,url.href,{source:'wallet_activity',maxBytes:600_000,retries:0}),'wallet_activity');
+  const body = jsonObject(await fetchJson(transport,url.href,{source:'wallet_activity',maxBytes:8_000_000,retries:0}),'wallet_activity');
   if (!Array.isArray(body.result) || body.result.length > pageSize || (body.status !== '1' && !(body.status === '0' && body.result.length === 0 && /no .*found/i.test(String(body.message))))) throw invalid();
   const candidates = new Map<string, Omit<WalletTransferLog,'logIndex'>[]>();
   let reachedStart = false, previousBlock = endBlock;
