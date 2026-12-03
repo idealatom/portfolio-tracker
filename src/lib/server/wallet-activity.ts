@@ -79,23 +79,33 @@ async function collect(account: Account, chainId: string, rpc: Database, transpo
     const since = current.scan?.since ?? new Date(current.completeThrough ? Date.parse(current.completeThrough)-day : Date.parse(head.observedAt)-30*day).toISOString();
     const through = current.scan?.through ?? head.observedAt;
     const rows = new Map<string,WalletTransferLog>();
-    const read = async (cursor: PageCursor|null) => {
+    function merge(page: {rows: WalletTransferLog[]}) {
+      for (const row of page.rows) {
+        if (row.blockNumber <= head.blockNumber && row.at >= since && row.rawQuantity !== '0') rows.set(row.txHash + ':' + row.logIndex,row);
+      }
+    }
+    async function read(cursor: PageCursor|null): Promise<PageCursor|null> {
       const page = cursor?.legacyPage
         ? await legacyTransferPage(address,chainId,transport,Number(cursor.endBlock),Number(cursor.legacyPage),since)
         : await readPage(address,chainId,transport,cursor).catch(() =>
           legacyTransferPage(address,chainId,transport,Math.min(head.blockNumber,Number(cursor?.block_number ?? head.blockNumber)),1,since));
-      for (const row of page.rows) if (row.blockNumber <= head.blockNumber && row.at >= since && row.rawQuantity !== '0') rows.set(row.txHash + ':' + row.logIndex,row);
+      merge(page);
       return page.rows.some(row => row.at < since) ? null : page.next;
-    };
-    // A busy wallet gets its newest transfers even while a previous scan is catching up.
-    let next = await read(null);
-    if (current.scan) next = await read(current.scan.next);
-    else if (next) next = await read(next);
+    }
+    let next: PageCursor|null;
+    if (current.scan) {
+      // Advance the saved page first. Previously verified receipts need not consume another RPC allowance.
+      next = await read(current.scan.next);
+      try { merge(await readPage(address,chainId,transport,null)); } catch { /* Newer logs also get picked up on the next full pass. */ }
+    } else {
+      next = await read(null);
+      if (next) next = await read(next);
+    }
     await save({p_events:[...rows.values()],p_scan:next ? {since,through,next} : null,
       p_complete:next ? current.completeThrough : through,p_error:null});
   } catch (cause) {
     await save({p_events:[],p_scan:current.scan,p_complete:current.completeThrough,
-      p_error:cause instanceof SourceError && cause.code.includes('rate_limited') ? 'Explorer rate limit reached.' : 'Transfer source unavailable. Saved activity is retained.'});
+      p_error:cause instanceof SourceError && cause.code.includes('rate_limited') ? 'Transfer source rate limit reached.' : 'Transfer source unavailable. Saved activity is retained.'});
   }
 }
 
