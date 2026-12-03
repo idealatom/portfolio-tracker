@@ -6,6 +6,12 @@ It tracks confirmed balances and observations. Per-position ROI is shown when an
 
 Source: https://github.com/idealatom/portfolio-tracker (private).
 
+## Demo
+
+A 55-second walkthrough of the 90-day overview, asset filters, position details, and mobile views.
+
+https://github.com/user-attachments/assets/1c367bd9-c144-47c3-97c2-6bf7ad134009
+
 ## Screenshots
 
 The screenshots show a sample portfolio with fictional holdings and balances.
