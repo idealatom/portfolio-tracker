@@ -1,6 +1,7 @@
-import { aggregatePrecision, Decimal, isPositionLocked, quoteIndex } from '#lib/domain/index.ts';
+import { aggregatePrecision, Decimal, isPositionLocked, isSynced, isYahooListing, quoteIndex, SYNC_SOURCES } from '#lib/domain/index.ts';
 import * as numbers from '#lib/domain/decimal.ts';
 import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
+import { evmHistoryNetwork, isBitcoinHistoryInstrument, type HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
 import type { DecimalString } from '#lib/domain/types.ts';
 import { numberStyle } from '#lib/client/number-style.svelte.ts';
 
@@ -186,6 +187,45 @@ export function positionPriceSeries(positions: Position[], instruments: Instrume
   return series;
 }
 
+/**
+ * Price the on-chain balance strictly between two verified records on a native chain. Manual observations and token
+ * transfer blocks do not establish a continuous balance. A conflicting tracker observation breaks that interval too.
+ */
+export function pricedChainIntervals(holdings: HoldingHistoryPoint[], history: PositionHistory, position: Position, instrument?: Instrument) {
+  if (!instrument || instrument.currency !== 'USD' || position.direction !== 'asset' || Number(position.feePercent) || Number(position.profitFeePercent)) return [];
+  const btc = isBitcoinHistoryInstrument(instrument) && position.source === 'bitcoin';
+  if (!btc && !(instrument.native && evmHistoryNetwork(instrument.chainId))) return [];
+  const source = btc ? 'bitcoin' : 'blockscout';
+  const prices = history.prices[instrument.id];
+  if (!prices?.length) return [];
+  const observed = history.snapshots.flatMap(snapshot => {
+    const item = snapshot.items.find(row => row.positionId === position.id);
+    return item ? [{ at: Date.parse(snapshot.timestamp), quantity: item.quantity }] : [];
+  }).sort((a, b) => a.at - b.at);
+  const samples: { at: string; quantity: string; valueUsd: string; unitPriceUsd: string }[] = [];
+  let priceIndex = 0, observationIndex = 0;
+  const factor = new Decimal(instrument.quoteUnitFactor);
+  for (let i = 1; i < holdings.length; i++) {
+    const from = holdings[i - 1], to = holdings[i];
+    if (from.source !== source || to.source !== source) continue;
+    const start = Date.parse(from.at), end = Date.parse(to.at), amount = new Decimal(from.quantity);
+    while (observationIndex < observed.length && observed[observationIndex].at < start) observationIndex++;
+    let agrees = true;
+    while (observationIndex < observed.length && observed[observationIndex].at < end) {
+      const quantity = observed[observationIndex++].quantity;
+      if (quantity == null || !amount.eq(quantity)) agrees = false;
+    }
+    while (priceIndex < prices.length && prices[priceIndex][0] * 1000 <= start) priceIndex++;
+    while (priceIndex < prices.length && prices[priceIndex][0] * 1000 < end) {
+      const [seconds, raw] = prices[priceIndex++];
+      if (!agrees) continue;
+      const price = new Decimal(raw).times(factor);
+      samples.push({ at: new Date(seconds * 1000).toISOString(), quantity: from.quantity, unitPriceUsd: price.toFixed(), valueUsd: amount.times(price).toFixed() });
+    }
+  }
+  return samples;
+}
+
 /** Evenly thins a line to at most `limit` points, keeping both ends. */
 function thin<T>(points: T[], limit: number): T[] {
   if (points.length <= limit) return points;
@@ -294,36 +334,51 @@ export function needsAttention(item: ValuedItem) {
   return item.includedInTotal && (item.valueUsd === null || item.stale);
 }
 
-/** Why an item needs attention, in plain words. */
-/** Whether a stale wallet holding priced by the market is stale because of its DeBank amount rather than its price. */
-function walletAmountStale(item: ValuedItem, position: Pick<Position, 'source'> | undefined, now: number) {
-  return position?.source === 'debank' && item.source === 'market' && !!item.priceObservedAt && now - Date.parse(item.priceObservedAt) < 86_400_000;
+/** Which input needs attention and where it can be updated. */
+export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>): 'amount' | 'fx' | 'price' | 'value' {
+  if (item.staleSyncedAmount || item.source === 'debank') return 'amount';
+  if (item.staleFxOnly) return 'fx';
+  return item.source === 'manual' || position?.source === 'manual' && position.stale ? 'value' : 'price';
 }
 
 export function attentionReason(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
-  if (item.valueUsd === null) return 'Missing valuation';
+  if (item.valueUsd === null) {
+    if (item.kind === 'unallocated') return 'Awaiting a balance from the account sync';
+    if (item.priceKind === 'missing') return 'Missing market price';
+    if (item.fxRate === null && item.currency !== 'USD') return `Missing ${item.currency} exchange rate`;
+    return 'Missing valuation';
+  }
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
-  if (position?.source === 'romanson' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Romanson sync ${ago(item.observedAt)}`;
-  if (position?.source === 'binance' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Binance sync ${ago(item.observedAt)}`;
-  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
-  if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
-  if (item.staleFxOnly) return `Last exchange rate ${ago(item.fxObservedAt)}`;
-  if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
+  const subject = staleSubject(item, position);
+  if (subject === 'amount') {
+    if (position?.source === 'debank' && position.stale) return 'Not in the latest DeBank sync';
+    const provider = position && isSynced(position) ? SYNC_SOURCES[position.source].provider : 'DeBank';
+    return `Last ${provider} sync ${ago(item.observedAt)}`;
+  }
+  if (subject === 'fx') return `Last exchange rate ${ago(item.fxObservedAt)}`;
+  if (subject === 'value') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
 }
 
-/** What made a stale value stale: a synced amount, an exchange rate, a market price, or a hand-entered value awaiting confirmation. */
-export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'fx' | 'price' | 'value' {
-  if ((position?.source === 'bitcoin' || position?.source === 'binance' || position?.source === 'romanson') && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
-  if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
-  if (item.staleFxOnly) return 'fx';
-  return item.source === 'manual' ? 'value' : 'price';
+/** The operation that can update this item. A synced account owns its balances; a quote refresh owns prices and FX. */
+export function reviewAction(item: ValuedItem, position: Position | undefined, account: Account, instrument?: Instrument): 'sync' | 'quotes' | 'confirm' | 'edit' {
+  const subject = staleSubject(item, position);
+  if (isSynced(account) && (!position || subject === 'amount')) return 'sync';
+  if (position) {
+    const missing = item.valueUsd === null;
+    if (subject === 'fx' || missing && item.currency !== 'USD' && item.fxRate === null) return 'quotes';
+    const pricedByProvider = instrument && (isYahooListing(instrument) || instrument.provider === 'defillama' || instrument.provider === 'binance');
+    if (position.source === 'manual' && position.stale && !missing) return 'confirm';
+    if (position.valuationMode === 'market' && pricedByProvider && position.quantity !== null && new Decimal(position.quantity).gt(0)) return 'quotes';
+    if (isSynced(account)) return 'sync';
+  }
+  return item.valueUsd !== null && subject === 'value' ? 'confirm' : 'edit';
 }
 
 /** Short status for a stale value in asset lists. */
-export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
-  const subject = staleSubject(item, position, now);
+export function staleLabel(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>) {
+  const subject = staleSubject(item, position);
   if (subject === 'fx') return 'Exchange rate outdated';
   if (subject === 'amount') return position?.stale && position.source === 'debank' ? 'Not in latest sync' : 'Sync outdated';
   return subject === 'value' ? 'Needs confirmation' : 'Price outdated';

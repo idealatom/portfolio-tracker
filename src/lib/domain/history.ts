@@ -20,7 +20,9 @@ export function createSnapshot(data: PortfolioData, options: { id: string; owner
     carryOnly: previous !== undefined && valuation.compositionKey === previous.compositionKey && observationFingerprint === (previous.observationFingerprint ?? fingerprint(previous.items)) });
 }
 
-export function compareSnapshots(start: Snapshot, end: Snapshot) {
+type ComparisonPoint = Pick<Snapshot, 'timestamp' | 'compositionKey' | 'valueUsd' | 'quality'>;
+
+export function compareSnapshots(start: ComparisonPoint, end: ComparisonPoint) {
   const change = new Decimal(end.valueUsd).minus(start.valueUsd);
   const compositionChanged = start.compositionKey !== end.compositionKey;
   return { changeUsd: change.toFixed(), changePercent: !compositionChanged && start.quality !== 'partial' && end.quality !== 'partial' && new Decimal(start.valueUsd).gt(0)

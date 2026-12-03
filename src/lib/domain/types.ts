@@ -166,6 +166,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   priceObservedAt: string | null;
   priceKind: Quote['kind'] | 'manual' | 'missing';
   source: 'manual' | 'debank' | 'market';
+  /** The provider's balance needs a new sync, independently of its market price. */
+  staleSyncedAmount?: boolean;
   /** Stale only because an exchange rate is out of date. */
   staleFxOnly?: boolean;
   stale: boolean;
@@ -213,7 +215,18 @@ export interface PortfolioSettings {
   observationStartedAt: string | null;
 }
 
+/** Dated balances in a portable backup or demo session. Live clients load these per position. */
+export interface SavedHoldingBalance {
+  positionId: string;
+  at: string;
+  quantity: DecimalString;
+  unitPriceUsd: DecimalString | null;
+  valueUsd?: DecimalString | null;
+  source: 'manual' | 'blockscout' | 'bitcoin';
+}
+
 export interface PortfolioData {
+  holdingHistory?: SavedHoldingBalance[];
   accounts: Account[];
   positions: Position[];
   instruments: Instrument[];

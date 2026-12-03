@@ -150,8 +150,9 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const fxStale = (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
     || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
-  const staleWithoutFx = position.stale
-    || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson') && olderThan(position.observedAt, now, 1))
+  const staleSyncedAmount = position.source !== 'manual' && position.stale
+    || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson') && olderThan(position.observedAt, now, 1));
+  const staleWithoutFx = position.stale || staleSyncedAmount
     || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
     || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType, position.priceReminder) : 1));
   let investment;
@@ -173,6 +174,7 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   return {
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale: staleWithoutFx || fxStale,
+    ...(staleSyncedAmount ? { staleSyncedAmount: true } : {}),
     ...(fxStale && !staleWithoutFx ? { staleFxOnly: true } : {}),
     priceKind: (debankValue || romansonValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
     source: (debankValue ? 'debank' : manualPrice && !romansonValue ? 'manual' : 'market') as ValuedItem['source'],
@@ -233,6 +235,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       if (position.source === 'debank') {
         // The amount is as current as the last sync; a market price adds its own age.
         const amountStale = position.stale || debankObservationStale(position.observationId === null ? undefined : observationsById.get(position.observationId), now);
+        if (amountStale) evaluated.staleSyncedAmount = true;
         if (evaluated.source === 'market') evaluated.stale ||= amountStale;
         else if (position.priceObservedAt === null) evaluated.stale = amountStale;
       }

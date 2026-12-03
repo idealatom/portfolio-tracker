@@ -94,6 +94,11 @@
     syncingAccount = account.id;
     try { if (!await portfolio.refresh(account.id)) throw new Error(portfolio.error); } finally { syncingAccount = null; }
   }
+  async function confirmReviewedValue(account: Account, position?: Position) {
+    if (position) await mutate('confirm_position', { id: position.id, version: position.version });
+    else await mutate('save_account', { account: { ...account, totalObservedAt: new Date().toISOString(), stale: false } });
+    toasts.success('Value confirmed.');
+  }
   async function confirmAccountPositions(account: Account) {
     if (await portfolio.mutate('confirm_account_positions', { accountId: account.id })) toasts.success('Balances confirmed.');
     else toasts.error(portfolio.error || 'The balances could not be confirmed.');
@@ -157,7 +162,7 @@
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
-            <Overview data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={() => addAccount()} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
+            <Overview {accountRows} onsync={(account) => run(() => syncAccount(account))} onconfirm={(account, position) => run(() => confirmReviewedValue(account, position))} data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={() => addAccount()} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
 
           {:else if active.id === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onclasschange={(type) => selectedAssetClass = type} />
@@ -193,7 +198,8 @@
     <Modal title={positionName(position, instrument)} wide onclose={closePosition}>
       {#snippet icon()}<AssetIcon {position} {instrument} />{/snippet}
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
-        onaccount={showAccount}
+        onaccount={showAccount} accountRow={accountRows.find(row => row.account.id === position.accountId)}
+        onrefresh={() => run(() => portfolio.refresh())} onsync={(account) => run(() => syncAccount(account))}
         onedit={() => { editingPosition = position; modal = 'asset'; }}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.', closePosition)}
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed.', closePosition)} />

@@ -1,4 +1,5 @@
-import { createSnapshot, DEBANK_SYNC_LIMIT, exportPortfolioJson, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '#lib/domain/index.ts';
+import { createSnapshot, Decimal, isDecimal, isIsoDate, DEBANK_SYNC_LIMIT, exportPortfolioJson, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '#lib/domain/index.ts';
+import type { HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
 import type { PortfolioData } from '#lib/domain/types.ts';
 import { applyMutation } from '#lib/shared/operations.ts';
 
@@ -41,6 +42,41 @@ export function demoServer() {
     switch (action) {
       case 'read': return saved.refresh ? { ...reply(), refresh: saved.refresh } : reply();
       case 'position_history': return { snapshots: state.snapshots.filter(snapshot => snapshot.detailed), prices: {} };
+      case 'preview_holding_history':
+      case 'backfill_holding_history': throw new Error('Wallet lookups require the running server.');
+      case 'holding_history':
+      case 'save_holding_history': {
+        const position = state.positions.find(row => row.id === payload.positionId);
+        if (!position) throw new Error('Position not found.');
+        const valueAtEntry = (quantity: string, price: string | null) => {
+          const unitPriceUsd = price ?? (position.valuationMode === 'fx' && position.currency === 'USD' ? '1' : null);
+          const fees = Number(position.feePercent ?? 0) || Number(position.profitFeePercent ?? 0);
+          const amount = new Decimal(quantity);
+          const valueUsd = amount.isZero() ? '0' : unitPriceUsd === null || fees ? null
+            : amount.times(unitPriceUsd).times(position.direction === 'liability' ? -1 : 1).toFixed();
+          return { unitPriceUsd, valueUsd };
+        };
+        let balances = state.holdingHistory ?? [];
+        if (action === 'save_holding_history') {
+          const { at, quantity, unitPriceUsd } = payload;
+          if (!isIsoDate(at) || Date.parse(at) > Date.now() || !isDecimal(quantity) || (unitPriceUsd !== undefined && !isDecimal(unitPriceUsd))) {
+            throw new Error('Enter a past date and valid amounts.');
+          }
+          const instant = new Date(at).toISOString();
+          balances = balances.filter(row => row.positionId !== position.id || row.source !== 'manual' || Date.parse(row.at) !== Date.parse(instant));
+          balances.push({ positionId: position.id, source: 'manual', at: instant, quantity, ...valueAtEntry(quantity, unitPriceUsd ?? null) });
+          save({ ...state, holdingHistory: balances });
+        }
+        const points = new Map<number, HoldingHistoryPoint>();
+        for (const row of balances.filter(row => row.positionId === position.id)) {
+          const time = Date.parse(row.at);
+          if (points.get(time)?.source === 'manual') continue;
+          // Only legacy records lack a captured valuation. A saved null records an unavailable value.
+          const { unitPriceUsd, valueUsd } = row.valueUsd === undefined ? valueAtEntry(row.quantity, row.unitPriceUsd) : { unitPriceUsd: row.unitPriceUsd, valueUsd: row.valueUsd };
+          points.set(time, { at: row.at, quantity: row.quantity, source: row.source, valueUsd, unitPriceUsd });
+        }
+        return { points: [...points.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
+      }
       case 'search_stocks': {
         const query = String(payload.query).toLowerCase();
         return { stocks: state.instruments.filter(item => ['equity', 'fund'].includes(item.assetType) && `${item.symbol} ${item.name}`.toLowerCase().includes(query))

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Instrument, PortfolioData, Quote, Snapshot } from '../../src/lib/domain/types.ts';
 
+import { demoServer } from '../../src/lib/client/demo.ts';
+import { newPosition } from '../../src/lib/domain/records.ts';
+
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock('$app/env', () => ({ browser: false }));
 vi.mock('$app/env/public', () => ({ PUBLIC_DEMO_MODE: 'false' }));
@@ -499,4 +502,24 @@ describe('transport failures', () => {
     api.mockRejectedValueOnce(new TypeError('fetch failed'));
     await expect(portfolio.loadHistory('2020-01-01T00:00:00Z')).rejects.toMatchObject({ code: 'NETWORK_ERROR', message: 'Could not reach the server. Check your connection and try again.' });
   });
+});
+
+it('keeps captured demo history after a change of direction or fees, including an explicitly unvalued entry', async () => {
+  const state = empty();
+  const at = '2020-01-01T00:00:00.000Z', positionId = 'position';
+  const position = newPosition({ id: positionId, ownerId: 'owner', accountId: 'account', name: 'Loan', direction: 'liability', observedAt: at });
+  state.positions.push(position);
+  let stored = JSON.stringify({ state, version: 1 });
+  vi.stubGlobal('sessionStorage', { getItem: () => stored, setItem: (_key: string, next: string) => { stored = next; } });
+  const entry = await demoServer()('save_holding_history', { positionId, at, quantity: '4' });
+  expect(entry.points[0]).toMatchObject({ unitPriceUsd: '1', valueUsd: '-4' });
+  const saved = JSON.parse(stored);
+  Object.assign(saved.state.positions[0], { direction: 'asset', feePercent: '2' });
+  stored = JSON.stringify(saved);
+  const later = await demoServer()('save_holding_history', { positionId, at: '2020-02-01T00:00:00.000Z', quantity: '5' });
+  expect(later.points.map((p: { valueUsd: string | null }) => p.valueUsd)).toEqual(['-4', null]);
+  const changed = JSON.parse(stored);
+  delete changed.state.positions[0].feePercent;
+  stored = JSON.stringify(changed);
+  expect((await demoServer()('holding_history', { positionId })).points).toEqual(later.points);
 });

@@ -72,6 +72,14 @@ A DeBank sync (daily, or **Sync DeBank**) records amounts only. To stop checking
 
 The DefiLlama terms grant a personal, non-commercial licence and prohibit republishing its data without permission. Whoever runs an instance uses that data under those terms, for their own portfolio.
 
+## Reconstructing a holding's history
+
+Open a position in **Assets → Holding history**. **Add dated balance** records the full quantity held on a UTC date and accepts an optional USD unit price. Enter zero for a known exit. The table shows dated quantities, changes, prices and USD values. The asset chart includes the dated values. Account and portfolio charts continue to show the totals recorded at each snapshot. Portable JSON backups include the dated balances.
+
+For a synced Bitcoin wallet or a direct native-coin or ERC-20 holding on Ethereum mainnet or Optimism, choose **Import transactions → Preview transactions**. Review the dates, quantities and price coverage, then choose **Apply history**. A new import replaces earlier on-chain entries for that position and keeps manual entries. The Bitcoin scan uses the configured Esplora explorer, confirmed transactions, and the same receive/change address discovery as a balance sync. EVM scans send the wallet address to the network's Blockscout explorer and use an archive RPC to check token balances at transfer blocks. The preview is limited to 1,000 dated entries. DeFi protocol positions and other networks accept dated manual balances. Historical USD prices use a quote near the observation time when available. An unpriced observation still records its quantity.
+
+On **Overview**, select **Review** beside the portfolio total to see the affected positions. **Refresh prices & rates** checks market quotes and FX. A provider's **Sync** button checks that account's balances. For manually maintained positions, open the asset to edit the value or choose **Confirm unchanged** after checking it.
+
 ## Entry price, exit commissions and availability
 
 Use **Private investments** for unlisted pre-IPO, venture and other private holdings. A name and manual total value are enough when the share count and entry price are unknown. After listing, choose **Stocks** and a verified ticker to use the existing automatic quote refresh. Entry price, general commission and profit commission are optional position fields shared across manually recorded assets with a quantity. Blank commissions mean zero. Entry price and currency remain separate from the quote; each position keeps its own terms.

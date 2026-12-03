@@ -41,7 +41,7 @@ async function backfillPrices(state: StoredPortfolio, rpc: Database, transport: 
       try { history.set(instrument.id, await fetchStockHistory(instrument, limited)); }
       catch (error) { errors.push(sourceProblem('equity', error, 'stock_history_unavailable', { symbol: instrument.symbol })); }
     })]);
-    // Tickers or tokens that failed are not marked complete, so a later run retries them after a day.
+    // Failed requests and empty series remain eligible for the next hourly retry.
     // Stored in parts of at most 4,000 points, below the database's per-call limit.
     let part: [string, { at: string; price: string }[]][] = [];
     const store = async () => {
@@ -49,6 +49,7 @@ async function backfillPrices(state: StoredPortfolio, rpc: Database, transport: 
       part = [];
     };
     for (const entry of history) {
+      if (!entry[1].length) continue;
       if (part.reduce((sum, [, points]) => sum + points.length, entry[1].length) > 4_000) await store();
       part.push(entry);
     }
@@ -60,7 +61,7 @@ async function backfillPrices(state: StoredPortfolio, rpc: Database, transport: 
  * One refresh run: exchange rates and market prices when due, then, in a run of its own, one account's balance sync in
  * turn, and the snapshot that records what changed.
  */
-export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | 'open', options: { accountId?: string; dailyDue?: boolean }, rpc: Database, config: ServerConfig, transport: typeof fetch = fetch): Promise<Record<string, unknown>> {
+export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | 'open', options: { accountId?: string; quotesOnly?: boolean; dailyDue?: boolean }, rpc: Database, config: ServerConfig, transport: typeof fetch = fetch): Promise<Record<string, unknown>> {
   const deadline = Date.now() + INVOCATION_BUDGET_MS;
   const lease = await rpc<{ status: string; runId: string; leaseToken: string; cursor?: number; nextAvailableAt?: string }>('acquire_refresh', { p_owner_id: ownerId, p_trigger: trigger });
   if (lease.status !== 'acquired') return { status: lease.status, runId: lease.runId, nextAvailableAt: lease.nextAvailableAt };
@@ -79,7 +80,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       .sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
-    const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
+    const browserTurn = !options.quotesOnly && accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
     const activeAccounts = new Set(initial.accounts.filter(account => !account.archived).map(account => account.id));
     const held = new Set(initial.positions.filter(position => !position.closed && position.valuationMode === 'market'
       && activeAccounts.has(position.accountId) && position.quantity !== null && new Decimal(position.quantity).gt(0)).map(position => position.instrumentId));
@@ -140,7 +141,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     if (fetched.crypto || stocks.length) await backfillPrices(state, rpc, transport, deadline, errors);
     const observations: Observation[] = [];
     const account = requested ?? accounts[walletIndex];
-    if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
+    if (!options.quotesOnly && !fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
       if (!options.accountId) cursor = (walletIndex + 1) * 2;
       const sync = isSynced(account) ? syncers[account.source] : undefined;
       const outcome = sync ? await sync(account, { state, rpc, config, transport, errors, lease, outsideSyncLimit, deadline, requested: !!options.accountId, manual: trigger === 'manual' }) : {};
@@ -165,7 +166,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     }
     const status = deferred ? 'deferred' : errors.length ? 'partial' : 'success';
     await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: status, p_errors: described(errors), p_cursor: cursor });
-    return { status: status === 'success' ? 'complete' : status, runId: lease.runId, errors: described(errors), nextAvailableAt };
+    return { status: status === 'success' ? 'complete' : status, runId: lease.runId, errors: described(errors), nextAvailableAt, ...(options.quotesOnly ? { updated: changed } : {}) };
   } catch (error) {
     if (!(error instanceof RequestError)) console.error('Refresh failed', error);
     await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: 'error', p_errors: described([...errors, { source: 'coordinator', code: error instanceof RequestError ? error.code : 'refresh_failed' }]), p_cursor: cursor });

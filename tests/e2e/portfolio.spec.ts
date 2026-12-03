@@ -414,15 +414,19 @@ test('keeps Overview actions compact, reports short history and opens the wallet
 
   const review = page.locator('.attention-panel');
   await expect(review.getByText('Needs review · 2')).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Open wallet' })).toBeHidden();
+  await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeHidden();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(chart.locator('canvas').first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview-727.png'), animations: 'disabled' });
-  await review.locator('summary').click();
-  await expect(review.getByText('2 values need a fresh DeBank sync')).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Open wallet' })).toHaveCount(1);
-  // The wallet's card opens over the overview, with its sync at hand.
-  await review.getByRole('button', { name: 'Open wallet' }).click();
+  await chart.getByRole('button', { name: /Includes stale values · Review 2/ }).click();
+  await expect(review.getByRole('button', { name: 'ETH', exact: true })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'UNI', exact: true })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Sync DeBank' })).toHaveCount(1);
+  // Each token opens its card with an action for the wallet that owns its balance.
+  await review.getByRole('button', { name: 'ETH', exact: true }).click();
+  const asset = page.getByRole('dialog', { name: 'ETH', exact: true });
+  await expect(asset.getByRole('button', { name: 'Sync DeBank' })).toBeVisible();
+  await asset.getByRole('button', { name: 'Open account Demo wallet' }).click();
   const card = page.getByRole('dialog', { name: 'Demo wallet' });
   await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeVisible());
   await expect(page).toHaveURL(/\/$/);

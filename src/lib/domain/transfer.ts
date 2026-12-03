@@ -13,6 +13,7 @@ const accountKinds = ACCOUNT_KINDS.join('|');
 const balanceSources = BALANCE_SOURCES.join('|');
 const precisionFields = { precision: '~rounded|exact|less_than', roundingErrorUsd: '~?decimal' };
 const schemas: Record<string, Record<string, string>> = {
+  holdingHistory: { positionId: 'id', at: 'date', source: 'manual|blockscout|bitcoin', quantity: 'decimal', unitPriceUsd: '?decimal', valueUsd: '~?signed' },
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
@@ -56,7 +57,7 @@ const schemas: Record<string, Record<string, string>> = {
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',
     includedInTotal: 'boolean', includedInAllocation: 'boolean', observedAt: '?date', priceObservedAt: '?date',
-    priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', staleFxOnly: '~boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
+    priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', staleFxOnly: '~boolean', staleSyncedAmount: '~boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
     ...precisionFields
   },
   settings: { timezone: 'timezone', timeFormat: '~12h|24h', numberFormat: `~${NUMBER_FORMATS.join('|')}`, currencyFormat: `~${CURRENCY_FORMATS.join('|')}`, observationStartedAt: '?date' },
@@ -137,6 +138,10 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
     }
     result[field] = source[field].map((row, index) => cleanRecord(row, field, `${field}.${index}`, issues));
   }
+  if (source.holdingHistory !== undefined) {
+    if (Array.isArray(source.holdingHistory)) result.holdingHistory = source.holdingHistory.map((row, i) => cleanRecord(row, 'holdingHistory', `holdingHistory.${i}`, issues));
+    else issues.push({ path: 'holdingHistory', message: 'Expected an array of dated balances.' });
+  }
   result.settings = cleanRecord(source.settings, 'settings', 'settings', issues);
   if (issues.length) return { data: null, issues };
   const data = result as unknown as PortfolioExport;
@@ -148,6 +153,22 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       if (ids.has(row.id)) issues.push({ path: `${field}.${index}.id`, message: 'Duplicate identifier.' });
       ids.add(row.id);
     });
+  }
+  const positionIds = new Set(data.positions.map(row => row.id));
+  const balanceKeys = new Set<string>();
+  for (const [index, point] of (data.holdingHistory ?? []).entries()) {
+    const path = `holdingHistory.${index}`;
+    if (point.valueUsd != null) {
+      const amount = new Decimal(point.quantity);
+      if ((!amount.isZero() && point.unitPriceUsd === null) || !new Decimal(point.valueUsd).abs().eq(amount.times(point.unitPriceUsd ?? 0))) {
+        issues.push({ path, message: 'Historical value must agree with its saved quantity and USD price.' });
+      }
+    }
+    if (!positionIds.has(point.positionId)) issues.push({ path, message: 'Unknown historical position.' });
+    const key = JSON.stringify([point.positionId, Date.parse(point.at), point.source]);
+    if (balanceKeys.has(key)) issues.push({ path, message: 'Duplicate historical balance.' });
+    balanceKeys.add(key);
+    if (Date.parse(point.at) > Date.now()) issues.push({ path, message: 'Historical balances must be dated in the past.' });
   }
   data.instruments.forEach((row, index) => {
     if (row.provider === 'yahoo' && !isYahooListing(row)) issues.push({ path: `instruments.${index}`, message: 'The Yahoo listing must identify the same stock or fund ticker.' });
@@ -205,6 +226,7 @@ export function exportPortfolioJson(data: PortfolioData, ownerId: string, export
   const observations = data.observations.filter((row) => row.ownerId === ownerId && accountIds.has(row.accountId) && (row.positionId === null || positionIds.has(row.positionId)));
   const scoped = {
     accounts, positions, snapshots, observations,
+    ...(data.holdingHistory?.length ? { holdingHistory: data.holdingHistory.filter(row => positionIds.has(row.positionId)) } : {}),
     instruments: data.instruments.filter((row) => instrumentIds.has(row.id)),
     quotes: data.quotes.filter((row) => row.kind === 'fx' || instrumentIds.has(row.instrumentId))
   };
@@ -248,6 +270,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
     row.version = 1;
     if (row.privateInstrument) row.privateInstrument.id = mapped(row.privateInstrument.id);
   });
+  result.holdingHistory?.forEach(row => { row.positionId = mapped(row.positionId); });
   result.observations.forEach((row) => {
     row.accountId = mapped(row.accountId);
     row.positionId = reference(row.positionId);

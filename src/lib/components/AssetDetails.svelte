@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { hint } from './hint';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
   import { Decimal, evaluatePosition, quoteIndex } from '#lib/domain/index.ts';
+  import type { AccountRow } from './account-rows';
   import ActionIcon from './ActionIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import Modal from './Modal.svelte';
@@ -10,14 +12,19 @@
   import RollingNumber from './RollingNumber.svelte';
   import { chainById } from '#lib/catalog.ts';
   import PositionAvailability from './PositionAvailability.svelte';
+  import HoldingHistory from './HoldingHistory.svelte';
+  import { evmHistoryNetwork, isBitcoinHistoryInstrument, type HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
   import HistoryChart from './HistoryChart.svelte';
-  import { dateTime, formatMoney, formatQuantity, modeLabels, estimateMoney, relativeTime, shortPrice, shortQuantity, staleSubject } from './display';
-  let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount }: {
+  import { pricedChainIntervals, type PositionHistory, dateTime, formatMoney, formatQuantity, modeLabels, estimateMoney, relativeTime, reviewAction, shortPrice, shortQuantity, staleSubject } from './display';
+  let { position, data, valuation, busy, onedit, onconfirm, onclose, onrange, onaccount, accountRow, onrefresh, onsync }: {
     position: Position;
     data: PortfolioData;
     valuation: PortfolioValuation;
     busy: boolean;
     onedit: () => void;
+    accountRow?: AccountRow;
+    onrefresh: () => void;
+    onsync: (account: Account) => void;
     onconfirm: () => Promise<void>;
     onclose: () => Promise<void>;
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
@@ -31,6 +38,7 @@
   let chain = $derived(chainById(instrument?.chainId ?? position.chainId ?? ''));
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? quoteIndex(data.quotes).market(position.instrumentId) : undefined);
   let staleAbout = $derived(item?.stale ? staleSubject(item, position) : null);
+  let action = $derived(item && account ? reviewAction(item, position, account, instrument) : null);
   let missingFx = $derived(item?.valueUsd === null && (item.priceKind === 'fx' || item.priceKind === 'manual') && item.fxRate === null);
   let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
@@ -54,6 +62,18 @@
   let hasCards = $derived(!!investment || position.kind === 'defi' || !!instrument?.contractAddress || !!instrument?.native || !!position.note);
   let error = $state('');
   let closing = $state(false);
+  let holdingPoints = $state<HoldingHistoryPoint[]>([]);
+  let period = $state('30D');
+  let marketHistory = $state.raw<PositionHistory | null>(null);
+  let needsPrices = $derived(instrument?.currency === 'USD' && (isBitcoinHistoryInstrument(instrument) && position.source === 'bitcoin' || instrument.native && evmHistoryNetwork(instrument.chainId)) && holdingPoints.some((p, index) => p.source !== 'manual' && holdingPoints[index + 1]?.source === p.source));
+  let priceSamples = $derived(marketHistory ? pricedChainIntervals(holdingPoints, marketHistory, position, instrument) : []);
+  $effect(() => {
+    if (!needsPrices) return;
+    let active = true;
+    // The normal price backfill runs over the last month. Older dated balances keep their own observed prices.
+    portfolio.loadPositionHistory(32).then(history => { if (active) marketHistory = history; }).catch(() => {});
+    return () => { active = false; };
+  });
   async function run(action: () => Promise<void>) { error = ''; try { await action(); } catch (cause) { error = cause instanceof Error ? cause.message : 'The action could not be completed.'; } }
   /** Prices and FX rates converted between currencies carry dozens of meaningless digits; 15 significant digits is exact enough. */
   const money = (value: string | null) => formatMoney(value, position.currency);
@@ -61,7 +81,7 @@
 </script>
 
 <div class="asset-hero">
-  <HistoryChart title={valueLabel} current={{ valueUsd: position.closed ? '0' : item?.valueUsd ?? null, precision: item?.precision, roundingErrorUsd: item?.roundingErrorUsd }} snapshots={data.snapshots} settings={data.settings} positionId={position.id} historyStartedAt={data.settings.observationStartedAt} {onrange}>
+  <HistoryChart {holdingPoints} {priceSamples} bind:period title={valueLabel} current={{ valueUsd: position.closed ? '0' : item?.valueUsd ?? null, precision: item?.precision, roundingErrorUsd: item?.roundingErrorUsd }} snapshots={data.snapshots} settings={data.settings} positionId={position.id} historyStartedAt={data.settings.observationStartedAt} {onrange}>
     {#snippet footer()}
       <dl class="kpi-strip asset-facts">
         {#if account}
@@ -107,8 +127,20 @@
       <strong>Price is out of date</strong>
       {#if item.priceObservedAt}<p>Latest price from {dateTime(item.priceObservedAt, data.settings)}.</p>{/if}
     {/if}
+    {#if action === 'quotes'}
+      <button class="button secondary small" disabled={busy} onclick={onrefresh}><ActionIcon name="sync" />Refresh prices &amp; rates</button>
+    {:else if action === 'sync' && account && accountRow}
+      <button class="button secondary small" disabled={busy || accountRow.withoutSlot} onclick={() => onsync(account!)}><ActionIcon name="sync" />Sync {accountRow.provider}</button>
+      {#if accountRow.withoutSlot}<p>{accountRow.status.hint}</p>{/if}
+    {:else if action === 'confirm'}
+      <button class="button secondary small" disabled={busy} onclick={() => run(onconfirm)}><ActionIcon name="confirm" />Confirm unchanged</button>
+    {/if}
   </div>
 {/if}
+
+{#key position.id}
+  <HoldingHistory {position} {account} {instrument} {busy} bind:points={holdingPoints} onshowall={() => period = 'ALL'} />
+{/key}
 
 {#if hasCards}<div class="asset-sections">
   {#if investment && position.entryPrice !== undefined}
@@ -178,7 +210,7 @@
     {/snippet}
   </Modal>
 {/if}
-{#if !position.closed && position.source === 'manual'}<div class="form-actions split"><button class="button danger-text" disabled={busy} onclick={() => closing = true}><ActionIcon name="close" />Close position</button><div class="inline-actions"><button class="button secondary" disabled={busy} onclick={() => run(onconfirm)}><ActionIcon name="confirm" />Confirm unchanged</button><button class="button primary" onclick={onedit}><ActionIcon name="edit" />Edit position</button></div></div>{/if}
+{#if !position.closed && position.source === 'manual'}<div class="form-actions split"><button class="button danger-text" disabled={busy} onclick={() => closing = true}><ActionIcon name="close" />Close position</button><div class="inline-actions">{#if !(staleAbout && action === 'confirm')}<button class="button secondary" disabled={busy} onclick={() => run(onconfirm)}><ActionIcon name="confirm" />Confirm unchanged</button>{/if}<button class="button primary" onclick={onedit}><ActionIcon name="edit" />Edit position</button></div></div>{/if}
 
 <style>
   .asset-hero :global(.chart-panel) { margin: 0 0 14px; }

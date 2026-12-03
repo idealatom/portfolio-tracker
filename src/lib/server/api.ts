@@ -6,6 +6,7 @@ import { refreshProblemMessage } from '../shared/refresh-errors.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, READ_ONLY_TOKEN, type AgentAccess, type AgentBackend } from './agent-tools.ts';
 import { parseBinanceCredentials, verifyBinanceCredentials, withBinanceBackoff } from './binance.ts';
 import { NO_HISTORY, type Database } from './database.ts';
+import { holdingHistoryActions } from './holding-history.ts';
 import { randomHex, sha256Hex } from './hash.ts';
 import { readBoundedText, SourceError } from './http.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
@@ -51,6 +52,13 @@ const sourceFailure = (error: SourceError): [number, string] => {
   if (error.code.startsWith('binance_')) {
     const status = error.code === 'binance_rate_limited' ? 429 : ['binance_auth', 'binance_read_only_required'].includes(error.code) ? 422 : 503;
     return [status, refreshProblemMessage({ source: 'binance', code: error.code })];
+  }
+  if (error.code.startsWith('bitcoin_') || error.code.startsWith('blockscout_')) {
+    const status = error.code.endsWith('rate_limited') ? 429 : 503;
+    return [status, error.code.startsWith('bitcoin_') ? refreshProblemMessage({ source: 'bitcoin', code: error.code })
+      : status === 429 ? 'The wallet history provider is rate limiting requests. Try again later.'
+      : error.code.endsWith('invalid_response') ? 'The explorer or archive node could not verify every historical balance. Try another preview or enter dated balances by hand.'
+      : 'The wallet history provider timed out or is unavailable. Try again later.'];
   }
   if (error.code.startsWith('romanson_')) {
     const status = error.code === 'romanson_auth' ? 422 : error.code === 'romanson_rate_limited' ? 429 : 503;
@@ -233,7 +241,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
 
   /** The full backup, with every detailed snapshot's items, as long as it stays within what a restore accepts. */
   const exportBackup = async (ownerId: string) => {
-    const data = await state(ownerId, { p_history_from: null, p_history_to: null, p_history_details: false });
+    const data = await rpc<StoredPortfolio>('get_backup_portfolio', { p_owner_id: ownerId });
     const detailed = data.snapshots.filter((snapshot) => snapshot.detailed);
     const encoder = new TextEncoder();
     let bytes = encoder.encode(JSON.stringify(data)).byteLength;
@@ -255,6 +263,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     return { backup };
   };
 
+  const holdingHistory = holdingHistoryActions(rpc, config, transport);
   const actions: Record<string, Action> = {
     list_agent_tokens: { access: 'session', run: tokens },
     create_agent_token: { access: 'session', run: async (ownerId, input) => {
@@ -296,6 +305,10 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       const reply = await appState(ownerId);
       return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
     } },
+    holding_history: { access: 'session', run: holdingHistory },
+    save_holding_history: { access: 'session', run: holdingHistory },
+    preview_holding_history: { access: 'session', run: holdingHistory },
+    backfill_holding_history: { access: 'session', run: holdingHistory },
     position_history: { access: 'session', run: async (ownerId, input) => {
       // The change column's history: daily detailed snapshots with trimmed items, and market prices, in one reply.
       const from = isoInstant(input.from);
@@ -308,7 +321,8 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     refresh: { access: 'write', run: async (ownerId, input, caller) => {
       if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
       if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
-      const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined }, rpc, config, transport);
+      if (input.quotesOnly !== undefined && (typeof input.quotesOnly !== 'boolean' || input.quotesOnly && input.accountId !== undefined)) throw new RequestError('INVALID_REQUEST', 'Choose either a price refresh or an account sync.');
+      const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined, quotesOnly: input.quotesOnly === true }, rpc, config, transport);
       const response = await updated(ownerId, caller);
       return { ...response, refresh: { ...response.refresh, ...refresh, errors: refresh.errors ?? [] } };
     } },

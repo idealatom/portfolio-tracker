@@ -21,7 +21,7 @@ function harness(state = empty(), options: { signedIn?: boolean; replayAction?: 
     if (response) return response;
     if (name === 'resolve_session') return Response.json(options.signedIn === false ? null : { ownerId: owner });
     if (name === 'create_session') { writes.push({ name, body }); return Response.json({ ownerId: owner }); }
-    if (name === 'get_portfolio') return Response.json(state);
+    if (name === 'get_portfolio' || name === 'get_backup_portfolio') return Response.json(state);
     if (name === 'get_refresh_status') return Response.json(null);
     if (name === 'get_history_status') return Response.json({ snapshots: state.snapshots.length > 0, holdings: state.snapshots.some((snapshot) => snapshot.totalCount > 0) });
     if (name === 'get_operation_result') return Response.json(options.replayAction ? { action: options.replayAction } : null);
@@ -297,9 +297,9 @@ describe('bounded portfolio export', () => {
     let reads = 0;
     const batches: string[][] = [];
     const { call } = harness(data, { rpc: (name, body) => {
-      if (name === 'get_portfolio') {
+      if (name === 'get_backup_portfolio') {
         reads += 1;
-        if (body.p_history_details !== false) return Response.json({ message: 'Monolithic history query timed out.' }, { status: 400 });
+        expect(body.p_owner_id).toBe(owner);
         return Response.json({ ...data, snapshots: data.snapshots.map((snapshot) => ({ ...snapshot, items: [] })) });
       }
       if (name === 'get_snapshot_items') {
@@ -324,7 +324,7 @@ describe('bounded portfolio export', () => {
     const data = fixture();
     let pages = 0;
     const { call } = harness(data, { rpc: (name, body) => {
-      if (name === 'get_portfolio') return Response.json({ ...data, snapshots: data.snapshots.map((snapshot) => ({ ...snapshot, items: [] })) });
+      if (name === 'get_backup_portfolio') return Response.json({ ...data, snapshots: data.snapshots.map((snapshot) => ({ ...snapshot, items: [] })) });
       if (name === 'get_snapshot_items') {
         if (++pages === 2) return Response.json({ message: 'Snapshot read failed.' }, { status: 400 });
         return Response.json(data.snapshots.filter((snapshot) => (body.p_snapshot_ids as string[]).includes(snapshot.id)).flatMap((snapshot) => snapshot.items.map((item) => ({ snapshotId: snapshot.id, item }))));

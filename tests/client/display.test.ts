@@ -1,8 +1,11 @@
 import { expect, it } from 'vitest';
-import { attentionReason, calendarDate, checkedAt, combineStockGroups, compactMoney, compareAmounts, compareKnown, compareNames, dateTime, detailQuantity, formatDigits, knownTime, listMoney, localDay, matchOptions, overviewMoney, positionAvailability, positionName, positionPriceSeries, positionTrends, rollingParts, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
+import { attentionReason, calendarDate, checkedAt, combineStockGroups, compactMoney, compareAmounts, compareKnown, compareNames, dateTime, detailQuantity, formatDigits, knownTime, listMoney, localDay, matchOptions, overviewMoney, positionAvailability, positionName, pricedChainIntervals, positionPriceSeries, positionTrends, rollingParts, shortPrice, shortQuantity, staleLabel, staleSubject, startOfYear } from '../../src/lib/components/display';
 import { applyNumberStyle } from '../../src/lib/client/number-style.svelte';
 import type { Instrument, Position, Snapshot, ValuedItem } from '../../src/lib/domain/types';
 import { isPlaceholderIcon, safeIconUrl, websiteIconUrls } from '../../src/lib/shared/icon-origins';
+import { supportsChainHistory } from '../../src/lib/domain/holding-history.ts';
+import { newInstrument, newPosition } from '../../src/lib/domain/records.ts';
+import type { Account } from '../../src/lib/domain/types.ts';
 import { Decimal } from '../../src/lib/domain/decimal';
 import type { ValuationGroup } from '../../src/lib/domain/types';
 
@@ -67,11 +70,11 @@ it('says why an item needs attention and names protocol-only DeFi positions', ()
   expect(attentionReason({ ...item, stale: false }, undefined, now)).toBe('Balance confirmed 23 days ago');
   expect(attentionReason({ ...item, valueUsd: null }, undefined, now)).toBe('Missing valuation');
   // The asset list marks a stale price or synced amount beside that figure and keeps a hand-entered value's text.
-  expect([staleSubject(item, undefined, now), staleLabel(item, undefined, now)]).toEqual(['value', 'Needs confirmation']);
-  expect([staleSubject({ ...item, source: 'market' }, undefined, now), staleLabel({ ...item, source: 'market' }, undefined, now)]).toEqual(['price', 'Price outdated']);
-  expect([staleSubject({ ...item, source: 'debank' }, { stale: true, source: 'debank' }, now), staleLabel({ ...item, source: 'debank' }, { stale: true, source: 'debank' }, now)]).toEqual(['amount', 'Not in latest sync']);
+  expect([staleSubject(item, undefined), staleLabel(item, undefined)]).toEqual(['value', 'Needs confirmation']);
+  expect([staleSubject({ ...item, source: 'market' }, undefined), staleLabel({ ...item, source: 'market' }, undefined)]).toEqual(['price', 'Price outdated']);
+  expect([staleSubject({ ...item, source: 'debank' }, { stale: true, source: 'debank' }), staleLabel({ ...item, source: 'debank' }, { stale: true, source: 'debank' })]).toEqual(['amount', 'Not in latest sync']);
   // A wallet token priced within the last day is stale because of its DeBank amount, not its price.
-  expect(staleSubject({ ...item, source: 'market', priceObservedAt: '2026-11-13T11:00:00Z' }, { stale: false, source: 'debank' }, now)).toBe('amount');
+  expect(staleSubject({ ...item, source: 'market', staleSyncedAmount: true, priceObservedAt: '2026-11-13T11:00:00Z' }, { stale: false, source: 'debank' })).toBe('amount');
   expect(positionName({ name: 'DeFi position', kind: 'defi', protocol: 'Aave V3' })).toBe('Aave V3');
   expect(positionName({ name: 'WBTC', kind: 'defi', protocol: 'Aave V3' })).toBe('WBTC');
 });
@@ -230,10 +233,10 @@ it('compares market-priced holdings with their market price history and others w
 
 it('names the DeBank sync as the reason when a market-priced wallet holding has an old amount', () => {
   const now = Date.parse('2026-11-14T12:00:00Z');
-  const item = { valueUsd: '1', stale: true, source: 'market', observedAt: '2026-11-12T12:00:00Z', priceObservedAt: '2026-11-14T11:00:00Z' } as ValuedItem;
+  const item = { valueUsd: '1', stale: true, staleSyncedAmount: true, source: 'market', observedAt: '2026-11-12T12:00:00Z', priceObservedAt: '2026-11-14T11:00:00Z' } as ValuedItem;
   expect(attentionReason(item, { stale: false, source: 'debank' }, now)).toBe('Last DeBank sync 2 days ago');
-  expect(staleLabel(item, { stale: false, source: 'debank' }, now)).toBe('Sync outdated');
-  expect(staleLabel({ ...item, priceObservedAt: '2026-11-12T11:00:00Z' }, { stale: false, source: 'debank' }, now)).toBe('Price outdated');
+  expect(staleLabel(item, { stale: false, source: 'debank' })).toBe('Sync outdated');
+  expect(staleLabel({ ...item, staleSyncedAmount: false, priceObservedAt: '2026-11-12T11:00:00Z' }, { stale: false, source: 'debank' })).toBe('Price outdated');
 });
 
 it('uses one price per asset from saved snapshots, so the same token changes alike in every wallet', () => {
@@ -269,4 +272,35 @@ it('rolls only the digits that changed, aligned from the right', () => {
   expect(rollingParts('$999.99', '$1,000.01')).toEqual([{ text: '$' }, { text: '1', old: '' }, { text: ',' }, { text: '0', old: '9' }, { text: '0', old: '9' }, { text: '0', old: '9' }, { text: '.' }, { text: '0', old: '9' }, { text: '1', old: '9' }]);
   expect(rollingParts('$1,000.01', '$999.99')).toEqual([{ text: '$' }, { text: '9', old: '0' }, { text: '9', old: '0' }, { text: '9', old: '0' }, { text: '.' }, { text: '9', old: '0' }, { text: '9', old: '1' }]);
   expect(rollingParts('1.50 EUR', '1.50 EUR')).toEqual([{ text: '1.50 EUR' }]);
+});
+
+it('prices native balances only within verified, consistent on-chain intervals', () => {
+  const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+  const point = (time: number, quantity: string, source: 'manual' | 'blockscout' = 'blockscout') => ({ at: at(time), quantity, source, unitPriceUsd: null, valueUsd: null });
+  const holdings = [point(100, '0.5'), point(200, '1.0'), point(300, '2'), point(400, '0', 'manual'), point(500, '1')];
+  const position = { id: 'position', direction: 'asset' } as Position;
+  const instrument = { id: 'ETH', currency: 'USD', native: true, chainId: '1', quoteUnitFactor: '1' } as Instrument;
+  // A saved quantity contradicts the second interval. The manual entry and everything outside are observations only.
+  const snapshots = [{ timestamp: at(220), items: [{ positionId: 'position', name: 'ETH', currency: 'USD', assetType: 'crypto' as const, quantity: '9' }] }];
+  const prices: [number, string][] = [50, 100, 150, 200, 250, 350, 450, 550].map(time => [time, '35.1']);
+  const history = { snapshots, prices: { ETH: prices } };
+  expect(pricedChainIntervals(holdings, history, position, instrument)).toEqual([{ at: at(150), quantity: '0.5', unitPriceUsd: '35.1', valueUsd: '17.55' }]);
+  expect(pricedChainIntervals(holdings, history, position, { ...instrument, native: false })).toEqual([]);
+  expect(pricedChainIntervals(holdings, history, position, { ...instrument, currency: 'GBP' })).toEqual([]);
+});
+
+it('uses a restored Bitcoin instrument’s provider identity for import and its local ID for interval prices', () => {
+  const btc = newInstrument({ id: '00000000-0000-4000-8000-000000000123', name: 'Bitcoin', symbol: 'BTC', assetType: 'crypto',
+    provider: 'defillama', providerId: 'coingecko:bitcoin' });
+  const wallet = { id: 'wallet', kind: 'bitcoin', source: 'bitcoin', bitcoinXpub: 'test-watch-key' } as Account;
+  const position = newPosition({ id: 'holding', ownerId: 'owner', accountId: wallet.id, name: 'Bitcoin', assetType: 'crypto',
+    instrumentId: btc.id, source: 'bitcoin', observedAt: '2026-01-01T00:00:00.000Z' });
+  expect(supportsChainHistory(position, wallet, btc)).toBe(true);
+  expect(supportsChainHistory(position, { ...wallet, source: 'manual' }, btc)).toBe(false);
+  expect(supportsChainHistory({ ...position, source: 'manual' }, wallet, btc)).toBe(false);
+  expect(supportsChainHistory(position, wallet, { ...btc, providerId: 'coingecko:wrapped-bitcoin' })).toBe(false);
+  const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+  const balances = [100, 200].map(time => ({ at: at(time), quantity: '0.125', source: 'bitcoin' as const, unitPriceUsd: null, valueUsd: null }));
+  const history = { snapshots: [], prices: { [btc.id]: [[150, '80000'] as [number, string]] } };
+  expect(pricedChainIntervals(balances, history, position, btc)).toEqual([{ at: at(150), quantity: '0.125', unitPriceUsd: '80000', valueUsd: '10000' }]);
 });

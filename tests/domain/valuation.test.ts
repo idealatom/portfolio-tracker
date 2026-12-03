@@ -429,8 +429,10 @@ describe('DeBank wallets valued by their positions', () => {
   it('marks a holding stale when either its DeBank amount or its market price is old', () => {
     const later = '2026-10-10T00:10:00.000Z';
     const freshQuote = { ...quote, observedAt: later, fetchedAt: later };
-    expect(evaluatePortfolio(data({ quotes: [freshQuote] }), later).items.find(item => item.positionId === 'eth')?.stale).toBe(true);
-    expect(evaluatePortfolio(data({ quotes: [{ ...quote, stale: true }] }), now).items.find(item => item.positionId === 'eth')?.stale).toBe(true);
+    expect(evaluatePortfolio(data({ quotes: [freshQuote] }), later).items.find(item => item.positionId === 'eth')).toMatchObject({ stale: true, staleSyncedAmount: true });
+    const stalePrice = evaluatePortfolio(data({ quotes: [{ ...quote, stale: true }] }), now).items.find(item => item.positionId === 'eth');
+    expect(stalePrice?.stale).toBe(true);
+    expect(stalePrice?.staleSyncedAmount).toBeUndefined();
     expect(evaluatePortfolio(data(), now).items.find(item => item.positionId === 'eth')?.stale).toBe(false);
   });
 
