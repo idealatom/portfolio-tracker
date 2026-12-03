@@ -4,6 +4,7 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { evmHistoryNetwork, supportsChainHistory, type HoldingHistory, type HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
   import type { Account, Instrument, Position } from '#lib/domain/types.ts';
+  import TokenMovements from './TokenMovements.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
   import ExactNumber from './ExactNumber.svelte';
@@ -27,6 +28,15 @@
   let unit = $derived(instrument?.symbol || (position.assetType === 'cash' ? position.currency : ''));
   let usdCash = $derived(position.valuationMode === 'fx' && position.currency === 'USD');
   let firstPositive = $derived(points.find(point => Number(point.quantity) > 0));
+  let lastPeriod = $derived.by(() => {
+    let entered: string | undefined;
+    let completed: { entered: string; exited: string } | undefined;
+    for (const point of points) {
+      if (new Decimal(point.quantity).gt(0)) entered ??= point.at;
+      else if (entered) { completed = { entered, exited: point.at }; entered = undefined; }
+    }
+    return completed;
+  });
   let entries = $derived(points.slice(-limit).reverse());
   let network = $derived(bitcoin ? 'Bitcoin' : evmHistoryNetwork(instrument?.chainId ?? position.chainId)?.name ?? 'Ethereum');
   let sourceName = $derived({ manual: 'Entered by hand', blockscout: network, bitcoin: 'Bitcoin' });
@@ -107,6 +117,10 @@
       <h3 id="holding-heading">Holding history</h3>
       {#if firstPositive}<p>First recorded holding · {calendarDate(firstPositive.at)} ({relativeTime(firstPositive.at)})</p>
       {:else}<p>Record how much you held before tracking began.</p>{/if}
+      {#if lastPeriod}
+        {@const days = Math.floor((Date.parse(lastPeriod.exited) - Date.parse(lastPeriod.entered)) / 86_400_000)}
+        <p>Last recorded holding period · {calendarDate(lastPeriod.entered)} – {calendarDate(lastPeriod.exited)} · {days ? days + (days === 1 ? ' day' : ' days') : 'less than one day'}</p>
+      {/if}
     </div>
     {#if !form}<div class="history-actions">
       {#if chain}<button type="button" class="button secondary small" disabled={busy || !!operation || !loaded} onclick={() => openForm('chain')}><ActionIcon name="sync" />Import transactions</button>{/if}
@@ -130,6 +144,7 @@
         {#if preview.points.length}
           <p>{preview.points.length} dated {preview.points.length === 1 ? 'balance' : 'balances'} · {calendarDate(preview.points[0].at)} to {calendarDate(preview.points[preview.points.length - 1].at)}.
             {missingPrices ? `${missingPrices} without a historical USD price.` : 'Each balance has a historical USD price.'}</p>
+          <TokenMovements points={preview.points} {unit} positionId={position.id} />
           {@render balanceTable(preview.points.slice(-previewLimit).reverse(), 'Import preview', previewDeltas)}
           {#if preview.points.length > previewLimit}<button type="button" class="text-link" onclick={() => previewLimit += 30}>Show older preview entries ({preview.points.length - previewLimit})</button>{/if}
           <p>Apply to replace this asset’s imported history. Your hand-entered balances are kept.</p>
@@ -152,6 +167,7 @@
   {#if error}<div class="form-error" role="alert">{error}{#if !loaded}<button type="button" class="text-link" onclick={load}>Try again</button>{/if}</div>{/if}
   {#if message}<p class="history-result" role="status">{message}</p>{/if}
   {#if points.length}
+    <TokenMovements {points} {unit} positionId={position.id} onsave={updated => points = updated} />
     {@render balanceTable(entries, 'Dated balances', savedDeltas)}
     {#if points.length > limit}<button type="button" class="text-link show-more" onclick={() => limit += 30}>Show older balances ({points.length - limit})</button>{/if}
     <p class="history-note">Dated balances appear on this asset’s chart. Account and portfolio totals use their saved snapshots.</p>

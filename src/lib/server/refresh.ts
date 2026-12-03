@@ -6,6 +6,7 @@ import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-er
 import { refreshBinanceAccount, refreshBinancePrices } from './binance.ts';
 import { refreshBitcoinWallet } from './bitcoin.ts';
 import { NO_HISTORY, type Database } from './database.ts';
+import { syncWalletActivity } from './wallet-activity.ts';
 import { refreshDeBankWallet } from './debank.ts';
 import { sourceProblem, withBudget } from './http.ts';
 import { fetchCryptoHistory, fetchCryptoPrices, fetchFx } from './prices.ts';
@@ -139,15 +140,18 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const state = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
     if (fetched.crypto && (await storeWalletPrices(state, fetched.crypto, { bump: true }, rpc)).changed) changed = true;
     if (fetched.crypto || stocks.length) await backfillPrices(state, rpc, transport, deadline, errors);
+    let scanTransfers = false;
     const observations: Observation[] = [];
     const account = requested ?? accounts[walletIndex];
     if (!options.quotesOnly && !fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
       if (!options.accountId) cursor = (walletIndex + 1) * 2;
       const sync = isSynced(account) ? syncers[account.source] : undefined;
       const outcome = sync ? await sync(account, { state, rpc, config, transport, errors, lease, outsideSyncLimit, deadline, requested: !!options.accountId, manual: trigger === 'manual' }) : {};
+      scanTransfers = !!outcome.scanTransfers;
       if (!sync) errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
-      if (outcome.observation) {
-        observations.push(outcome.observation);
+      if (outcome.changed) changed = true;
+      if (outcome.observations?.length) {
+        observations.push(...outcome.observations);
         changed = true;
       }
       if (outcome.deferred) {
@@ -163,6 +167,11 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       const snapshot = createSnapshot(state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: options.dailyDue ? 'daily' : 'refresh', idempotencyKey: key, previous: state.snapshots.at(-1), detailed: Boolean(options.dailyDue) });
       if (!changed) snapshot.carryOnly = true;
       await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: state.version, p_idempotency_key: key, p_state: state, p_snapshot: snapshot, p_action: options.dailyDue ? 'daily' : 'refresh', p_observations: observations });
+    }
+    // The journal has its own retry cursor; an unavailable explorer must not prevent a balance commit.
+    if (account && scanTransfers && deadline > Date.now()) {
+      try { await syncWalletActivity(account,rpc,transport,deadline-Date.now()); }
+      catch { /* The next wallet sync retries a failed journal write. */ }
     }
     const status = deferred ? 'deferred' : errors.length ? 'partial' : 'success';
     await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: status, p_errors: described(errors), p_cursor: cursor });

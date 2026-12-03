@@ -1,3 +1,4 @@
+import type { TokenTransfer } from '../domain/types.ts';
 import { evmHistoryNetwork } from '../domain/holding-history.ts';
 import { Decimal } from '../domain/decimal.ts';
 import { RequestError } from '../shared/operations.ts';
@@ -7,7 +8,7 @@ const uint = /^(0|[1-9]\d{0,77})$/;
 const blockHash = /^0x[\da-f]{64}$/i;
 const invalid = () => new SourceError('blockscout_invalid_response');
 
-interface BalanceBlock { at: string; hash?: string; quantity?: string }
+interface BalanceBlock { at: string; hash?: string; quantity?: string; transfers?: TokenTransfer[] }
 
 /** Blockscout lists confirmed native balances and token transfer blocks; archive balanceOf supplies the actual ERC-20 balance at each block. */
 export async function fetchEthereumHoldingHistory(address: string, contract: string | null, transport: typeof fetch, chainId = '1') {
@@ -22,6 +23,7 @@ export async function fetchEthereumHoldingHistory(address: string, contract: str
   let url = endpoint;
   const blocks = new Map<string, BalanceBlock>();
   const cursors = new Set<string>();
+  const logs = new Map<string, string>();
   for (let page = 0; ; page++) {
     const body = jsonObject(await fetchJson(fetchImpl, url.href, { source: 'blockscout', maxBytes: 1_500_000 }), 'blockscout');
     if (!Array.isArray(body.items) || body.items.length > 50) throw invalid();
@@ -38,12 +40,35 @@ export async function fetchEthereumHoldingHistory(address: string, contract: str
         if (typeof tokenAddress !== 'string' || tokenAddress.toLowerCase() !== contract.toLowerCase() || token.type !== 'ERC-20'
           || !participants.includes(address.toLowerCase()) || typeof row.block_hash !== 'string' || !blockHash.test(row.block_hash)) throw invalid();
         block = { at, hash: row.block_hash };
+        if (row.transaction_hash !== undefined || row.log_index !== undefined || row.total !== undefined) {
+          const total = jsonObject(row.total, 'blockscout');
+          if (typeof row.transaction_hash !== 'string' || !blockHash.test(row.transaction_hash)
+            || typeof row.log_index !== 'number' || !Number.isSafeInteger(row.log_index) || row.log_index < 0
+            || typeof total.value !== 'string' || !uint.test(total.value)
+            || !participants.every(hash => /^0x[\da-f]{40}$/.test(hash))) throw invalid();
+          const [from, to] = participants;
+          const outgoing = from === address.toLowerCase();
+          const transfer: TokenTransfer = {
+            chainId, contractAddress: contract.toLowerCase(), transactionHash: row.transaction_hash.toLowerCase(), logIndex: row.log_index,
+            direction: from === to ? 'self' : outgoing ? 'sent' : 'received', counterparty: outgoing ? to : from,
+            quantity: total.value // Convert using decimals at the same block as balanceOf.
+          };
+          const key = transfer.transactionHash + ':' + transfer.logIndex;
+          const fingerprint = JSON.stringify([row.block_hash, at, transfer]);
+          if (logs.has(key)) {
+            if (logs.get(key) !== fingerprint) throw invalid();
+            continue;
+          }
+          logs.set(key, fingerprint);
+          block.transfers = [transfer];
+        }
       } else {
         if (typeof row.value !== 'string' || !uint.test(row.value) || !Number.isSafeInteger(row.block_number)) throw invalid();
         block = { at, quantity: new Decimal(row.value).div('1e18').toFixed() };
       }
       const previous = blocks.get(at);
       if (previous && (previous.hash !== block.hash || previous.quantity !== block.quantity)) throw invalid();
+      if (previous?.transfers) block.transfers = previous.transfers.concat(block.transfers ?? []);
       blocks.set(at, block);
     }
     if (body.next_page_params === null) break;
@@ -83,9 +108,11 @@ export async function fetchEthereumHoldingHistory(address: string, contract: str
         };
         const decimals = word(1);
         if (decimals > 77n) throw invalid();
-        block.quantity = new Decimal(word(0).toString()).div(new Decimal(10).pow(Number(decimals))).toFixed();
+        const scale = new Decimal(10).pow(Number(decimals));
+        block.quantity = new Decimal(word(0).toString()).div(scale).toFixed();
+        for (const transfer of block.transfers ?? []) transfer.quantity = new Decimal(transfer.quantity).div(scale).toFixed();
       }));
     }
   }
-  return ordered.map(({ at, quantity }) => ({ at, quantity: quantity! }));
+  return ordered.map(({ at, quantity, transfers }) => ({ at, quantity: quantity!, ...(transfers ? { transfers: transfers.sort((a,b) => a.logIndex - b.logIndex) } : {}) }));
 }

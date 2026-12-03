@@ -63,3 +63,16 @@ it('matches only nearby historical market quotes to the requested dates', async 
   });
   expect([...prices]).toEqual([[at,'3000']]);
 });
+
+it('keeps each transfer log with its counterparty and exact amount even when several logs share a transaction', async () => {
+  const received = { ...transfer(at,1), transaction_hash: hash(8), log_index: 4, total: { value: '345678901' } };
+  const sent = { ...received, from: { hash: address }, to: { hash: other }, log_index: 7, total: { value: '50000000' } };
+  const fetchHistory = (items: unknown[]) => fetchEthereumHoldingHistory(address, contract, async input =>
+    Response.json(String(input).includes('/addresses/') ? { items, next_page_params: null }
+      : [{ id: 0, result: hash(10) },{ id: 1, result: hash(8) }]));
+  expect(await fetchHistory([sent,received,sent])).toEqual([{ at, quantity: '0.0000001', transfers: [
+    { chainId:'1', contractAddress:contract, transactionHash:hash(8), logIndex:4, direction:'received', counterparty:other, quantity:'3.45678901' },
+    { chainId:'1', contractAddress:contract, transactionHash:hash(8), logIndex:7, direction:'sent', counterparty:other, quantity:'0.5' }
+  ] }]);
+  await expect(fetchHistory([sent,{ ...sent,total:{ value:'200' } }])).rejects.toThrow('blockscout_invalid_response');
+});

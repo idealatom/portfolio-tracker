@@ -197,23 +197,25 @@ function accountItem(account: Account) {
 const cryptoRemainder = (account: Account) => ({ ...accountItem(account), key: `unallocated:${account.id}`, assetType: 'crypto', category: 'crypto',
   assetClass: 'crypto', kind: 'unallocated', includedInTotal: true, includedInAllocation: true } as const);
 
-function walletRemainder(data: PortfolioData, account: Account, now: string): ValuedItem | null {
+function walletRemainder(data: PortfolioData, account: Account, adjustedTotal: string | null, now: string): ValuedItem | null {
   if (account.source !== 'debank') return null;
   const observation = data.observations.find(row => row.id === account.observationId);
   const base = { ...cryptoRemainder(account), observedAt: observation?.observedAt ?? null, priceObservedAt: account.totalObservedAt, priceKind: 'delayed', source: 'debank',
     stale: account.stale || debankObservationStale(observation, now) } as const;
   // Until the first sync the wallet's value is unknown, not zero.
-  if (account.totalValueUsd === null || !account.observationId) return { ...base, name: 'Not itemized', direction: 'asset', availability: 'unknown', valueUsd: null };
+  if (adjustedTotal === null || !account.observationId) return { ...base, name: 'Not itemized', direction: 'asset', availability: 'unknown', valueUsd: null };
   const itemized = data.positions.filter(position => position.accountId === account.id && position.source === 'debank' && !position.closed && position.observationId === account.observationId)
     .reduce((sum, position) => {
       const value = position.valuationMode === 'manual_total' ? position.manualTotalValue : position.sourceValueUsd ?? null;
       return value === null ? sum : sum.plus(position.direction === 'liability' ? new Decimal(value).negated() : value);
     }, new Decimal(0));
-  const remainder = new Decimal(account.totalValueUsd).minus(itemized);
+  const remainder = new Decimal(adjustedTotal).minus(itemized);
   const total = { valueUsd: account.totalValueUsd, roundingErrorUsd: observation?.roundingErrorUsd };
   const explained = reconciles(total, remainder.toFixed());
   // Within the rounding tolerance a negative remainder is display rounding, not a holding.
-  if (remainder.isZero() || (explained && remainder.isNegative())) return null;
+  if (remainder.isZero() || (explained && remainder.isNegative())) {
+    return account.unverifiedZeroAt ? { ...base, name: 'Unverified wallet balance', direction: 'asset', availability: 'unknown', valueUsd: null, stale: true } : null;
+  }
   return {
     ...base, name: explained ? 'Other tokens' : 'Not itemized', direction: remainder.isNegative() ? 'liability' : 'asset',
     availability: explained ? 'available' : 'unknown', valueUsd: remainder.toFixed(),
@@ -229,15 +231,30 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
   const pegUsd = (currency: string) => currency === 'USD' ? '1' : quotes.fx(currency)?.price ?? null;
   for (const account of data.accounts.filter(account => !account.archived)) {
     const accountItems: ValuedItem[] = [];
+    // Keep the ambiguous page from moving a proven outflow into "Not itemized".
+    // The adjustment expires with the original DeBank total. Its unitemized holdings keep their original value and age.
+    let adjustedTotal = account.totalValueUsd;
+    if (account.source === 'debank' && adjustedTotal !== null && account.observationId) {
+      for (const position of data.positions) {
+        if (position.accountId !== account.id || !position.observationId) continue;
+        const proof = observationsById.get(position.observationId);
+        const balance = position.closed ? proof?.onchainZero : proof?.onchainBalance;
+        if (proof?.positionId === position.id && proof.accountId === account.id && balance?.debankObservationId === account.observationId)
+          adjustedTotal = new Decimal(adjustedTotal).minus(balance.previousValueUsd).toFixed();
+      }
+    }
     for (const position of data.positions.filter(position => position.accountId === account.id && !position.closed)) {
       const instrument = (position.instrumentId === null ? undefined : instruments.get(position.instrumentId)) ?? position.privateInstrument;
       const evaluated = valuePosition(position, instrument, quotes, now);
       if (position.source === 'debank') {
         // The amount is as current as the last sync; a market price adds its own age.
-        const amountStale = position.stale || debankObservationStale(position.observationId === null ? undefined : observationsById.get(position.observationId), now);
+        const observation = position.observationId ? observationsById.get(position.observationId) : undefined;
+        const amountStale = observation?.onchainBalance
+          ? olderThan(observation.observedAt, now, 1)
+          : Boolean(account.unverifiedZeroAt) || position.stale || debankObservationStale(observation, now);
         if (amountStale) evaluated.staleSyncedAmount = true;
-        if (evaluated.source === 'market') evaluated.stale ||= amountStale;
-        else if (position.priceObservedAt === null) evaluated.stale = amountStale;
+        if (observation?.onchainBalance && evaluated.source === 'debank') evaluated.stale ||= olderThan(position.priceObservedAt, now, 1);
+        evaluated.stale ||= amountStale;
       }
       const { instrumentIdentity: identity, investment, ...values } = evaluated;
       const symbol = (position.privateInstrument ?? instrument)?.symbol;
@@ -257,7 +274,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         includedInAllocation: account.valuationMode === 'detailed' || (account.observationId !== null && position.observationId === account.observationId),
       });
     }
-    const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, now) : null;
+    const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, adjustedTotal, now) : null;
     if (remainder) accountItems.push(remainder);
     const pendingSync = account.source === 'bitcoin' ? 'Bitcoin'
       : account.totalObservedAt === null && account.source === 'binance' ? 'Binance'
@@ -271,7 +288,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       const assetClass = account.kind === 'evm' ? 'crypto' : 'other';
       const total: ValuedItem = {
         ...accountItem(account), key: `account:${account.id}`, name: account.name, assetType: assetClass, category: assetClass, assetClass,
-        kind: 'account_total', direction: 'asset', availability: 'unknown', valueUsd: account.totalValueUsd, includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
+        kind: 'account_total', direction: 'asset', availability: 'unknown', valueUsd: adjustedTotal, includedInTotal: true, includedInAllocation: false, observedAt: account.source === 'debank' ? observation?.observedAt ?? account.totalObservedAt : account.totalObservedAt, priceObservedAt: account.totalObservedAt,
         priceKind: account.source === 'manual' ? 'manual' : 'delayed', source: account.source,
         ...(observation?.precision ? { precision: observation.precision, roundingErrorUsd: observation.roundingErrorUsd } : {}),
         stale: account.stale || (account.source === 'debank' && account.totalObservedAt === null ? debankObservationStale(observation, now) : olderThan(account.totalObservedAt, now, account.source === 'manual' ? 7 : 1)),

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WalletReconciliation from './WalletReconciliation.svelte';
   import { hint } from './hint';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -214,7 +215,8 @@
         onsync={(account) => run(() => syncAccount(account))}
         onarchive={(account) => run(() => archiveAccount(account))}
         ondelete={(account) => deletingAccount = account} />{/snippet}
-      <AccountDetails row={currentAccountRow} data={portfolio.data} onrange={loadHistory} />
+      <WalletReconciliation data={portfolio.data} valuation={portfolio.valuation} accountId={account.id} onselect={showPosition} />
+      <AccountDetails row={currentAccountRow} data={portfolio.data} onrange={loadHistory} onaccount={showAccount} />
       <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} accountId={account.id}
         onconfirmall={canConfirmPositions ? () => confirmAccountPositions(account) : undefined} />
     </Modal>

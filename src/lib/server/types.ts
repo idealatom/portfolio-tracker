@@ -33,5 +33,5 @@ export interface SyncContext {
   deadline: number;
 }
 
-/** What a sync did: the observation it recorded, or that it was put off and whether the wallet keeps its turn. */
-export type SyncOutcome = { observation?: Observation; deferred?: { nextAvailableAt?: string; keepTurn: boolean } };
+/** What a sync did: the observations it recorded, or that it was put off and whether the wallet keeps its turn. */
+export type SyncOutcome = { scanTransfers?: boolean; observations?: Observation[]; changed?: boolean; deferred?: { nextAvailableAt?: string; keepTurn: boolean } };

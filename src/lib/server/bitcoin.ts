@@ -127,5 +127,5 @@ export async function refreshBitcoinWallet(account: Account, { state, rpc, trans
   else state.positions.push(position);
   state.observations.push(observation);
   Object.assign(current, { observationId: observation.id, totalObservedAt: now, detailComplete: true, stale: false, version: current.version + 1 });
-  return { observation };
+  return { observations: [observation] };
 }

@@ -78,7 +78,13 @@ Open a position in **Assets → Holding history**. **Add dated balance** records
 
 For a synced Bitcoin wallet or a direct native-coin or ERC-20 holding on Ethereum mainnet or Optimism, choose **Import transactions → Preview transactions**. Review the dates, quantities and price coverage, then choose **Apply history**. A new import replaces earlier on-chain entries for that position and keeps manual entries. The Bitcoin scan uses the configured Esplora explorer, confirmed transactions, and the same receive/change address discovery as a balance sync. EVM scans send the wallet address to the network's Blockscout explorer and use an archive RPC to check token balances at transfer blocks. The preview is limited to 1,000 dated entries. DeFi protocol positions and other networks accept dated manual balances. Historical USD prices use a quote near the observation time when available. An unpriced observation still records its quantity.
 
+For ERC-20 transfers, the asset history shows the amount, transaction and counterparty. Tracked addresses show their account names. Use **Add transfer note** to label an exchange deposit or link a related transaction on Ethereum or Optimism. The label is recorded as your own attribution.
+
 On **Overview**, select **Review** beside the portfolio total to see the affected positions. **Refresh prices & rates** checks market quotes and FX. A provider's **Sync** button checks that account's balances. For manually maintained positions, open the asset to edit the value or choose **Confirm unchanged** after checking it.
+
+**Wallet transfers** on Overview and each EVM account shows movements of tracked ERC-20 assets on Ethereum and Optimism. The wallet journal matches each asset by network and token contract. The scheduled wallet sync picks up recent transfers, starting with the last 30 days. A transfer between two tracked addresses appears once with both account names and the network. Transfer records are activity and do not add a second copy of the money to the balance.
+
+When DeBank reports an unconfirmed zero, the sync checks known direct holdings at a finalized block. It updates partial balances, closes empty positions and can reopen a position when tokens return. **Wallet balance checks** shows the remaining unverified values. A uniquely matched, finalized Unichain Bridge payout retires its claim automatically and keeps its receipt. For an ambiguous claim, open the position and use **Review withdrawal** to verify a specific payout.
 
 ## Entry price, exit commissions and availability
 

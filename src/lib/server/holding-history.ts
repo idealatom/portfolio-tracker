@@ -1,4 +1,4 @@
-import { supportsChainHistory, type HoldingHistory } from '../domain/holding-history.ts';
+import { isTransferNote, supportsChainHistory, type HoldingHistory } from '../domain/holding-history.ts';
 import { isDecimal, isIsoDate, isUuid } from '../domain/validation.ts';
 import { RequestError } from '../shared/operations.ts';
 import { fetchBitcoinHoldingHistory } from './bitcoin-history.ts';
@@ -25,6 +25,14 @@ export function holdingHistoryActions(rpc: Database, config: ServerConfig, trans
     if (!isUuid(input.positionId)) throw new RequestError('INVALID_REQUEST', 'Choose a position.');
     const scope = { p_owner_id: ownerId, p_position_id: input.positionId };
     if (input.action === 'holding_history') return rpc('get_holding_history', scope);
+    if (input.action === 'annotate_holding_transfer') {
+      if (!isIsoDate(input.at) || typeof input.hash !== 'string' || !/^0x[\da-f]{64}$/i.test(input.hash)
+        || !Number.isSafeInteger(input.logIndex) || Number(input.logIndex) < 0
+        || (input.note !== null && !isTransferNote(input.note)) || (input.previous !== null && !isTransferNote(input.previous)))
+        throw new RequestError('INVALID_REQUEST', 'Choose a saved transfer and enter a valid note.');
+      return rpc('annotate_holding_transfer', { ...scope, p_at: input.at, p_hash: input.hash.toLowerCase(),
+        p_log_index: input.logIndex, p_note: input.note, p_previous: input.previous });
+    }
     if (input.action === 'save_holding_history') {
       if (!isIsoDate(input.at) || Date.parse(input.at) > Date.now() || !isDecimal(input.quantity)
         || (input.unitPriceUsd != null && !isDecimal(input.unitPriceUsd))) throw new RequestError('INVALID_REQUEST', 'Use a past date and nonnegative decimal amounts.');

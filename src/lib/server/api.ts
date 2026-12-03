@@ -6,6 +6,8 @@ import { refreshProblemMessage } from '../shared/refresh-errors.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, READ_ONLY_TOKEN, type AgentAccess, type AgentBackend } from './agent-tools.ts';
 import { parseBinanceCredentials, verifyBinanceCredentials, withBinanceBackoff } from './binance.ts';
 import { NO_HISTORY, type Database } from './database.ts';
+import { verifyBridgeSettlement, applyBridgeSettlement } from './bridge-settlement.ts';
+import { walletActivityAction } from './wallet-activity.ts';
 import { holdingHistoryActions } from './holding-history.ts';
 import { randomHex, sha256Hex } from './hash.ts';
 import { readBoundedText, SourceError } from './http.ts';
@@ -305,8 +307,27 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       const reply = await appState(ownerId);
       return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
     } },
+    preview_bridge_settlement: { access: 'session', run: async (ownerId, input) => {
+      const { evidence, observedAt } = await verifyBridgeSettlement(await state(ownerId, NO_HISTORY), input.positionId, input.transactionHash, transport);
+      return { evidence, observedAt };
+    } },
+    settle_bridge_claim: { access: 'session', run: async (ownerId, input, caller) => {
+      await commitAction(input, ownerId, async current => {
+        const verified = await verifyBridgeSettlement(current, input.positionId, input.transactionHash, transport);
+        const now = new Date().toISOString();
+        const observation = applyBridgeSettlement(current, verified, now);
+        const key = input.idempotencyKey as string;
+        const snapshot = createSnapshot(current, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: 'manual', idempotencyKey: key, previous: current.snapshots.at(-1), detailed: true });
+        await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: current.version, p_idempotency_key: key,
+          p_state: { accounts: current.accounts, positions: current.positions }, p_snapshot: snapshot, p_action: 'settle_bridge_claim', p_observations: [observation] });
+      });
+      return updated(ownerId, caller);
+    } },
+    wallet_activity: { access:'session', run:(ownerId,input) => walletActivityAction(ownerId,input,rpc,transport) },
+    sync_wallet_activity: { access:'session', run:(ownerId,input) => walletActivityAction(ownerId,input,rpc,transport) },
     holding_history: { access: 'session', run: holdingHistory },
     save_holding_history: { access: 'session', run: holdingHistory },
+    annotate_holding_transfer: { access: 'session', run: holdingHistory },
     preview_holding_history: { access: 'session', run: holdingHistory },
     backfill_holding_history: { access: 'session', run: holdingHistory },
     position_history: { access: 'session', run: async (ownerId, input) => {

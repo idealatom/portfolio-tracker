@@ -151,6 +151,8 @@ function applyJurisdiction(args: Record<string, unknown>, record: { jurisdiction
 function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
   const account = data.accounts.find(row => row.id === position.accountId);
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
+  const balanceObservation = position.observationId
+    ? data.observations.find(row => row.id === position.observationId && row.positionId === position.id) : undefined;
   return compact({
     id: position.id, accountId: position.accountId, account: account?.name ?? null, name: position.name, type: positionType(position),
     direction: position.direction, quantity: amount(position.quantity), currency: position.currency, valuation: position.valuationMode,
@@ -163,16 +165,18 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
     withdrawalRestriction: position.withdrawalRestriction || null, priceReminder: position.priceReminder, websiteUrl: position.websiteUrl ?? null,
+    onchainBalance: balanceObservation?.onchainBalance, onchainZero: balanceObservation?.onchainZero, bridgeSettlement: balanceObservation?.bridgeSettlement,
     synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
 }
 
 function describeAccount(account: Account, data: PortfolioData, value: ValuationGroup | undefined) {
+  const sourceTotal = account.source === 'debank' ? data.observations.find(row => row.id === account.observationId)?.totalValueUsd : undefined;
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
   const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'romanson') && value?.missingCount;
   return compact({
     id: account.id, name: account.name, kind: account.kind, jurisdiction: account.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
-    sync: account.source,
+    sync: account.source, unverifiedZeroAt: account.unverifiedZeroAt,
     ...(isSynced(account) ? { lastSyncedAt: account.totalObservedAt } : {}),
     ...(possibleDuplicates.length ? { possibleDuplicates } : {}),
     valuation: account.valuationMode, valueUsd: account.archived || unknownValue ? null : money(value?.valueUsd ?? (account.source === 'bitcoin' ? null : '0')),
@@ -180,7 +184,7 @@ function describeAccount(account: Account, data: PortfolioData, value: Valuation
       bitcoinScanMode: account.bitcoinScanMode,
       bitcoinFormats: data.observations.find(row => row.id === account.observationId)?.bitcoinFormats
     } : {}),
-    ...(account.valuationMode === 'account_total' || account.source === 'debank' ? { reportedTotalUsd: money(account.totalValueUsd), reportedAt: account.totalObservedAt } : {}),
+    ...(account.valuationMode === 'account_total' || account.source === 'debank' ? { reportedTotalUsd: money(sourceTotal ?? account.totalValueUsd), reportedAt: account.totalObservedAt } : {}),
     openPositions: data.positions.filter(position => position.accountId === account.id && !position.closed).length,
     stale: account.stale, archived: account.archived, version: account.version
   });

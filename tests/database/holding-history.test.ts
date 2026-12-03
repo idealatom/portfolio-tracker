@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
+import { createSnapshot } from '../../src/lib/domain/history.ts';
+import { exportPortfolioJson, remapImport, validateImport } from '../../src/lib/domain/transfer.ts';
+import type { PortfolioData } from '../../src/lib/domain/types.ts';
 import { newPosition } from '../../src/lib/domain/records.ts';
 import { holdingHistoryActions } from '../../src/lib/server/holding-history.ts';
 import { cryptoInstrument } from '../../src/lib/server/prices.ts';
@@ -74,6 +77,35 @@ describe('dated holding observations', () => {
     const stored = await db.query<{price:string}>('select unit_price_usd::text as price from holding_history where at=$1 and position_id=$2',[date,positionId]);
     expect(stored.rows).toEqual([{price:'149'}]);
     expect((await read()).points[0]).toMatchObject({quantity:'2',unitPriceUsd:'149',valueUsd:'298'});
+  });
+
+  it('retains the owner attribution through rescans and backup, and removes evidence from a replaced block', async () => {
+    const rpc = realDatabase(db);
+    const when = '2023-03-04T00:00:00Z';
+    const row = { chainId:'1', contractAddress:'0x' + 'd'.repeat(40), transactionHash:'0x' + 'e'.repeat(64), logIndex:7,
+      direction:'sent' as const, counterparty:'0x' + 'a'.repeat(40), quantity:'0.5' };
+    const point = { at:when, quantity:'0', unitPriceUsd:null, valueUsd:'0', transfers:[row] };
+    const save = (points:unknown[]) => rpc<HoldingHistory>('store_holding_history',{...scope,p_source:'blockscout',p_points:points,
+      p_scan_start:new Date(Date.now()+2*86_400_000).toISOString()});
+    const note = { label:'Exchange deposit', relatedChainId:'10', relatedHash: '0x' + 'f'.repeat(64) };
+    const annotation = { ...scope, p_at:when, p_hash:row.transactionHash, p_log_index:7, p_note:note, p_previous:null };
+    await save([point]);
+    await expect(rpc('annotate_holding_transfer',{...annotation,p_owner_id:other})).rejects.toThrow('NOT_FOUND');
+    await rpc('annotate_holding_transfer',annotation);
+    await expect(rpc('annotate_holding_transfer',annotation)).rejects.toThrow('VERSION_CONFLICT');
+    expect((await save([point])).points.at(-1)?.transfers).toEqual([{ ...row,ownerNote:note }]);
+    const backup = await rpc<{holdingHistory:HoldingHistory['points']}>('get_backup_portfolio',{p_owner_id:owner});
+    expect(backup.holdingHistory.find(p => p.at.startsWith('2023-03'))?.transfers).toEqual([{...row,ownerNote:note}]);
+    const portable = JSON.parse(exportPortfolioJson(await rpc<PortfolioData>('get_backup_portfolio',{p_owner_id:owner}),owner));
+    const decoded = validateImport(portable);
+    expect(decoded.issues).toEqual([]);
+    const remapped = remapImport(decoded.data!, other, () => crypto.randomUUID());
+    remapped.snapshots.push(createSnapshot(remapped,{id:crypto.randomUUID(),ownerId:other,timestamp:new Date().toISOString(),reason:'import',idempotencyKey:'transfer-restore',detailed:true}));
+    await rpc('restore_portfolio',{p_owner_id:other,p_expected_version:0,p_idempotency_key:'transfer-restore',p_data:remapped});
+    expect((await rpc<HoldingHistory>('get_holding_history',{p_owner_id:other,p_position_id:remapped.positions[0].id})).points.at(-1)?.transfers)
+      .toEqual([{...row,ownerNote:note}]);
+    await save([{...point,transfers:[{...row,transactionHash:'0x'+'a'.repeat(64)}]}]);
+    expect((await read()).points.at(-1)?.transfers?.[0].ownerNote).toBeUndefined();
   });
 
   it('keeps captured signed values and unknown fee-adjusted values through later position edits and backup', async () => {

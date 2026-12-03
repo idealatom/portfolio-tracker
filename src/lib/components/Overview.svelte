@@ -1,4 +1,6 @@
 <script lang="ts">
+  import WalletActivity from './WalletActivity.svelte';
+  import WalletReconciliation from './WalletReconciliation.svelte';
   import { tick } from 'svelte';
   import ValuationReview from './ValuationReview.svelte';
   import type { AccountRow } from './account-rows';
@@ -78,6 +80,7 @@
     <h2>{activeAccounts.length ? 'Add your first asset' : 'Start with your first account'}</h2>
     <button class="button primary" onclick={activeAccounts.length ? onaddasset : onaddaccount}>{activeAccounts.length ? 'Add your first asset' : 'Add your first account'}</button>
   </section>
+  <WalletActivity {data} onaccount={onopenaccount} />
 {:else}
   <HistoryChart hero title={selectedScope.label} current={headline} category={scopeCategory} accountId={scopeAccount} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
     {#snippet scope()}<div class="chart-scope"><SearchSelect label="Chart scope" hideLabel sort={false} bind:value={chartScope} options={scopeOptions} /></div>{/snippet}
@@ -94,6 +97,9 @@
       </dl>
     {/snippet}
   </HistoryChart>
+
+  <WalletActivity {data} onaccount={onopenaccount} />
+  <WalletReconciliation {data} {valuation} {onselect} onaccount={onopenaccount} />
 
   {#if attention.length}
     <ValuationReview items={attention} {data} accounts={accountRows} bind:open={reviewOpen} busy={refreshDisabled} {onselect} onaccount={onopenaccount} {oneditaccount} {onrefresh} {onsync} {onconfirm} />

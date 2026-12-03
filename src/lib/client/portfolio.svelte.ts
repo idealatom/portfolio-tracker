@@ -4,7 +4,9 @@ import { evaluatePortfolio, mergeQuotes, type parsePositionCsv, type previewImpo
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
+import type { TokenTransfer, TransferNote } from '#lib/domain/types.ts';
 import type { HoldingHistory } from '#lib/domain/holding-history.ts';
+import type { WalletActivity, WalletActivityCursor } from '#lib/domain/wallet-activity.ts';
 import { clock } from './clock';
 import { applyNumberStyle } from './number-style.svelte.ts';
 import { toasts } from './toasts.svelte.ts';
@@ -250,12 +252,28 @@ export const portfolio = new class {
     return result;
   }
 
+  walletActivity(accountId?: string, before?: WalletActivityCursor): Promise<WalletActivity> {
+    return this.request('wallet_activity', { ...(accountId && { accountId }), ...(before && { before }) });
+  }
+
+  syncWalletActivity(accountId: string): Promise<WalletActivity> {
+    return this.request('sync_wallet_activity', { accountId });
+  }
+
+  previewBridgeSettlement(positionId: string, transactionHash: string): Promise<{ evidence: NonNullable<import('../domain/types.ts').Observation['bridgeSettlement']>; observedAt: string }> {
+    return this.request('preview_bridge_settlement', { positionId, transactionHash });
+  }
+
   loadHoldingHistory(positionId: string): Promise<HoldingHistory> {
     return this.request('holding_history', { positionId });
   }
 
   saveHoldingHistory(positionId: string, at: string, quantity: string, unitPriceUsd?: string): Promise<HoldingHistory> {
     return this.request('save_holding_history', { positionId, at, quantity, unitPriceUsd });
+  }
+
+  annotateTransfer(positionId: string, at: string, transfer: TokenTransfer, note: TransferNote | null): Promise<HoldingHistory> {
+    return this.request('annotate_holding_transfer', { positionId, at, hash: transfer.transactionHash, logIndex: transfer.logIndex, previous: transfer.ownerNote ?? null, note });
   }
 
   previewHoldingHistory(positionId: string): Promise<HoldingHistory & { previewId: string }> {

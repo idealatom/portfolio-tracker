@@ -1,3 +1,4 @@
+import { isTransferNote } from './holding-history.ts';
 import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
@@ -12,11 +13,19 @@ const assetTypes = ASSET_TYPES.join('|');
 const accountKinds = ACCOUNT_KINDS.join('|');
 const balanceSources = BALANCE_SOURCES.join('|');
 const precisionFields = { precision: '~rounded|exact|less_than', roundingErrorUsd: '~?decimal' };
+const balanceProofFields = {
+    chainId: '1|10', address: 'evmAddress', contractAddress: '?evmAddress', blockNumber: 'integer', blockHash: 'fingerprint',
+    previousQuantity: '?decimal', sourceQuantity: '~?decimal', previousValueUsd: 'decimal', debankObservationId: 'id'
+};
 const schemas: Record<string, Record<string, string>> = {
+  walletTransfers: { accountId:'id', walletAddress:'address', chainId:'1|10', txHash:'fingerprint', blockHash:'fingerprint',
+    blockNumber:'integer', logIndex:'integer', at:'date', tokenId:'address', from:'address', to:'address', symbol:'text',
+    rawQuantity:'unsignedInteger', quantity:'?decimal' },
+  tokenTransfers: { chainId: '1|10', contractAddress: 'address', transactionHash: 'fingerprint', logIndex: 'integer', direction: 'sent|received|self', counterparty: 'address', quantity: 'decimal' },
   holdingHistory: { positionId: 'id', at: 'date', source: 'manual|blockscout|bitcoin', quantity: 'decimal', unitPriceUsd: '?decimal', valueUsd: '~?signed' },
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
-    source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
+    source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', unverifiedZeroAt: '~date', observationId: '?id',
     bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', romansonLogin: '~id',
     detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', jurisdiction: '~text', websiteUrl: '~?url'
   },
@@ -61,6 +70,14 @@ const schemas: Record<string, Record<string, string>> = {
     ...precisionFields
   },
   settings: { timezone: 'timezone', timeFormat: '~12h|24h', numberFormat: `~${NUMBER_FORMATS.join('|')}`, currencyFormat: `~${CURRENCY_FORMATS.join('|')}`, observationStartedAt: '?date' },
+  bridgeSettlement: {
+    initiationTransactionHash: '~fingerprint',
+    transactionHash: 'fingerprint', withdrawalHash: 'fingerprint', blockNumber: 'integer', blockHash: 'fingerprint',
+    contractAddress: 'evmAddress', address: 'evmAddress', paidQuantity: 'decimal', previousQuantity: 'decimal',
+    previousValueUsd: 'decimal', debankObservationId: 'id'
+  },
+  onchainZero: balanceProofFields,
+  onchainBalance: { ...balanceProofFields, quantity: 'decimal' },
   breakdown: { supplyUsd: '?decimal', debtUsd: '?decimal', rewardsUsd: '?decimal' },
   groups: { key: 'id', label: 'text', valueUsd: 'signed', sharePercent: '?decimal', missingCount: 'integer', ...precisionFields }
 };
@@ -87,7 +104,10 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     else if (type === 'bitcoinFormats') valid = Array.isArray(current) && current.length <= BITCOIN_FORMATS.length && current.every(format => BITCOIN_FORMATS.includes(format));
     else if (type === 'integer') valid = Number.isSafeInteger(current) && Number(current) >= 0;
     else if (type === 'decimal' || type === 'signed') valid = isDecimal(current, type === 'signed');
+    else if (type === 'unsignedInteger') valid = typeof current === 'string' && /^(0|[1-9]\d{0,77})$/.test(current);
+    else if (type === 'address') valid = typeof current === 'string' && /^0x[\da-f]{40}$/i.test(current);
     else if (type === 'fingerprint') valid = typeof current === 'string' && /^0x[\da-f]{64}$/.test(current);
+    else if (type === 'evmAddress') valid = typeof current === 'string' && /^0x[\da-f]{40}$/i.test(current);
     else if (type === 'date') valid = isIsoDate(current);
     else if (type === 'day') valid = isIsoDay(current);
     else if (type === 'currency') valid = typeof current === 'string' && isCurrencyCode(current);
@@ -99,6 +119,24 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
       valid = type === 'text' || (type === 'id' ? current.trim().length > 0 : type.split('|').includes(current));
     }
     if (!valid) issues.push({ path: `${path}.${field}`, message: `Invalid ${field}.` });
+  }
+  if (schema === 'tokenTransfers' && source.ownerNote !== undefined) {
+    if (isTransferNote(source.ownerNote)) result.ownerNote = source.ownerNote;
+    else issues?.push({ path: path + '.ownerNote', message: 'Invalid owner note or related transaction.' });
+  }
+  if (schema === 'holdingHistory' && source.transfers !== undefined) {
+    if (source.source !== 'blockscout' || !Array.isArray(source.transfers) || source.transfers.length > 1000)
+      issues?.push({ path: path + '.transfers', message: 'Expected ERC-20 transfer records.' });
+    else result.transfers = source.transfers.map((transfer, index) => cleanRecord(transfer, 'tokenTransfers', path + '.transfers.' + index, issues));
+  }
+  if (schema === 'observations' && source.bridgeSettlement !== undefined) {
+    result.bridgeSettlement = cleanRecord(source.bridgeSettlement, 'bridgeSettlement', `${path}.bridgeSettlement`, issues);
+  }
+  if (schema === 'observations' && source.onchainBalance !== undefined) {
+    result.onchainBalance = cleanRecord(source.onchainBalance, 'onchainBalance', `${path}.onchainBalance`, issues);
+  }
+  if (schema === 'observations' && source.onchainZero !== undefined) {
+    result.onchainZero = cleanRecord(source.onchainZero, 'onchainZero', `${path}.onchainZero`, issues);
   }
   if (schema === 'positions') {
     if (source.privateInstrument !== undefined) result.privateInstrument = cleanRecord(source.privateInstrument, 'instruments', `${path}.privateInstrument`, issues);
@@ -138,6 +176,10 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
     }
     result[field] = source[field].map((row, index) => cleanRecord(row, field, `${field}.${index}`, issues));
   }
+  if (source.walletTransfers !== undefined) {
+    if (Array.isArray(source.walletTransfers)) result.walletTransfers = source.walletTransfers.map((row,i) => cleanRecord(row,'walletTransfers',`walletTransfers.${i}`,issues));
+    else issues.push({path:'walletTransfers',message:'Expected an array of wallet transfers.'});
+  }
   if (source.holdingHistory !== undefined) {
     if (Array.isArray(source.holdingHistory)) result.holdingHistory = source.holdingHistory.map((row, i) => cleanRecord(row, 'holdingHistory', `holdingHistory.${i}`, issues));
     else issues.push({ path: 'holdingHistory', message: 'Expected an array of dated balances.' });
@@ -154,8 +196,17 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       ids.add(row.id);
     });
   }
+  const walletIds = new Set(data.accounts.filter(row => row.kind === 'evm').map(row => row.id));
+  const journalKeys = new Set<string>();
+  for (const [i,row] of (data.walletTransfers ?? []).entries()) {
+    const key = [row.accountId,row.walletAddress,row.chainId,row.txHash,row.logIndex].join('/');
+    if (!walletIds.has(row.accountId) || (row.walletAddress !== row.from && row.walletAddress !== row.to) || journalKeys.has(key)
+      || row.symbol.length > 40 || Date.parse(row.at) > Date.now()) issues.push({path:`walletTransfers.${i}`,message:'Invalid or duplicate wallet transfer.'});
+    journalKeys.add(key);
+  }
   const positionIds = new Set(data.positions.map(row => row.id));
   const balanceKeys = new Set<string>();
+  const transferKeys = new Set<string>();
   for (const [index, point] of (data.holdingHistory ?? []).entries()) {
     const path = `holdingHistory.${index}`;
     if (point.valueUsd != null) {
@@ -163,6 +214,11 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       if ((!amount.isZero() && point.unitPriceUsd === null) || !new Decimal(point.valueUsd).abs().eq(amount.times(point.unitPriceUsd ?? 0))) {
         issues.push({ path, message: 'Historical value must agree with its saved quantity and USD price.' });
       }
+    }
+    for (const transfer of point.transfers ?? []) {
+      const transferKey = JSON.stringify([point.positionId, transfer.chainId, transfer.transactionHash, transfer.logIndex]);
+      if (transferKeys.has(transferKey)) issues.push({ path, message: 'Duplicate transfer log.' });
+      transferKeys.add(transferKey);
     }
     if (!positionIds.has(point.positionId)) issues.push({ path, message: 'Unknown historical position.' });
     const key = JSON.stringify([point.positionId, Date.parse(point.at), point.source]);
@@ -175,6 +231,18 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   });
   issues.push(...validatePortfolio(data));
   const observations = new Map(data.observations.map((row) => [row.id, row]));
+  for (const row of data.observations) {
+    const proof = row.bridgeSettlement ?? row.onchainZero ?? row.onchainBalance;
+    if (!proof) continue;
+    const reference = observations.get(proof.debankObservationId);
+    const account = data.accounts.find(account => account.id === row.accountId);
+    if ([row.bridgeSettlement, row.onchainBalance, row.onchainZero].filter(Boolean).length !== 1 || row.positionId === null || row.source !== 'debank'
+      || (row.onchainBalance ? !isDecimal(row.onchainBalance.quantity) || !new Decimal(row.onchainBalance.quantity).gt(0) : row.totalValueUsd !== '0')
+      || reference?.accountId !== row.accountId || reference.source !== 'debank' || reference.positionId !== null
+      || account?.address?.toLowerCase() !== proof.address.toLowerCase()) {
+      issues.push({ path: `observations.${row.id}.${row.bridgeSettlement ? 'bridgeSettlement' : row.onchainBalance ? 'onchainBalance' : 'onchainZero'}`, message: 'The on-chain check must identify its wallet, position and original DeBank total.' });
+    }
+  }
   for (const [field, rows] of Object.entries({ accounts: data.accounts, positions: data.positions })) {
     rows.forEach((row, index) => {
       const observation = row.observationId ? observations.get(row.observationId) : undefined;
@@ -226,6 +294,7 @@ export function exportPortfolioJson(data: PortfolioData, ownerId: string, export
   const observations = data.observations.filter((row) => row.ownerId === ownerId && accountIds.has(row.accountId) && (row.positionId === null || positionIds.has(row.positionId)));
   const scoped = {
     accounts, positions, snapshots, observations,
+    ...(data.walletTransfers?.length ? { walletTransfers:data.walletTransfers.filter(row => accountIds.has(row.accountId)) } : {}),
     ...(data.holdingHistory?.length ? { holdingHistory: data.holdingHistory.filter(row => positionIds.has(row.positionId)) } : {}),
     instruments: data.instruments.filter((row) => instrumentIds.has(row.id)),
     quotes: data.quotes.filter((row) => row.kind === 'fx' || instrumentIds.has(row.instrumentId))
@@ -270,10 +339,14 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
     row.version = 1;
     if (row.privateInstrument) row.privateInstrument.id = mapped(row.privateInstrument.id);
   });
+  result.walletTransfers?.forEach(row => { row.accountId = mapped(row.accountId); });
   result.holdingHistory?.forEach(row => { row.positionId = mapped(row.positionId); });
   result.observations.forEach((row) => {
     row.accountId = mapped(row.accountId);
     row.positionId = reference(row.positionId);
+    if (row.bridgeSettlement) row.bridgeSettlement.debankObservationId = mapped(row.bridgeSettlement.debankObservationId);
+    if (row.onchainBalance) row.onchainBalance.debankObservationId = mapped(row.onchainBalance.debankObservationId);
+    if (row.onchainZero) row.onchainZero.debankObservationId = mapped(row.onchainZero.debankObservationId);
   });
   const compositions = new Map([[evaluatePortfolio(data).compositionKey, evaluatePortfolio(result).compositionKey]]);
   result.snapshots.forEach((row) => {

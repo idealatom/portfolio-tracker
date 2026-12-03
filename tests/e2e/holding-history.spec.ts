@@ -113,3 +113,61 @@ test('previews on-chain history, cancels, and applies only the reviewed balances
   expect(applied).toBe(true);
   await expect(section.getByText('History updated · 2 on-chain balance entries.')).toBeVisible();
 });
+
+test('follows a token counterparty, annotates a related exchange leg and reopens the evidence', async ({ page }, testInfo) => {
+  const { data } = walletFixture();
+  const token = data.instruments[0], position = data.positions[0], plan = data.holdingHistory!;
+  Object.assign(token, { name: 'Wrapped Bitcoin', symbol: 'WBTC', native: false, contractAddress: '0x' + 'b'.repeat(40) });
+  position.name = token.name;
+  const leg = { chainId: '1', contractAddress: token.contractAddress!, transactionHash: '0x' + 'a'.repeat(64), logIndex: 4,
+    direction: 'sent' as const, counterparty: '0x' + 'c'.repeat(40), quantity: '0.5' };
+  plan[0].transfers = [{ ...leg, transactionHash: '0x' + 'f'.repeat(64), direction: 'received', quantity: '1' }];
+  Object.assign(plan[1], { quantity: '0.5', unitPriceUsd: '42000', transfers: [leg] });
+  await page.goto('/');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.goto('/assets');
+  const open = () => page.getByRole('button', { name: /^Wrapped Bitcoin/ }).filter({ visible: true }).first().click();
+  await open();
+  const section = page.getByRole('region', { name: 'Token transfers' });
+  await expect(section.getByText('Sent 0.5 WBTC')).toBeVisible();
+  const entry = section.getByRole('listitem').first();
+  await expect(entry.getByRole('link', { name: /Ethereum transaction/ })).toHaveAttribute('href','https://eth.blockscout.com/tx/' + leg.transactionHash);
+  await expect(entry.getByRole('link').first()).toHaveAttribute('href','https://eth.blockscout.com/address/' + leg.counterparty + '?tab=token_transfers');
+  await entry.getByRole('button', { name:'Add transfer note' }).click();
+  await entry.getByLabel('Transfer note', { exact:true }).fill('Exchange deposit · withdrawal to card account');
+  await entry.getByLabel('Related network').selectOption('10');
+  await entry.getByLabel('Related transaction').fill('0x' + 'd'.repeat(64));
+  await entry.getByRole('button', { name:'Save note' }).click();
+  await expect(entry.getByText('Owner note')).toBeVisible();
+  await page.reload(); await open();
+  await expect(entry.getByRole('link',{name:/Related Optimism transaction/})).toHaveAttribute('href','https://explorer.optimism.io/tx/0x' + 'd'.repeat(64));
+  await section.scrollIntoViewIfNeeded();
+  await section.screenshot({ path:testInfo.outputPath('token-evidence.png') });
+});
+
+test('shows an unresolved protocol balance beside a finalized direct wallet exit', async ({ page }, testInfo) => {
+  const { data } = walletFixture();
+  const account = data.accounts[0], position = data.positions[0];
+  account.source = 'debank'; account.unverifiedZeroAt = '2026-01-15T16:30:00Z';
+  account.totalValueUsd = '5000'; account.totalObservedAt = '2026-01-14T10:00:00Z';
+  Object.assign(position, { name:'Wrapped token', source:'debank', closed:true, quantity:'0' });
+  data.positions.push(newPosition({ id:'00000000-0000-4000-8000-000000000004', ownerId:account.ownerId, accountId:account.id,
+    name:'Locked deposit', protocol:'Example bridge', pool:'Claim pending', kind:'defi', assetType:'crypto', source:'debank',
+    observedAt:'2026-01-14T10:00:00Z', valuationMode:'manual_total', manualTotalValue:'5000', stale:true }));
+  data.observations.push({ id:'00000000-0000-4000-8000-000000000005',ownerId:account.ownerId, accountId:account.id,positionId:position.id,
+    observedAt:account.unverifiedZeroAt!,fetchedAt:account.unverifiedZeroAt!,source:'debank',sourceAge:null,parserVersion:'test',totalValueUsd:'0',detailComplete:true,
+    onchainZero:{chainId:'1',address:account.address!,contractAddress:null,blockNumber:7654321,blockHash:'0x'+'a'.repeat(64),
+      previousQuantity:'0.75',previousValueUsd:'1700',debankObservationId:'00000000-0000-4000-8000-000000000006'} });
+  await page.goto('/');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  const review = page.getByRole('region', {name:'Wallet balance checks'});
+  await expect(review.getByText('Awaiting verification')).toBeVisible();
+  await expect(review.getByText('In total')).toBeVisible();
+  await expect(review.getByText('Example bridge · Claim pending')).toBeVisible();
+  await expect(review.getByRole('link',{name:'Finalized block 7654321'})).toHaveAttribute('href',/block\/0x[a]{64}$/);
+  await review.scrollIntoViewIfNeeded();
+  await review.screenshot({path:testInfo.outputPath('balance-checks.png')});
+  await review.getByRole('button',{name:'Wrapped token'}).click();
+  await expect(page.getByRole('dialog').getByText('Closed position.',{exact:true})).toBeVisible();
+});
