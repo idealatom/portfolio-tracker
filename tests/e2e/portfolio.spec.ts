@@ -747,6 +747,14 @@ test('layer selection preserves net worth across periods and exposes instrument 
   for (const button of await buttons.all()) await button.click();
   await expect(page.locator('.layer-totals strong')).toHaveText('$0');
   await expect(page.locator('.chart-value')).toHaveText('$750');
+  const toggle = page.getByRole('switch', { name: 'Show layers' });
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(controls).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Portfolio change drivers' })).toHaveCount(0);
+  await expect(page.locator('.chart-value')).toHaveText('$750');
+  await toggle.check();
+  await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
   await page.getByRole('group', { name: 'History period' }).getByRole('button', { name: '7D', exact: true }).click();
   await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
   await controls.getByRole('button', { name: 'Cash & deposits' }).click();
@@ -757,7 +765,11 @@ test('layer selection preserves net worth across periods and exposes instrument 
     saved.state.positions[0].quantity = '800';
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
   });
+  await toggle.uncheck();
   await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await expect(controls).toHaveCount(0);
   await expect(page.locator('.chart-value')).toHaveText('$800');
+  await toggle.check();
   await expect(page.locator('.layer-totals strong')).toHaveText('$800');
 });

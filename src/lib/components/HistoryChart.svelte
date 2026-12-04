@@ -49,7 +49,15 @@
   let to = $state('');
   const layerColors: Record<Layer, string> = { crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2', cash: '--chart-3', other: '--chart-6' };
   let selected = $state<Layer[]>([...layers]);
-  let layered = $derived(hero && category === 'all' && !accountId);
+  const layersPreference = 'portfolio-overview-show-layers';
+  let showLayers = $state(true);
+  let canShowLayers = $derived(hero && category === 'all' && !accountId);
+  let layered = $derived(canShowLayers && showLayers);
+
+  function setShowLayers(enabled: boolean) {
+    showLayers = enabled;
+    localStorage.setItem(layersPreference, String(enabled));
+  }
   let report = $state<Attribution | null>(null);
   let reportError = $state('');
   let reportBusy = $state(false);
@@ -145,6 +153,7 @@
   });
 
   onMount(() => {
+    if (hero) showLayers = localStorage.getItem(layersPreference) !== 'false';
     let disposed = false;
     let observer: ResizeObserver;
     Promise.all([
@@ -274,6 +283,12 @@
     </div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
+  {#if canShowLayers}
+    <label class="layer-toggle">
+      <input type="checkbox" role="switch" checked={showLayers} onchange={event => setShowLayers(event.currentTarget.checked)} />
+      Show layers
+    </label>
+  {/if}
   {#if layered}
     <div class="layer-controls" role="group" aria-label="Portfolio layers">
       {#each layers as key}<button type="button" aria-pressed={selected.includes(key)} style={'--swatch:var(' + layerColors[key] + ')'}
@@ -289,6 +304,8 @@
 </section>
 
 <style>
+  .layer-toggle { display:inline-flex; flex-direction:row; align-items:center; width:fit-content; min-height:32px; gap:8px; color:var(--ink); font-size:13px; cursor:pointer; }
+  .layer-toggle input { width:16px; height:16px; min-height:16px; margin:0; accent-color:var(--accent); }
   .layer-controls,.layer-totals { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
   .layer-controls button { padding:5px 10px; border-radius:6px; background:var(--surface); border:1px solid var(--line); color:var(--muted); font:inherit; font-size:12px; cursor:pointer; }
   .layer-controls button[aria-pressed=true] { color:var(--ink); background:color-mix(in srgb,var(--swatch) 9%,var(--surface)); border-color:color-mix(in srgb,var(--swatch) 45%,var(--line)); }
