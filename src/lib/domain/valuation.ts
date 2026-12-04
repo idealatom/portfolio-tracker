@@ -248,7 +248,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
         kind: 'position', direction: position.direction,
         availability: isPositionLocked(position, now) ? 'locked' : 'available',
         chainId: position.chainId ?? position.privateInstrument?.chainId ?? instrument?.chainId ?? null,
-        protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
+        protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt, balanceSource: position.source,
         ...(values.source === 'debank' ? { precision: 'rounded' as const } : {}),
         includedInTotal: account.valuationMode === 'detailed',
         includedInAllocation: account.valuationMode === 'detailed' || (account.observationId !== null && position.observationId === account.observationId),

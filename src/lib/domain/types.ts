@@ -166,6 +166,7 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   priceObservedAt: string | null;
   priceKind: Quote['kind'] | 'manual' | 'missing';
   source: 'manual' | 'debank' | 'market';
+  balanceSource?: BalanceSource;
   /** Stale only because an exchange rate is out of date. */
   staleFxOnly?: boolean;
   stale: boolean;
@@ -203,6 +204,7 @@ export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
   items: ValuedItem[];
   observationFingerprint?: string;
   summaries?: { accounts: ValuationGroup[]; categories: ValuationGroup[] };
+  correction?: { label: string; effectiveAt: string; amountUsd: DecimalString };
 }
 
 export interface PortfolioSettings {

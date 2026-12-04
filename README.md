@@ -49,6 +49,7 @@ Database tests apply the real migrations, with the server's own migration runner
 - Cash in ISO currencies, deposits, listed stocks/ETFs, private pre-IPO and venture investments, crypto and DeFi; separate balance and price timestamps.
 - Decimal-string money and quantities, explicit liabilities, incomplete/stale valuation and mutually exclusive address totals/details.
 - Historical observations, composition changes, category/account views and value change without claiming ROI.
+- **Overview → Change breakdown** compares saved valuations and separates price and exchange-rate effects, manual values, balance changes and recorded corrections. Intervals with missing or stale evidence keep the unexplained amount under **Unattributed**. Correction notes show when the correction was recorded and when the affected period began. They are included in JSON backups.
 - Private manual instrument metadata including exchange, quote currency, chain and full checksum contract address.
 - Shared FX, conservative DeBank parsing, bounded background refresh, persisted quota/lease controls and failure retention.
 - One password for the instance, a session cookie per browser, and personal access tokens for AI agents.
