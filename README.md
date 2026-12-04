@@ -8,9 +8,9 @@ Source: https://github.com/idealatom/portfolio-tracker (private).
 
 ## Demo
 
-A 55-second walkthrough of the 90-day overview, asset filters, position details, and mobile views.
+A 55-second walkthrough of the 90-day overview, asset filters, position details, and mobile views, with English captions and narration by elevenlabs.io.
 
-https://github.com/user-attachments/assets/1c367bd9-c144-47c3-97c2-6bf7ad134009
+https://github.com/user-attachments/assets/1b5565ac-0f9f-4f39-ac0a-3ae3f0900438
 
 ## Screenshots
 
