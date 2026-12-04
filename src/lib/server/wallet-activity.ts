@@ -5,6 +5,7 @@ import { isIsoDate, isUuid } from '../domain/validation.ts';
 import type { WalletActivity, WalletActivityCursor, WalletTransferLog } from '../domain/wallet-activity.ts';
 import { RequestError } from '../shared/operations.ts';
 import type { Database } from './database.ts';
+import { legacyTransferPage } from './wallet-activity-legacy.ts';
 import { finalizedBlock } from './evm-rpc.ts';
 import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
 
@@ -12,6 +13,8 @@ const hash = /^0x[\da-f]{64}$/i, evmAddress = /^0x[\da-f]{40}$/i;
 const uint = /^(0|[1-9]\d{0,77})$/;
 const day = 86_400_000;
 const invalid = () => new SourceError('wallet_activity_invalid_response');
+const scanError = (cause: unknown) => cause instanceof SourceError && cause.code.includes('rate_limited')
+  ? 'Transfer source rate limit reached.' : 'Transfer source unavailable. Saved activity is retained.';
 type PageCursor = Record<string, number | string>;
 interface Checkpoint {
   version: number;
@@ -38,7 +41,7 @@ async function readPage(address: string, chainId: string, transport: typeof fetc
   const url = new URL(network.explorer + '/addresses/' + address + '/token-transfers');
   url.searchParams.set('type','ERC-20');
   for (const [key,value] of Object.entries(cursor ?? {})) url.searchParams.set(key,String(value));
-  const body = jsonObject(await fetchJson(transport,url.href,{source:'wallet_activity',maxBytes:1_500_000,timeoutMs:4_000,retries:1}),'wallet_activity');
+  const body = jsonObject(await fetchJson(transport,url.href,{source:'wallet_activity',maxBytes:1_500_000,timeoutMs:3_000,retries:0}),'wallet_activity');
   if (!Array.isArray(body.items) || body.items.length > 50) throw invalid();
   const next = pageCursor(body.next_page_params);
   if (next && (!body.items.length || Object.keys(next).every(k => cursor?.[k] === next[k]))) throw invalid();
@@ -83,17 +86,27 @@ async function collect(account: Account, chainId: string, rpc: Database, transpo
       }
     }
     async function read(cursor: PageCursor|null): Promise<PageCursor|null> {
-      const page = await readPage(address, chainId, transport, cursor);
+      const fallback = (page: number, endBlock: number) => legacyTransferPage(address, chainId, transport, endBlock, page, since);
+      const page = cursor?.legacyPage
+        ? await fallback(Number(cursor.legacyPage), Number(cursor.endBlock))
+        : await readPage(address, chainId, transport, cursor).catch(error => {
+          if (!(error instanceof SourceError) || error.code.endsWith('_rate_limited')) throw error;
+          return fallback(1, Math.min(head.blockNumber, Number(cursor?.block_number ?? head.blockNumber)));
+        });
       merge(page);
       return page.rows.some(row => row.at < since) ? null : page.next;
     }
     let next = await read(current.scan?.next ?? null);
-    if (next) next = await read(next);
+    let error: string | null = null;
+    if (next) {
+      try { next = await read(next); }
+      catch (cause) { error = scanError(cause); }
+    }
     await save({p_events:[...rows.values()],p_scan:next ? {since,through,next} : null,
-      p_complete:next ? current.completeThrough : through,p_error:null});
+      p_complete:next ? current.completeThrough : through,p_error:error});
   } catch (cause) {
     await save({p_events:[],p_scan:current.scan,p_complete:current.completeThrough,
-      p_error:cause instanceof SourceError && cause.code.includes('rate_limited') ? 'Transfer source rate limit reached.' : 'Transfer source unavailable. Saved activity is retained.'});
+      p_error:scanError(cause)});
   }
 }
 

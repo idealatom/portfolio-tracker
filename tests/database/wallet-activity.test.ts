@@ -24,6 +24,7 @@ const event = (block:number, from:string, to:string, idx:number, value:string, w
 });
 let db: PGlite, rpc: ReturnType<typeof createDatabase>;
 let offline = false;
+let pageLimited = true;
 const shared = event(90,first.address!,second.address!,2,'50000000');
 const receive = event(90,external,first.address!,1,'235',now-day,null);
 const pages:string[] = [];
@@ -41,6 +42,7 @@ const transport: typeof fetch = async (input,init) => {
   const index = Number(url.searchParams.get('index'));
   pages.push(index + '/' + active);
   if (!active) return Response.json({items:[shared],next_page_params:null});
+  if (index === 10 && pageLimited) return new Response('', { status: 429 });
   if (index === 10) return Response.json({items:[event(70,first.address!,external,0,'9')],next_page_params:{index:9,block_number:70}});
   if (index === 9) return Response.json({items:[event(65,first.address!,external,0,'10',now-31*day)],next_page_params:{index:8,block_number:65}});
   // Same symbol and value on an unrelated contract. A zero-value log is also common address poisoning.
@@ -64,18 +66,21 @@ describe('automatically discovered direct wallet transfers', () => {
       quantity:'0',assetType:'crypto',chainId:'1',privateInstrument:token,closed:true,valuationMode:'manual_total',manualTotalValue:'0'});
     await db.query('insert into positions(id,owner_id,account_id,version,data) values($1,$2,$3,1,$4)',[closed.id,owner,first.id,closed]);
     const partial = await read();
-    expect(partial.events).toHaveLength(2);
-    expect(partial.scans.find(s => s.chainId === '1')).toMatchObject({pending:true,completeThrough:null,error:null});
+    expect(partial.events).toHaveLength(1);
+    expect(partial.scans.find(s => s.chainId === '1')).toMatchObject({pending:true,completeThrough:null,error:'Transfer source rate limit reached.'});
     expect(partial.events[0].movements).toMatchObject([
       {logIndex:1,from:external,toAccountId:first.id,quantity:null,rawQuantity:'235'},
       {logIndex:2,fromAccountId:first.id,toAccountId:second.id,quantity:'0.5',tokenId:contract}]);
     // The receiving account can open the entire observed transaction before its own scan ever runs.
     expect((await read(second.id)).events).toEqual([partial.events[0]]);
     await syncWalletActivity(second,rpc,transport);
+    pageLimited = false;
     await syncWalletActivity(first,rpc,transport);
     expect(pages).toContain('9/true');
     expect(pages).not.toContain('8/true');
-    expect((await read()).events).toEqual(partial.events);
+    const complete = (await read()).events;
+    expect(complete).toHaveLength(2);
+    expect(complete[0]).toEqual(partial.events[0]);
     expect((await read(second.id)).events).toHaveLength(1);
     expect((await read(first.id)).scans.find(s => s.chainId === '1')).toMatchObject({pending:false,error:null});
     expect((await db.query<{data: typeof closed}>('select data from positions')).rows.map(r=>r.data)).toEqual([closed]);
@@ -85,7 +90,7 @@ describe('automatically discovered direct wallet transfers', () => {
     await syncWalletActivity(first,rpc,transport);
     const status = await read(first.id);
     expect(status.scans.every(s => !!s.error && !!s.completeThrough)).toBe(true);
-    expect(status.events).toEqual(partial.events);
+    expect(status.events).toEqual(complete);
     offline=false;
     await expect(read(crypto.randomUUID())).rejects.toThrow('NOT_FOUND');
     await expect(walletActivityAction(other,{action:'wallet_activity',accountId:first.id},rpc)).rejects.toThrow('NOT_FOUND');

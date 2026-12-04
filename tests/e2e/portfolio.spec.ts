@@ -414,10 +414,12 @@ test('keeps Overview actions compact, reports short history and opens the wallet
 
   const review = page.locator('.attention-panel');
   await expect(review.getByText('Needs review · 2')).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeHidden();
+  await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(chart.locator('canvas').first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('overview-727.png'), animations: 'disabled' });
+  await review.locator('summary').click();
+  await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeHidden();
   await chart.getByRole('button', { name: /Includes stale values · Review 2/ }).click();
   await expect(review.getByRole('button', { name: 'ETH', exact: true })).toBeVisible();
   await expect(review.getByRole('button', { name: 'UNI', exact: true })).toBeVisible();
