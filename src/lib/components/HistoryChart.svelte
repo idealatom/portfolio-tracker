@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LayerMovements from './LayerMovements.svelte';
+  import { historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, snapshotLayers, type Attribution, type Layer } from '#lib/domain/layers.ts';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { onMount, untrack, type Snippet } from 'svelte';
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
@@ -23,7 +26,7 @@
     /** Small heading above the headline value. */
     title?: string;
     /** Headline value; defaults to the latest point in the selected range. */
-    current?: { valueUsd: string | null } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
+    current?: { valueUsd: string | null; items?: ValuedItem[] } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
     /** Larger headline and chart for the overview. */
     hero?: boolean;
     /** Replaces the small heading, e.g. with a picker for what the chart shows. */
@@ -44,6 +47,20 @@
   let period = $state('30D');
   let from = $state('');
   let to = $state('');
+  const layerColors: Record<Layer, string> = { crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2', cash: '--chart-3', other: '--chart-6' };
+  let selected = $state<Layer[]>([...layers]);
+  const layersPreference = 'portfolio-overview-show-layers';
+  let showLayers = $state(true);
+  let canShowLayers = $derived(hero && category === 'all' && !accountId);
+  let layered = $derived(canShowLayers && showLayers);
+
+  function setShowLayers(enabled: boolean) {
+    showLayers = enabled;
+    localStorage.setItem(layersPreference, String(enabled));
+  }
+  let report = $state<Attribution | null>(null);
+  let reportError = $state('');
+  let reportBusy = $state(false);
   let historyLoading = $state(false);
   let historyError = $state('');
   let loadedSnapshots = $state<Snapshot[] | null>(null);
@@ -80,6 +97,8 @@
       return point;
     }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   });
+  let breakdown = $derived(new Map<Pick<Snapshot, 'timestamp'>, ReturnType<typeof snapshotLayers>>(
+    layered ? (loadedSnapshots ?? snapshots).map(point => [point, report?.recovered[point.id] ?? snapshotLayers(point)]) : []));
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
   /** The usual time between observations in the window: a window that opens between two of them has not started late. */
@@ -97,6 +116,10 @@
   let trend = $derived(change ? Math.sign(Number(change.changeUsd)) : 0);
   let headline = $derived(current ?? (last ? { valueUsd: last.unavailable ? null : last.valueUsd, precision: last.precision, roundingErrorUsd: last.roundingErrorUsd } : null));
   let hasPartial = $derived(points.some(point => point.quality === 'partial' && !point.unavailable));
+  // Refresh throttling can leave the latest saved observation behind the live headline.
+  let liveLayers = $derived(layered && current?.items ? layerValues(layerHoldings(current.items)) : undefined);
+  let historicalEnd = $derived(period === 'CUSTOM' && !!to);
+  let selectedLayers = $derived(!historicalEnd && liveLayers ? liveLayers : last && breakdown.get(last));
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
 
   $effect(() => {
@@ -113,7 +136,24 @@
     return () => { cancelled = true; };
   });
 
+  $effect(() => {
+    report = null;
+    reportError = '';
+    reportBusy = false;
+    if (!layered || invalidRange) return;
+    const start = range.start === null ? historyStartedAt ?? '1970-01-01T00:00:00Z' : new Date(range.start).toISOString();
+    const end = new Date(range.end).toISOString();
+    if (start > end) return;
+    let cancelled = false;
+    reportBusy = true;
+    untrack(() => portfolio.loadAttribution(start, end)).then(result => { if (!cancelled) report = result; })
+      .catch(() => { if (!cancelled) reportError = 'Could not load change drivers.'; })
+      .finally(() => { if (!cancelled) reportBusy = false; });
+    return () => { cancelled = true; };
+  });
+
   onMount(() => {
+    if (hero) showLayers = localStorage.getItem(layersPreference) !== 'false';
     let disposed = false;
     let observer: ResizeObserver;
     Promise.all([
@@ -147,21 +187,21 @@
     const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
     const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
     const surface = token('--surface', '#fff'), partial = token('--partial', '#b08a4a'), warning = token('--warning', '#986828');
-    const color = trend < 0 ? red : accent;
+    const color = layered ? ink : trend < 0 ? red : accent;
     // Render the selected window even when its first days have no observations.
     const min = invalidRange ? undefined : range.start ?? undefined;
     const max = invalidRange || period === 'ALL' || (period === 'CUSTOM' && !to) ? undefined : range.end;
     const span = (max ?? (last ? Date.parse(last.timestamp) : range.end)) - (min ?? (first ? Date.parse(first.timestamp) : range.end));
     const axisDate = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000 ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone } : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone } : { month: 'short', day: 'numeric', timeZone: settings.timezone });
-    const gap = 36 * 3_600_000;
-    const series = (include: (point: HistoryPoint) => boolean) => {
+    const gap = historyGapMs;
+    const series = (include: (point: HistoryPoint) => boolean, getValue = (point: HistoryPoint) => point.valueUsd) => {
       const hasValue = (point: HistoryPoint) => include(point) && !point.unavailable;
       return points.flatMap((point, index) => {
         const time = Date.parse(point.timestamp);
         const previous = points[index - 1];
         const connected = [previous, points[index + 1]].some(neighbor =>
           neighbor && hasValue(neighbor) && Math.abs(Date.parse(neighbor.timestamp) - time) <= gap);
-        const value: [string, number | null] = [point.timestamp, hasValue(point) ? Number(point.valueUsd) : null];
+        const value: [string, number | null] = [point.timestamp, hasValue(point) ? Number(getValue(point)) : null];
         // Keep isolated observations visible without drawing a line across gaps.
         const entry = { value, symbol: connected ? 'none' : 'circle' };
         return previous && time - Date.parse(previous.timestamp) > gap
@@ -183,6 +223,14 @@
           const timestamp = entries.find(entry => entry.value?.[1] != null)?.value?.[0] ?? entries[0]?.value?.[0];
           const point = points.find((item) => item.timestamp === timestamp);
           if (!point) return '';
+          if (layered) {
+            const values = breakdown.get(point);
+            const rows = selected.map(key => [layerNames[key], values?.[key] ?? null] as const);
+            const amounts = [...rows, ['Selected', selectedValue(values, selected)], ['Whole portfolio', point.valueUsd]] as const;
+            return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
+              '<div style="display:flex;justify-content:space-between;gap:18px"><span>' + label + '</span><b>' + (value === null ? 'Unavailable' : displayValue(value, point)) + '</b></div>').join('') +
+              (qualityNote(point) ? '<small>' + qualityNote(point) + '</small>' : '');
+          }
           const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
           const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
           return `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${muted}">${dateTime(point.timestamp, settings)}</div>`
@@ -192,11 +240,16 @@
         }
       },
       xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
-      yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
+      yAxis: { type: 'value', scale: !layered, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
       series: [
-        { name: 'Value', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
+        ...(layered ? layers.filter(key => selected.includes(key)).map(key => ({
+          name: layerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: true, symbolSize: 4, connectNulls: false,
+          itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.8 }, areaStyle: { opacity: 0.8 },
+          data: series(point => breakdown.get(point)?.[key] != null, point => breakdown.get(point)![key]!)
+        })) : []),
+        { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: layered ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
-          areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
+          areaStyle: layered ? undefined : { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
           data: series(point => point.quality !== 'partial') },
         ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
       ]
@@ -230,12 +283,37 @@
     </div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
+  {#if canShowLayers}
+    <label class="layer-toggle">
+      <input type="checkbox" role="switch" checked={showLayers} onchange={event => setShowLayers(event.currentTarget.checked)} />
+      Show layers
+    </label>
+  {/if}
+  {#if layered}
+    <div class="layer-controls" role="group" aria-label="Portfolio layers">
+      {#each layers as key}<button type="button" aria-pressed={selected.includes(key)} style={'--swatch:var(' + layerColors[key] + ')'}
+        onclick={() => selected = selected.includes(key) ? selected.filter(value => value !== key) : [...selected, key]}><i></i>{layerNames[key]}</button>{/each}
+    </div>
+    <div class="layer-totals"><span><i></i>Whole portfolio</span><span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{displayValue(selectedValue(selectedLayers, selected), historicalEnd ? last : current ?? last)}</strong></span></div>
+  {/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
+  {#if layered && points.some(point => layers.some(key => breakdown.get(point)?.[key] == null))}<small class="muted">Layer details are unavailable for some observations.</small>{/if}
   {@render footer?.()}
+  {#if layered}<LayerMovements {selected} {report} error={reportError} busy={reportBusy} />{/if}
 </section>
 
 <style>
+  .layer-toggle { display:inline-flex; flex-direction:row; align-items:center; width:fit-content; min-height:32px; gap:8px; color:var(--ink); font-size:13px; cursor:pointer; }
+  .layer-toggle input { width:16px; height:16px; min-height:16px; margin:0; accent-color:var(--accent); }
+  .layer-controls,.layer-totals { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+  .layer-controls button { padding:5px 10px; border-radius:6px; background:var(--surface); border:1px solid var(--line); color:var(--muted); font:inherit; font-size:12px; cursor:pointer; }
+  .layer-controls button[aria-pressed=true] { color:var(--ink); background:color-mix(in srgb,var(--swatch) 9%,var(--surface)); border-color:color-mix(in srgb,var(--swatch) 45%,var(--line)); }
+  .layer-controls i { display:inline-block; width:9px; height:9px; border-radius:2px; border:1px solid var(--swatch); margin-right:6px; }
+  .layer-controls [aria-pressed=true] i { background:var(--swatch); }
+  .layer-totals { margin:10px 0 0; font-size:12px; color:var(--muted); gap:16px; }
+  .layer-totals i { display:inline-block; vertical-align:middle; width:18px; height:2px; background:var(--ink); margin-right:6px; }
+  .layer-totals strong { color:var(--ink); font-variant-numeric:tabular-nums; }
   .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
   .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .chart-value { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }

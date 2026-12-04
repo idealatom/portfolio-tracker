@@ -733,3 +733,43 @@ test('agent access is not offered in the demo, which has no server', async ({ pa
   await expect(section.getByText('Not available in the demo: agents connect to a running server.', { exact: true })).toBeVisible();
   await expect(section.getByRole('button', { name: 'Create token' })).toHaveCount(0);
 });
+
+test('layer selection preserves net worth across periods and exposes instrument contributions', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Savings', '750');
+  await page.goto('/');
+  const controls = page.getByRole('group', { name: 'Portfolio layers' });
+  const buttons = controls.getByRole('button');
+  await expect(buttons).toHaveCount(5);
+  await expect(page.locator('.layer-totals strong')).toHaveText('$750');
+  await page.getByRole('button', { name: 'Expand Cash & deposits' }).click();
+  await expect(page.locator('.movement-panel .detail')).toContainText('USD');
+  for (const button of await buttons.all()) await button.click();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$0');
+  await expect(page.locator('.chart-value')).toHaveText('$750');
+  const toggle = page.getByRole('switch', { name: 'Show layers' });
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(controls).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Portfolio change drivers' })).toHaveCount(0);
+  await expect(page.locator('.chart-value')).toHaveText('$750');
+  await toggle.check();
+  await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
+  await page.getByRole('group', { name: 'History period' }).getByRole('button', { name: '7D', exact: true }).click();
+  await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
+  await controls.getByRole('button', { name: 'Cash & deposits' }).click();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$750');
+  // A price or balance refresh can update current value before the next history snapshot is saved.
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions[0].quantity = '800';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await toggle.uncheck();
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await expect(controls).toHaveCount(0);
+  await expect(page.locator('.chart-value')).toHaveText('$800');
+  await toggle.check();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$800');
+});

@@ -1,3 +1,5 @@
+import { attributeHistory, snapshotLayers } from '../../src/lib/domain/layers';
+import type { Snapshot } from '../../src/lib/domain/types';
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
 import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
@@ -437,5 +439,64 @@ describe('DeBank wallets valued by their positions', () => {
   it('counts a DeBank lock label as locked', () => {
     const valuation = evaluatePortfolio(data({ positions: [{ ...holding, kind: 'defi', protocol: 'Dolomite', pool: 'Locked', locked: true }] }), now);
     expect(groupValuation(valuation, 'availability')).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'locked', valueUsd: '1000' })]));
+  });
+});
+
+describe('portfolio layer history', () => {
+  const at = (data: PortfolioData, day: number, detailed = false) => createSnapshot(data, {
+    id: String(day), idempotencyKey: String(day), ownerId: 'u', reason: 'daily', timestamp: new Date(Date.parse(now) + day * 86400000).toISOString(), detailed
+  });
+  const cryptoState = () => {
+    const data = state([{ ...position, assetType: 'crypto', quantity: '1', manualUnitPrice: '100' }]);
+    data.instruments = [{ ...instrument, assetType: 'crypto', provider: 'coingecko', providerId: 'bitcoin' }];
+    return data;
+  };
+  it('reconciles adjacent price and quantity effects through a transfer and a later price move', () => {
+    const data = cryptoState();
+    const first = at(data, 0);
+    data.positions[0] = { ...data.positions[0], quantity: '2', manualUnitPrice: '110' };
+    const second = at(data, 1);
+    const group = (points: Snapshot[]) => attributeHistory(points).groups.find(row => row.layer === 'crypto')!;
+    expect(group([first, second])).toMatchObject({ price: '10', quantity: '110', change: '120', residual: '0' });
+    data.accounts.push({ ...account, id: 'second' });
+    data.positions = [{ ...data.positions[0], accountId: 'second', id: 'new-holding' }];
+    const third = at(data, 2);
+    expect(group([second, third])).toMatchObject({ change: '0', quantity: '0', residual: '0', instruments: [{ change: '0' }] });
+    data.positions[0].manualUnitPrice = '100';
+    expect(group([first, second, third, at(data, 3)])).toMatchObject({ price: '-10', quantity: '110', change: '100' });
+    data.positions = [];
+    expect(group([third, at(data, 3)])).toMatchObject({ quantity: '-220', residual: '0' });
+  });
+  it('tracks depegs by identity, values debt with its sign and keeps legacy ambiguity visible', () => {
+    const data = cryptoState();
+    data.instruments[0].providerId = 'usd-coin';
+    data.positions[0] = { ...data.positions[0], quantity: '10', direction: 'liability', manualUnitPrice: '1' };
+    const first = at(data, 0);
+    data.positions[0].manualUnitPrice = '0.8';
+    const second = at(data, 1, true);
+    expect(second.layers).toMatchObject({ stable: '-8', crypto: '0' });
+    expect(attributeHistory([first, second]).groups.find(row => row.layer === 'stable')).toMatchObject({ price: '2', quantity: '0' });
+    delete first.layers; delete first.layerHoldings;
+    delete second.layers; delete second.layerHoldings;
+    expect(snapshotLayers(first)).toMatchObject({ crypto: null, stable: null, cash: '0' });
+    expect(attributeHistory([first, second]).recovered[second.id].stable).toBe('-8');
+    expect(attributeHistory([first, second]).groups.find(row => row.layer === 'stable')?.available).toBe(false);
+  });
+  it('includes FX and separates manual revaluations and fees into the residual', () => {
+    const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },
+      { ...position, id: 'private', assetType: 'private', valuationMode: 'manual_total', manualTotalValue: '100', instrumentId: null }]);
+    data.quotes = [fx('EUR', '1')];
+    const first = at(data, 0);
+    data.quotes = [fx('EUR', '1.5')];
+    data.positions[0].entryPrice = '10'; data.positions[0].feePercent = '10';
+    data.positions[1].manualTotalValue = '120';
+    const groups = attributeHistory([first, at(data, 1)]).groups;
+    expect(groups.find(row => row.layer === 'equity')).toMatchObject({ change: '7', price: '10', residual: '-3' });
+    expect(groups.find(row => row.layer === 'other')).toMatchObject({ change: '20', price: '0', residual: '20' });
+  });
+  it('reconciles itemized positions and the unallocated remainder of a total-valued account once', () => {
+    const data = state([{ ...position, quantity: '1', manualUnitPrice: '80', observationId: 'current' }]);
+    data.accounts[0] = { ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', observationId: 'current' };
+    expect(at(data, 0).layers).toMatchObject({ equity: '80', crypto: '20' });
   });
 });
