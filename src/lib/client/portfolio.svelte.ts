@@ -218,6 +218,10 @@ export const portfolio = new class {
     }
   }
 
+  async loadAttribution(from: string, to: string): Promise<import('#lib/domain/layers.ts').Attribution> {
+    return this.request('portfolio_attribution', { from, to });
+  }
+
   async loadHistory(from?: string, to?: string, details = false): Promise<Snapshot[]> {
     if (!this.signedIn) return [];
     // The first chart takes the range read on start when it asks for about the same one; a range that starts a little

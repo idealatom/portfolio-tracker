@@ -1,6 +1,7 @@
 import { createSnapshot, DEBANK_SYNC_LIMIT, exportPortfolioJson, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '#lib/domain/index.ts';
 import type { PortfolioData } from '#lib/domain/types.ts';
 import { applyMutation } from '#lib/shared/operations.ts';
+import { attributeHistory } from '#lib/domain/layers.ts';
 
 /** Where the demo keeps its portfolio: this browser tab's session storage. */
 const STORAGE_KEY = 'portfolio-demo';
@@ -49,6 +50,7 @@ export function demoServer() {
       case 'stock_quote': return instrumentQuote(String(payload.symbol));
       case 'export_json': return { backup: exportPortfolioJson(state, DEMO_OWNER) };
       case 'export_csv': return { csv: positionsToCsv(state) };
+      case 'portfolio_attribution': return attributeHistory(state.snapshots.filter(point => point.timestamp >= String(payload.from) && point.timestamp <= String(payload.to)));
       case 'preview_csv': return { preview: parsePositionCsv(String(payload.csv), state, payload.timezone as string | undefined) };
       case 'preview_import': return { preview: { ...previewImport(payload.backup), canRestore: !state.accounts.length && !state.positions.length && !state.snapshots.length } };
       case 'import_json': {
