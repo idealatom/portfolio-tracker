@@ -6,6 +6,32 @@ It tracks confirmed balances and observations. Per-position ROI is shown when an
 
 Source: https://github.com/idealatom/portfolio-tracker (private).
 
+## Demo
+
+A 55-second walkthrough of the 90-day overview, asset filters, position details, and mobile views, with English captions and narration by elevenlabs.io.
+
+https://github.com/user-attachments/assets/1b5565ac-0f9f-4f39-ac0a-3ae3f0900438
+
+## Screenshots
+
+The screenshots show a sample portfolio with fictional holdings and balances.
+
+![Portfolio overview with a 90-day net worth chart, asset allocation, and jurisdictions](docs/screenshots/overview.png)
+
+<details>
+<summary>Assets, position details, and mobile views</summary>
+
+![Assets table with logos, filters, valuation history, and ROI](docs/screenshots/assets.png)
+
+![Private investment details with an unlock date, exit commissions, and net proceeds](docs/screenshots/position.png)
+
+<p>
+  <img src="docs/screenshots/mobile-overview.png" alt="Mobile overview with a net worth chart and balances" width="300">
+  <img src="docs/screenshots/mobile-assets.png" alt="Mobile assets list with logos, prices, and valuations" width="300">
+</p>
+
+</details>
+
 ## Run locally
 
 Use Node 22.17 or newer.
