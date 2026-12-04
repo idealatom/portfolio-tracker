@@ -751,4 +751,13 @@ test('layer selection preserves net worth across periods and exposes instrument 
   await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
   await controls.getByRole('button', { name: 'Cash & deposits' }).click();
   await expect(page.locator('.layer-totals strong')).toHaveText('$750');
+  // A price or balance refresh can update current value before the next history snapshot is saved.
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions[0].quantity = '800';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(page.locator('.chart-value')).toHaveText('$800');
+  await expect(page.locator('.layer-totals strong')).toHaveText('$800');
 });

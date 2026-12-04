@@ -1,6 +1,6 @@
 <script lang="ts">
   import LayerMovements from './LayerMovements.svelte';
-  import { historyGapMs, layerNames, layers, selectedValue, snapshotLayers, type Attribution, type Layer } from '#lib/domain/layers.ts';
+  import { historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, snapshotLayers, type Attribution, type Layer } from '#lib/domain/layers.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { onMount, untrack, type Snippet } from 'svelte';
   import type { ECharts } from 'echarts';
@@ -26,7 +26,7 @@
     /** Small heading above the headline value. */
     title?: string;
     /** Headline value; defaults to the latest point in the selected range. */
-    current?: { valueUsd: string | null } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
+    current?: { valueUsd: string | null; items?: ValuedItem[] } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
     /** Larger headline and chart for the overview. */
     hero?: boolean;
     /** Replaces the small heading, e.g. with a picker for what the chart shows. */
@@ -108,6 +108,10 @@
   let trend = $derived(change ? Math.sign(Number(change.changeUsd)) : 0);
   let headline = $derived(current ?? (last ? { valueUsd: last.unavailable ? null : last.valueUsd, precision: last.precision, roundingErrorUsd: last.roundingErrorUsd } : null));
   let hasPartial = $derived(points.some(point => point.quality === 'partial' && !point.unavailable));
+  // Refresh throttling can leave the latest saved observation behind the live headline.
+  let liveLayers = $derived(layered && current?.items ? layerValues(layerHoldings(current.items)) : undefined);
+  let historicalEnd = $derived(period === 'CUSTOM' && !!to);
+  let selectedLayers = $derived(!historicalEnd && liveLayers ? liveLayers : last && breakdown.get(last));
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
 
   $effect(() => {
@@ -275,11 +279,11 @@
       {#each layers as key}<button type="button" aria-pressed={selected.includes(key)} style={'--swatch:var(' + layerColors[key] + ')'}
         onclick={() => selected = selected.includes(key) ? selected.filter(value => value !== key) : [...selected, key]}><i></i>{layerNames[key]}</button>{/each}
     </div>
-    <div class="layer-totals"><span><i></i>Whole portfolio</span><span>Selected <strong>{displayValue(selectedValue(last && breakdown.get(last), selected), last)}</strong></span></div>
+    <div class="layer-totals"><span><i></i>Whole portfolio</span><span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{displayValue(selectedValue(selectedLayers, selected), historicalEnd ? last : current ?? last)}</strong></span></div>
   {/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
-  {#if layered && points.some(point => layers.some(key => breakdown.get(point)?.[key] == null))}<small class="muted">Some observations have no breakdown for every layer.</small>{/if}
+  {#if layered && points.some(point => layers.some(key => breakdown.get(point)?.[key] == null))}<small class="muted">Layer details are unavailable for some observations.</small>{/if}
   {@render footer?.()}
   {#if layered}<LayerMovements {selected} {report} error={reportError} busy={reportBusy} />{/if}
 </section>
