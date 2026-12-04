@@ -91,10 +91,10 @@ describe('reconciliation after an ambiguous DeBank zero', () => {
     const { state, account, direct, bridge, native, usdt } = portfolio();
     const { writes, methods, result } = await sync(state);
     expect(methods.filter(method => method === 'eth_call' || method === 'eth_getBalance')).toEqual(['eth_call', 'eth_getBalance']);
-    expect(result).toMatchObject({ status: 'partial', errors: [{ code: 'onchain_zero_confirmed' }] });
+    expect(result).toMatchObject({ status: 'partial', errors: [{ code: 'onchain_balances_confirmed' }] });
     expect(writes[0]).toHaveLength(2);
     expect(writes[0][0]).toMatchObject({ positionId: direct.id, observedAt: new Date(finalized * 1000).toISOString(), totalValueUsd: '0',
-      onchainZero: { debankObservationId: account.observationId, previousQuantity: '1.25', previousValueUsd: '60000', chainId: '1', blockHash, blockNumber: 1234, contractAddress: token } });
+      onchainBalance: { quantity: '0', debankObservationId: account.observationId, previousQuantity: '1.25', previousValueUsd: '60000', chainId: '1', blockHash, blockNumber: 1234, contractAddress: token } });
     for (const position of [direct, native]) {
       expect(state.positions.find(row => row.id === position.id)).toMatchObject({ closed: true, quantity: '0', version: 2 });
     }
@@ -113,7 +113,7 @@ describe('reconciliation after an ambiguous DeBank zero', () => {
     expect((await sync(state, { confirmed: true })).result.status).toBe('complete');
     expect(state.accounts[0].unverifiedZeroAt).toBeUndefined();
     expect(evaluatePortfolio(state).valueUsd).toBe('31000');
-    expect(state.observations.filter(row => row.onchainZero)).toHaveLength(2);
+    expect(state.observations.filter(row => row.onchainBalance?.quantity === '0')).toHaveLength(2);
   });
 
   it.each([{ tokenResult: '0x', nativeResult: '0x' }, { tokenResult: '0x' + '0'.repeat(63) + '1', nativeResult: '0x' },

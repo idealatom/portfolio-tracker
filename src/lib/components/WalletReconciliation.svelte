@@ -2,32 +2,29 @@
   import type { Account, PortfolioData, PortfolioValuation, Position } from '#lib/domain/types.ts';
   import { evmHistoryNetwork } from '#lib/domain/holding-history.ts';
   import { dateTime, formatMoney, formatQuantity } from './display';
-  let { data, valuation, accountId, positionId, onselect, onaccount }: {
+  let { data, valuation, accountId, positionId, onselect, onaccount, showPending = true }: {
     data: PortfolioData; valuation: PortfolioValuation; accountId?: string; positionId?: string;
-    onselect?: (position: Position) => void; onaccount?: (account: Account) => void;
+    showPending?: boolean; onselect?: (position: Position) => void; onaccount?: (account: Account) => void;
   } = $props();
   let positions = $derived(new Map(data.positions.map(p => [p.id,p])));
   let values = $derived(new Map(valuation.items.map(item => [item.positionId,item])));
   let observations = $derived(new Map(data.observations.map(row => [row.id, row])));
   let confirmed = $derived(data.positions.flatMap(position => {
-    if (position.closed || (accountId && position.accountId !== accountId) || (positionId && position.id !== positionId)) return [];
+    if ((accountId && position.accountId !== accountId) || (positionId && position.id !== positionId)) return [];
     const observed = position.observationId && observations.get(position.observationId);
     return observed && observed.onchainBalance ? [{ position, observed, proof: observed.onchainBalance }] : [];
   }).sort((a,b) => Date.parse(b.observed.observedAt) - Date.parse(a.observed.observedAt)));
   let balanceLimit = $state(3);
-  let pending = $derived(data.accounts.filter(a => !!a.unverifiedZeroAt && !a.archived && (!accountId || a.id === accountId)).map(account => ({
+  let pending = $derived(showPending ? data.accounts.filter(a => !!a.unverifiedZeroAt && !a.archived && (!accountId || a.id === accountId)).map(account => ({
     account,
     remaining: !positionId ? valuation.items.find(item => item.accountId === account.id && item.includedInTotal && item.positionId === null && item.valueUsd !== null && Number(item.valueUsd) !== 0) : undefined,
     positions: data.positions.filter(p => p.accountId === account.id && !p.closed && p.source === 'debank' && !observations.get(p.observationId ?? '')?.onchainBalance && (!positionId || p.id === positionId))
-  })).filter(group => group.positions.length || group.remaining));
-  let exits = $derived(data.observations.filter(o => o.onchainZero && (!accountId || accountId === o.accountId) && (!positionId || positionId === o.positionId))
+  })).filter(group => group.positions.length || group.remaining) : []);
+  let claims = $derived(data.observations.filter(o => o.bridgeSettlement && (!accountId || accountId === o.accountId) && (!positionId || positionId === o.positionId))
     .sort((a,b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)));
-  let claims = $derived(positionId ? [] : data.observations.filter(o => o.bridgeSettlement && (!accountId || accountId === o.accountId))
-    .sort((a,b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)));
-  let limit = $state(3);
   let claimLimit = $state(3);
 </script>
-{#if pending.length || exits.length || claims.length || confirmed.length}
+{#if pending.length || claims.length || confirmed.length}
   <section aria-label="Wallet balance checks" class="checks">
     <h3>Wallet balance checks</h3>
     {#each pending as { account, positions: unresolved, remaining }}
@@ -56,21 +53,6 @@
           </div><strong>{formatQuantity(proof.quantity)}<small>{proof.previousQuantity !== null && proof.previousQuantity !== proof.quantity ? 'Previously ' + formatQuantity(proof.previousQuantity) : 'Confirmed amount'}</small></strong></div>
         {/each}
         {#if confirmed.length > balanceLimit}<button class="text-link" onclick={() => balanceLimit += 20}>Show more balances</button>{/if}
-      </div>
-    {/if}
-    {#if exits.length}
-      <div class="group"><strong>Confirmed zero balances</strong>
-        {#each exits.slice(0,limit) as observation (observation.id)}
-          {@const proof = observation.onchainZero!}
-          {@const network = evmHistoryNetwork(proof.chainId)}
-          {@const position = positions.get(observation.positionId!)}
-          <div class="row"><div>
-            {#if position && onselect}<button class="text-link" onclick={() => onselect?.(position)}>{position.name}</button>{:else}{position?.name ?? 'Wallet holding'}{/if}
-            <small>{dateTime(observation.observedAt,data.settings)} · {network?.name} RPC</small>
-            {#if network}<a class="text-link" href={new URL('/block/' + proof.blockHash,network.explorer).href} target="_blank" rel="noopener noreferrer">Finalized block {proof.blockNumber} ↗</a>{/if}
-          </div><strong>{proof.previousQuantity !== null ? formatQuantity(proof.previousQuantity) + ' → ' : ''}0<small>Previously {formatMoney(proof.previousValueUsd)}</small></strong></div>
-        {/each}
-        {#if exits.length > limit}<button class="text-link" onclick={() => limit += 20}>Show earlier checks ({exits.length - limit})</button>{/if}
       </div>
     {/if}
     {#if claims.length}

@@ -106,22 +106,40 @@ revoke all on wallet_transfer_logs,wallet_transfer_scans from public;
 revoke all on function public.get_wallet_scan(uuid,uuid,text,text), public.store_wallet_scan(uuid,uuid,text,text,integer,jsonb,jsonb,timestamptz,text),
   public.get_wallet_activity(uuid,uuid,jsonb) from public;
 
--- Preserve previously observed logs on portable restore. The next sync rebuilds disposable explorer cursors.
-alter function public.get_backup_portfolio(uuid) rename to get_backup_with_holdings;
-create function public.get_backup_portfolio(p_owner_id uuid) returns jsonb language sql stable set search_path=public,pg_temp as $$
-  select get_backup_with_holdings(p_owner_id) || jsonb_build_object('walletTransfers',coalesce((
-    select jsonb_agg(l.entry || jsonb_build_object('accountId',l.account_id,'walletAddress',l.wallet_address)
-      order by l.account_id,l.at,l.chain_id,l.tx_hash,l.log_index)
-    from wallet_transfer_logs l join accounts a on a.id=l.account_id where a.owner_id=p_owner_id
-  ),'[]'::jsonb));
+-- Read positions and their dated balances at the same database snapshot. Large immutable
+-- snapshot items are still loaded separately, in batches by the captured snapshot IDs.
+create function public.get_backup_portfolio(p_owner_id uuid) returns jsonb
+language sql stable set search_path = public,pg_temp as $$
+  select get_portfolio(p_owner_id, null, null, false) || jsonb_build_object('holdingHistory',
+    coalesce((select jsonb_agg(jsonb_build_object(
+      'positionId', h.position_id, 'at', h.at, 'source', h.source,
+      'quantity', h.quantity::text, 'unitPriceUsd', h.unit_price_usd::text, 'valueUsd', h.value_usd::text
+    ) order by h.position_id, h.at, h.source)
+    from holding_history h join positions p on p.id = h.position_id
+    where p.owner_id = p_owner_id), '[]'::jsonb), 'walletTransfers', coalesce((
+    select jsonb_agg(l.entry || jsonb_build_object('accountId', l.account_id, 'walletAddress', l.wallet_address)
+      order by l.account_id, l.at, l.chain_id, l.tx_hash, l.log_index)
+    from wallet_transfer_logs l join accounts a on a.id = l.account_id where a.owner_id = p_owner_id
+  ), '[]'::jsonb));
 $$;
-alter function public.restore_portfolio(uuid,bigint,text,jsonb) rename to restore_with_holdings;
+
+-- Keep the existing restore's empty-portfolio, replay and locking semantics.
+alter function public.restore_portfolio(uuid,bigint,text,jsonb) rename to restore_portfolio_snapshots;
 create function public.restore_portfolio(p_owner_id uuid,p_expected_version bigint,p_idempotency_key text,p_data jsonb) returns jsonb
-language plpgsql set search_path=public,pg_temp as $$
-declare result jsonb; copied integer;
+language plpgsql set search_path = public,pg_temp as $$
+declare result jsonb; expected integer; copied integer;
 begin
-  result := restore_with_holdings(p_owner_id,p_expected_version,p_idempotency_key,p_data);
+  result := restore_portfolio_snapshots(p_owner_id, p_expected_version, p_idempotency_key, p_data);
   if (result->>'replayed')::boolean then return result; end if;
+  expected := coalesce(jsonb_array_length(p_data->'holdingHistory'), 0);
+  if expected > 0 then
+    insert into holding_history(position_id, at, source, quantity, unit_price_usd, value_usd)
+    select p.id, r.at, r.source, r.quantity, r."unitPriceUsd", r."valueUsd"
+    from jsonb_to_recordset(p_data->'holdingHistory') as r("positionId" uuid, at timestamptz, source text, quantity numeric, "unitPriceUsd" numeric, "valueUsd" numeric)
+    join positions p on p.id = r."positionId" and p.owner_id = p_owner_id;
+    get diagnostics copied = row_count;
+    if copied <> expected then raise exception 'INVALID_HISTORICAL_POSITION'; end if;
+  end if;
   insert into wallet_transfer_logs(account_id,wallet_address,chain_id,tx_hash,log_index,at,entry)
     select a.id,r->>'walletAddress',r->>'chainId',r->>'txHash',(r->>'logIndex')::integer,(r->>'at')::timestamptz,
       r - '{walletAddress,accountId}'::text[] from jsonb_array_elements(p_data->'walletTransfers') r

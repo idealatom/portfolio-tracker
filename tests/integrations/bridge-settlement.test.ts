@@ -4,7 +4,7 @@ import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
 import { applyBridgeSettlement } from '../../src/lib/server/bridge-settlement.ts';
 import { bridgeFixture as fixture, address, token, tx, withdrawal, portal, pad, day, time, paid } from '../fixtures/bridge-settlement.ts';
 
-describe('a reviewed Unichain bridge withdrawal', () => {
+describe('a verified Unichain bridge withdrawal', () => {
   it('restores the receipt with its original DeBank reference and rejects a receipt attached to another wallet', async () => {
     const { state, account, verify } = fixture();
     applyBridgeSettlement(state, await verify(), new Date().toISOString());
@@ -35,7 +35,7 @@ describe('a reviewed Unichain bridge withdrawal', () => {
     expect(account).toMatchObject({ totalValueUsd: '10', observationId: before.accounts[0].observationId });
     expect(evaluatePortfolio(state).valueUsd).toBe('10');
     expect(() => applyBridgeSettlement(state, verified, new Date().toISOString())).toThrow('already been reconciled');
-    await expect(verify()).rejects.toThrow('already been reconciled');
+    await expect(verify()).rejects.toThrow('open Unichain Bridge position');
   });
 
   it('retries a source outage on an independent Ethereum endpoint, but never retries a rejected payout', async () => {

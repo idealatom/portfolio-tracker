@@ -1,5 +1,4 @@
 <script lang="ts">
-  import BridgeSettlementReview from './BridgeSettlementReview.svelte';
   import WalletReconciliation from './WalletReconciliation.svelte';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { hint } from './hint';
@@ -106,7 +105,6 @@
 </div>
 
 <WalletReconciliation {data} {valuation} accountId={position.accountId} positionId={position.id} {onaccount} />
-{#key position.id}<BridgeSettlementReview {position} {account} {instrument} {data} />{/key}
 {#if position.closed}<p class="notice">Closed position.</p>{/if}
 {#if account?.archived}<p class="notice">Account archived · not counted in the total.</p>{:else if !position.closed && item && !item.includedInTotal}<p class="notice">Part of the account total · not counted again.</p>{/if}
 {#if !position.closed && item && (item.valueUsd === null || staleAbout)}

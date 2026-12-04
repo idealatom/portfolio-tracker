@@ -4,7 +4,6 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { evmHistoryNetwork, supportsChainHistory, type HoldingHistory, type HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
   import type { Account, Instrument, Position } from '#lib/domain/types.ts';
-  import TokenMovements from './TokenMovements.svelte';
   import ActionIcon from './ActionIcon.svelte';
   import DecimalInput from './DecimalInput.svelte';
   import ExactNumber from './ExactNumber.svelte';
@@ -144,7 +143,6 @@
         {#if preview.points.length}
           <p>{preview.points.length} dated {preview.points.length === 1 ? 'balance' : 'balances'} · {calendarDate(preview.points[0].at)} to {calendarDate(preview.points[preview.points.length - 1].at)}.
             {missingPrices ? `${missingPrices} without a historical USD price.` : 'Each balance has a historical USD price.'}</p>
-          <TokenMovements points={preview.points} {unit} positionId={position.id} />
           {@render balanceTable(preview.points.slice(-previewLimit).reverse(), 'Import preview', previewDeltas)}
           {#if preview.points.length > previewLimit}<button type="button" class="text-link" onclick={() => previewLimit += 30}>Show older preview entries ({preview.points.length - previewLimit})</button>{/if}
           <p>Apply to replace this asset’s imported history. Your hand-entered balances are kept.</p>
@@ -167,7 +165,6 @@
   {#if error}<div class="form-error" role="alert">{error}{#if !loaded}<button type="button" class="text-link" onclick={load}>Try again</button>{/if}</div>{/if}
   {#if message}<p class="history-result" role="status">{message}</p>{/if}
   {#if points.length}
-    <TokenMovements {points} {unit} positionId={position.id} onsave={updated => points = updated} />
     {@render balanceTable(entries, 'Dated balances', savedDeltas)}
     {#if points.length > limit}<button type="button" class="text-link show-more" onclick={() => limit += 30}>Show older balances ({points.length - limit})</button>{/if}
     <p class="history-note">Dated balances appear on this asset’s chart. Account and portfolio totals use their saved snapshots.</p>

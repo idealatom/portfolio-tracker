@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, PortfolioData, Position, ValuedItem } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import type { AccountRow } from './account-rows';
-  import { attentionReason, estimateMoney, positionName, reviewAction } from './display';
+  import { attentionReason, dateTime, estimateMoney, positionName, reviewAction } from './display';
 
   let { items, data, accounts, open = $bindable(false), busy, onselect, onaccount, oneditaccount, onrefresh, onsync, onconfirm }: {
     items: ValuedItem[]; data: PortfolioData; accounts: AccountRow[]; open?: boolean; busy: boolean;
@@ -10,6 +11,8 @@
     onrefresh: () => void; onsync: (account: Account) => void; onconfirm: (account: Account, position?: Position) => void;
   } = $props();
 
+  const connectionErrors = new Set(['binance_not_configured', 'binance_auth', 'binance_read_only_required', 'binance_identity_changed',
+    'romanson_auth', 'romanson_not_configured']);
   let missing = $derived(items.filter(item => item.valueUsd === null).length);
   let stale = $derived(items.length - missing);
   type Entry = { item: ValuedItem; name: string; position?: Position; row: AccountRow; action: ReturnType<typeof reviewAction> };
@@ -23,7 +26,7 @@
       const row = accountRows.get(item.accountId);
       if (!row) continue;
       const position = item.positionId ? positions.get(item.positionId) : undefined;
-      const instrument = position?.instrumentId ? instruments.get(position.instrumentId) : undefined;
+      const instrument = position?.privateInstrument ?? (position?.instrumentId ? instruments.get(position.instrumentId) : undefined);
       const action = reviewAction(item, position, row.account, instrument);
       const entry = { item, position, name: position ? positionName(position, instrument) : item.name, row, action };
       if (action === 'sync') {
@@ -74,13 +77,34 @@
       </section>
     {/if}
     {#each groups.syncs as { row, entries: balances } (row.account.id)}
-      <section>
+      {@const needsSetup = row.account.source === 'debank' && !portfolio.demo && !portfolio.debank}
+      {@const needsCredentials = row.problem && connectionErrors.has(row.problem.code)}
+      <section aria-label={row.account.name + ' sync'}>
         <div class="review-heading"><h3>{row.account.name} <small>· {row.provider} balances</small></h3>
-          <button class="button secondary small" disabled={busy || row.withoutSlot} onclick={() => onsync(row.account)}><ActionIcon name="sync" />{row.status.label === 'Syncing…' ? row.status.label : 'Sync ' + row.provider}</button>
+          {#if needsSetup}
+            <a class="button secondary small" href="/settings">View sync setup</a>
+          {:else if needsCredentials}
+            <button class="button secondary small" disabled={busy} onclick={() => oneditaccount(row.account)}>Edit connection</button>
+          {:else if row.withoutSlot}
+            <a class="button secondary small" href="/accounts">Manage wallet slots</a>
+          {:else}
+            <button class="button secondary small" disabled={busy} onclick={() => onsync(row.account)}><ActionIcon name="sync" />{row.status.label === 'Syncing…' ? row.status.label : 'Sync ' + row.provider}</button>
+          {/if}
         </div>
-        {#if row.withoutSlot || row.problem || row.waiting || row.putOff}
-          <p class="sync-status">{row.status.hint ?? row.status.label} <button class="text-link" onclick={() => onaccount(row.account)}>View sync details</button></p>
-        {/if}
+        <div class="sync-status" aria-live="polite">
+          {#if needsSetup}
+            <p>Automatic DeBank sync needs a browser renderer. Settings shows which browser is connected.</p>
+          {:else if row.problem || row.waiting || row.putOff || row.withoutSlot}
+            <p>{row.status.hint ?? row.status.label}{#if row.retryAfter} Try again after {dateTime(row.retryAfter, data.settings)}.{/if}</p>
+          {:else if row.account.unverifiedZeroAt}
+            <p>DeBank returned an unconfirmed zero. Sync again to check the balances or compare them with the wallet’s DeBank profile.</p>
+          {:else}
+            <p>Sync this account to update the balances below.</p>
+          {/if}
+          {#if row.account.address && row.account.source === 'debank' && (row.problem || row.account.unverifiedZeroAt)}
+            <a class="text-link" href={'https://debank.com/profile/' + encodeURIComponent(row.account.address)} target="_blank" rel="noopener noreferrer">Open in DeBank ↗</a>
+          {/if}
+        </div>
         {@render entries(balances, false)}
       </section>
     {/each}
@@ -101,7 +125,8 @@
   .review-heading { padding: 10px 12px; }
   h3 { margin: 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
   h3 small { color: var(--muted); font-weight: normal; }
-  .sync-status { margin: 0; padding: 0 12px 8px; font-size: 12px; }
+  .sync-status p { margin: 0 0 4px; }
+  .sync-status { color: var(--muted); margin: 0; padding: 0 12px 8px; font-size: 12px; }
   .attention-list { margin: 0; padding: 0 12px; overflow: visible; max-height: none; }
   .attention-list li { border-top: 1px solid var(--line); padding: 8px 0; }
   .affected-item { min-width: 0; }

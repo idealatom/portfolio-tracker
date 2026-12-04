@@ -290,14 +290,14 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     const changed = !current.unverifiedZeroAt && current.observationId !== null && (state.positions.some(row =>
       row.accountId === current.id && row.source === 'debank' && !row.closed) || (current.totalValueUsd !== null && !new Decimal(current.totalValueUsd).isZero()) || observations.length > 0);
     if (changed) Object.assign(current, { unverifiedZeroAt: result.fetched_at, stale: true, detailComplete: false, version: startVersion + 1 });
-    problem(bridge.observations.length ? 'bridge_payout_confirmed' : observations.some(row => row.onchainBalance) ? 'onchain_balances_confirmed' : observations.length ? 'onchain_zero_confirmed' : 'zero_unverified');
+    problem(bridge.observations.length ? 'bridge_payout_confirmed' : observations.length ? 'onchain_balances_confirmed' : 'zero_unverified');
     return { observations, changed, scanTransfers:true };
   }
   const sourceTime = result.source_updated_at ? Date.parse(result.source_updated_at)
     : Date.parse(result.fetched_at) - (debankSourceAgeMs(result.source_age) ?? Infinity);
   const olderSource = valid && ((current?.totalObservedAt != null && sourceTime < Date.parse(current.totalObservedAt))
     || (current?.observationId && state.observations.some(row => row.accountId === account.id &&
-      (row.onchainZero?.debankObservationId === current.observationId || row.onchainBalance?.debankObservationId === current.observationId || row.bridgeSettlement?.debankObservationId === current.observationId)
+      (row.onchainBalance?.debankObservationId === current.observationId || row.bridgeSettlement?.debankObservationId === current.observationId)
       && sourceTime <= Date.parse(row.observedAt))));
   if (!valid || olderSource || !current || !canSyncWallet(current) || current.version !== account.version) {
     problem(olderSource ? 'older_source_observation' : valid ? 'account_changed' : result.error_code ?? result.status);
@@ -348,7 +348,7 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     state.positions = before.positions;
     state.observations.length = before.observations;
     problem('bridge_claim_unverified');
-    return {};
+    return { scanTransfers: true };
   }
   // Amounts come from this sync; prices from the market, checked against DeBank's own value of each holding.
   const remaining = context.deadline - Date.now();

@@ -165,7 +165,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
     withdrawalRestriction: position.withdrawalRestriction || null, priceReminder: position.priceReminder, websiteUrl: position.websiteUrl ?? null,
-    onchainBalance: balanceObservation?.onchainBalance, onchainZero: balanceObservation?.onchainZero, bridgeSettlement: balanceObservation?.bridgeSettlement,
+    onchainBalance: balanceObservation?.onchainBalance, bridgeSettlement: balanceObservation?.bridgeSettlement,
     synced: position.source !== 'manual', closed: position.closed, version: position.version
   });
 }

@@ -21,7 +21,7 @@ export async function reconcileWalletZero(account: Account, context: SyncContext
   for (const position of state.positions) {
     if (position.accountId !== account.id || position.source !== 'debank') continue;
     const latest = state.observations.find(row => row.id === position.observationId && row.positionId === position.id && row.accountId === account.id);
-    const proof = latest?.onchainBalance ?? latest?.onchainZero;
+    const proof = latest?.onchainBalance;
     if (proof?.debankObservationId !== reference && (position.closed || position.observationId !== reference)) continue;
     const instrument = position.instrumentId ? state.instruments.find(row => row.id === position.instrumentId) : position.privateInstrument;
     const sourceValue = proof?.previousValueUsd ?? (position.valuationMode === 'manual_total' ? position.manualTotalValue : position.sourceValueUsd);
@@ -76,7 +76,7 @@ export async function reconcileWalletZero(account: Account, context: SyncContext
         previousQuantity: position.quantity, sourceQuantity, previousValueUsd: sourceValue, debankObservationId: reference };
       const observation = newObservation({ id: crypto.randomUUID(), ownerId: account.ownerId, accountId: account.id, positionId: position.id,
         source: 'debank', observedAt: block.observedAt, fetchedAt: new Date().toISOString(), parserVersion: 'evm-finalized-balance-v1',
-        totalValueUsd: raw ? null : '0', ...(raw ? { onchainBalance: { ...proof, quantity: quantity.toFixed() } } : { onchainZero: proof, precision: 'exact' }) });
+        totalValueUsd: raw ? null : '0', onchainBalance: { ...proof, quantity: quantity.toFixed() }, precision: 'exact' });
       if (raw && !position.priceObservedAt) position.priceObservedAt = account.totalObservedAt ?? original.observedAt;
       position.observationId = observation.id;
       position.observedAt = observation.observedAt;

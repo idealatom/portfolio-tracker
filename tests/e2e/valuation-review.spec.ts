@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { newInstrument, newObservation, newPosition } from '../../src/lib/domain/records.ts';
 import type { Account, PortfolioData } from '../../src/lib/domain/types.ts';
 
-test('reviews each outdated value and updates it through its own source', async ({ page }, testInfo) => {
+function reviewFixture() {
   const ownerId = '00000000-0000-4000-8000-000000000001';
   const old = new Date(Date.now() - 12 * 86400000).toISOString();
   const broker: Account = {
@@ -26,12 +26,18 @@ test('reviews each outdated value and updates it through its own source', async 
       observedAt: old, fetchedAt: old, parserVersion: 'demo', sourceAge: 'just now', totalValueUsd: '1600' })],
     instruments: [stock, eth], settings: { timezone: 'UTC', observationStartedAt: old }
   };
+  return { ownerId, wallet, data };
+}
+
+test('reviews each outdated value and updates it through its own source', async ({ page }, testInfo) => {
+  const { data } = reviewFixture();
   await page.goto('/');
   await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
   await page.reload();
   const badge = page.getByRole('button', { name: /Includes stale values · Review 3/ });
-  await badge.click();
   const review = page.locator('#valuation-review');
+  await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeVisible();
+  await badge.click();
   await expect(review.locator('summary')).toBeFocused();
   await expect(review.getByRole('button', { name: 'Refresh prices & rates' })).toBeEnabled();
   await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeEnabled();
@@ -39,7 +45,7 @@ test('reviews each outdated value and updates it through its own source', async 
   await expect(review.getByText(/Last price/)).toBeVisible();
   await expect(review.getByText(/Last DeBank sync/)).toBeVisible();
   await expect(review.getByText(/Value confirmed/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('valuation-review.png'), animations: 'disabled', scale: 'css' });
+  await review.screenshot({ path: testInfo.outputPath('valuation-review.png'), animations: 'disabled', scale: 'css' });
   await review.getByRole('button', { name: 'Apple', exact: true }).click();
   const detail = page.getByRole('dialog', { name: 'Apple' });
   await expect(detail.getByText('Price is out of date')).toBeVisible();
@@ -54,4 +60,43 @@ test('reviews each outdated value and updates it through its own source', async 
   await expect(review.getByText('Equipment fund')).toHaveCount(0);
   await expect(review.getByRole('button', { name: 'Apple', exact: true })).toBeVisible();
   await expect(review.getByRole('button', { name: 'Ethereum', exact: true })).toBeVisible();
+});
+
+test('uses the wallet sync from Needs review and shows why a balance could not update', async ({ page, baseURL }, testInfo) => {
+  const { data, ownerId, wallet } = reviewFixture();
+  const origin = 'http://review.localhost';
+  let configured = true;
+  let syncs = 0;
+  let refresh: Record<string, unknown> | null = null;
+  await page.route(origin + '/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== '/api') {
+      await route.fulfill({ response: await route.fetch({ url: baseURL + url.pathname + url.search }) });
+      return;
+    }
+    const input = route.request().postDataJSON();
+    if (input.action === 'wallet_activity') return route.fulfill({ json: { events: [], scans: [], nextBefore: null } });
+    if (input.action === 'position_history') return route.fulfill({ json: { snapshots: [], prices: {} } });
+    if (input.action === 'refresh' && input.trigger === 'manual') {
+      expect(input.accountId).toBe(wallet.id);
+      syncs++;
+      refresh = { status: 'partial', finishedAt: new Date().toISOString(), errors: [{
+        source: 'debank', accountId: wallet.id, code: 'zero_unverified', message: 'DeBank returned an unconfirmed zero. Sync again or compare the wallet in DeBank.'
+      }] };
+    }
+    await route.fulfill({ json: { state: data, version: 1, profile: { id: ownerId }, refresh,
+      debank: configured ? { name: 'chrome', walletLimit: null } : null, history: { snapshots: false, holdings: false } } });
+  });
+  await page.goto(origin);
+  const review = page.locator('#valuation-review');
+  const walletGroup = review.getByRole('region', { name: 'Main wallet sync' });
+  await walletGroup.getByRole('button', { name: 'Sync DeBank' }).click();
+  await expect(walletGroup.getByText(/unconfirmed zero/)).toBeVisible();
+  await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toHaveAttribute('href', 'https://debank.com/profile/' + wallet.address);
+  expect(syncs).toBe(1);
+  await review.screenshot({ path: testInfo.outputPath('needs-review.png'), animations: 'disabled', scale: 'css' });
+  configured = false;
+  await page.reload();
+  await expect(walletGroup.getByRole('link', { name: 'View sync setup' })).toHaveAttribute('href', '/settings');
+  await expect(walletGroup.getByText(/needs a browser renderer/)).toBeVisible();
 });

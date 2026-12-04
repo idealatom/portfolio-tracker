@@ -41,10 +41,9 @@ function checkUnused(state: PortfolioData, transactionHash: string, withdrawalHa
     row.bridgeSettlement.withdrawalHash === withdrawalHash))) throw rejected('This bridge withdrawal has already been reconciled.');
 }
 
-export async function verifyBridgeSettlement(state: PortfolioData, positionId: unknown, txHash: unknown, transport: typeof fetch, initiation?: UniqueBridgeInitiation): Promise<VerifiedSettlement> {
-  if (typeof txHash !== 'string' || !hash.test(txHash)) throw rejected('Enter the Ethereum finalization transaction hash.');
+export async function verifyBridgeSettlement(state: PortfolioData, positionId: string, txHash: unknown, transport: typeof fetch, initiation: UniqueBridgeInitiation): Promise<VerifiedSettlement> {
+  if (typeof txHash !== 'string' || !hash.test(txHash)) throw rejected('The indexed Ethereum finalization hash is invalid.');
   const transactionHash = txHash.toLowerCase();
-  if (!initiation) checkUnused(state, transactionHash);
   const position = state.positions.find(row => row.id === positionId);
   const account = state.accounts.find(row => row.id === position?.accountId);
   const instrument = state.instruments.find(row => row.id === position?.instrumentId) ?? position?.privateInstrument;
@@ -61,7 +60,7 @@ export async function verifyBridgeSettlement(state: PortfolioData, positionId: u
     return other.id !== position.id && asset?.contractAddress?.toLowerCase() === contractAddress && isUnichainClaim(other, account, asset);
   })) throw rejected('There are multiple open claims for the same token on this bridge.');
   const address = account.address!.toLowerCase();
-  // A preview and its later commit each verify from scratch. If one RPC is unavailable, the second verifies the entire proof independently.
+  // If one RPC is unavailable, the second verifies the proof independently.
   const readProof = async (endpoint: string): Promise<VerifiedSettlement> => {
     const client = withBudget(transport, 10_000);
     const [finalized, receiptResult] = await Promise.all([finalizedBlock(client, endpoint, '1'),
@@ -78,8 +77,7 @@ export async function verifyBridgeSettlement(state: PortfolioData, positionId: u
     const positionTime = Date.parse(position.observedAt);
     const referenceTime = Date.parse(original.observedAt);
     if (!Number.isSafeInteger(timestamp) || timestamp > Date.parse(finalized.observedAt)
-      || (initiation ? initiation.timestamp > Math.min(positionTime, referenceTime) || timestamp <= initiation.timestamp
-        : timestamp <= Math.max(positionTime, referenceTime))) throw rejected('The payout must follow the original DeBank balance.');
+      || initiation.timestamp > Math.min(positionTime, referenceTime) || timestamp <= initiation.timestamp) throw rejected('The payout must follow the original DeBank balance.');
     const logs = receipt.logs.map(raw => {
       const log = jsonObject(raw, 'chain_balance');
       if (log.removed !== false || log.blockHash !== receipt.blockHash || log.blockNumber !== receipt.blockNumber || log.transactionHash !== transactionHash
@@ -97,8 +95,8 @@ export async function verifyBridgeSettlement(state: PortfolioData, positionId: u
     const withdrawalHash = exit.topics[1];
     if (exit.topics.length !== 2 || typeof withdrawalHash !== 'string' || !hash.test(withdrawalHash) || exit.data !== '0x' + '1'.padStart(64, '0'))
       throw rejected('The portal did not confirm a successful withdrawal.');
-    if (initiation && initiation.withdrawalHash !== withdrawalHash) throw rejected('The L1 withdrawal hash does not match the Unichain message.');
-    const previousReceipt = initiation && state.observations.find(row => row.positionId === position.id && row.accountId === account.id &&
+    if (initiation.withdrawalHash !== withdrawalHash) throw rejected('The L1 withdrawal hash does not match the Unichain message.');
+    const previousReceipt = state.observations.find(row => row.positionId === position.id && row.accountId === account.id &&
       row.bridgeSettlement?.transactionHash === transactionHash && row.bridgeSettlement.withdrawalHash === withdrawalHash);
     if (!previousReceipt) checkUnused(state, transactionHash, withdrawalHash);
     if (payout.topics.length !== 4 || payout.topics[1] !== '0x' + word(contractAddress) ||
@@ -106,7 +104,7 @@ export async function verifyBridgeSettlement(state: PortfolioData, positionId: u
       || !/^0x(?:[\da-f]{64}){4,}$/.test(payout.data) || payout.data.slice(2, 66) !== word(address)
       || payment.topics.length !== 3 || payment.topics[1] !== '0x' + word(bridge) || payment.topics[2] !== '0x' + word(address)
       || !hash.test(payment.data) || payment.data.slice(2) !== payout.data.slice(66, 130)) throw rejected('The token, payer, recipient or amount does not match this bridge claim.');
-    if (initiation && (initiation.rawAmount !== BigInt(payment.data) || payout.topics[2] !== '0x' + word(initiation.remoteToken))) {
+    if (initiation.rawAmount !== BigInt(payment.data) || payout.topics[2] !== '0x' + word(initiation.remoteToken)) {
       throw rejected('The L2 and L1 bridge payments differ.');
     }
     const extraBytes = BigInt('0x' + payout.data.slice(194, 258));
@@ -121,7 +119,7 @@ export async function verifyBridgeSettlement(state: PortfolioData, positionId: u
       throw rejected('The finalized payout does not match the full amount of the recorded position.');
     }
     return { previousReceipt, position: { ...position }, account: { ...account }, observedAt: new Date(timestamp).toISOString(), evidence: { transactionHash, withdrawalHash, blockNumber: Number(BigInt(receipt.blockNumber)),
-      ...(initiation && { initiationTransactionHash: initiation.transactionHash }), blockHash: receipt.blockHash, address, contractAddress, paidQuantity: paid.toFixed(), previousQuantity: position.quantity!,
+      initiationTransactionHash: initiation.transactionHash, blockHash: receipt.blockHash, address, contractAddress, paidQuantity: paid.toFixed(), previousQuantity: position.quantity!,
       previousValueUsd: sourceValue, debankObservationId: original.id } };
   };
   for (const endpoint of [evmHistoryNetwork('1')!.archiveRpc, 'https://ethereum-rpc.publicnode.com']) {

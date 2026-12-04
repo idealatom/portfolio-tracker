@@ -206,6 +206,19 @@ describe('authenticated portfolio endpoint', () => {
     expect(writes).toHaveLength(0);
   });
 
+  it('serves the wallet journal to the signed-in session', async () => {
+    const activity = { events: [], scans: [], nextBefore: null };
+    const { call } = harness(empty(), { rpc: (name, body) => {
+      if (name === 'get_wallet_activity') {
+        expect(body.p_owner_id).toBe(owner);
+        return Response.json(activity);
+      }
+    } });
+    const response = await call({ action: 'wallet_activity' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(activity);
+  });
+
   it('keeps a browser without a valid session away from portfolio data', async () => {
     const { call, writes } = harness(empty(), { signedIn: false });
     for (const action of ['read', 'export_json', 'sign_out_everywhere']) {

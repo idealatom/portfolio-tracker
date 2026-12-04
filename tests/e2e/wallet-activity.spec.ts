@@ -44,7 +44,6 @@ function movementFixture() {
 
 test('shows recent transfers across wallets and in the account before opening a position', async ({ page, baseURL }, testInfo) => {
   const { savings, state, activity, txHash, ownerId } = movementFixture();
-  let checked = 0;
   const origin = 'http://wallet-activity.localhost';
   await page.route(origin + '/**', async route => {
     const url = new URL(route.request().url());
@@ -56,8 +55,7 @@ test('shows recent transfers across wallets and in the account before opening a 
     let json;
     if (input.action === 'read' || input.action === 'refresh') json = {state,version:1,profile:{id:ownerId},history:{snapshots:false,holdings:false}};
     else if (input.action === 'position_history') json = {snapshots:[],prices:{}};
-    else if (input.action === 'wallet_activity' || input.action === 'sync_wallet_activity') {
-      if (input.action === 'sync_wallet_activity') { expect(input.accountId).toBe(savings.id); checked++; }
+    else if (input.action === 'wallet_activity') {
       json = { ...activity,
         events: activity.events.filter(e => !input.accountId || e.movements.some(m => m.fromAccountId === input.accountId || m.toAccountId === input.accountId)),
         scans: activity.scans.filter(s => !input.accountId || s.accountId === input.accountId)
@@ -83,10 +81,6 @@ test('shows recent transfers across wallets and in the account before opening a 
   const scoped = page.getByRole('dialog').getByRole('region',{name:'Wallet transfers'});
   await expect(scoped.getByRole('listitem')).toHaveCount(1);
   await expect(scoped).toContainText('2,450 USDC');
-  await scoped.getByRole('button',{name:'Check now'}).click();
-  await expect.poll(() => checked).toBe(1);
-  await expect(scoped.getByRole('button',{name:'Check now'})).toBeEnabled();
-
 });
 
 

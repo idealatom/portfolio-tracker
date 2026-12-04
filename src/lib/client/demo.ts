@@ -1,5 +1,5 @@
 import { createSnapshot, Decimal, isDecimal, isIsoDate, DEBANK_SYNC_LIMIT, exportPortfolioJson, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '#lib/domain/index.ts';
-import { isTransferNote, type HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
+import { type HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
 import type { PortfolioData } from '#lib/domain/types.ts';
 import type { WalletActivity, WalletActivityCursor } from '#lib/domain/wallet-activity.ts';
 import { applyMutation } from '#lib/shared/operations.ts';
@@ -78,12 +78,10 @@ export function demoServer() {
     const { state } = saved;
     switch (action) {
       case 'read': return saved.refresh ? { ...reply(), refresh: saved.refresh } : reply();
-      case 'sync_wallet_activity': throw new Error('Checking the blockchain requires the running server.');
       case 'wallet_activity': return walletActivity(state, payload.accountId as string | undefined, payload.before as WalletActivityCursor | undefined);
       case 'position_history': return { snapshots: state.snapshots.filter(snapshot => snapshot.detailed), prices: {} };
       case 'preview_holding_history':
       case 'backfill_holding_history': throw new Error('Wallet lookups require the running server.');
-      case 'annotate_holding_transfer':
       case 'holding_history':
       case 'save_holding_history': {
         const position = state.positions.find(row => row.id === payload.positionId);
@@ -97,15 +95,6 @@ export function demoServer() {
           return { unitPriceUsd, valueUsd };
         };
         let balances = state.holdingHistory ?? [];
-        if (action === 'annotate_holding_transfer') {
-          const row = balances.find(row => row.positionId === position.id && Date.parse(row.at) === Date.parse(String(payload.at)) && row.source === 'blockscout');
-          const transfer = row?.transfers?.find(record => record.transactionHash === payload.hash && record.logIndex === payload.logIndex);
-          if (!transfer || JSON.stringify(transfer.ownerNote ?? null) !== JSON.stringify(payload.previous)) throw new Error('This transfer changed. Reload and try again.');
-          if (payload.note === null) delete transfer.ownerNote;
-          else if (isTransferNote(payload.note)) transfer.ownerNote = payload.note;
-          else throw new Error('Invalid transfer note.');
-          save({ ...state, holdingHistory: balances });
-        }
         if (action === 'save_holding_history') {
           const { at, quantity, unitPriceUsd } = payload;
           if (!isIsoDate(at) || Date.parse(at) > Date.now() || !isDecimal(quantity) || (unitPriceUsd !== undefined && !isDecimal(unitPriceUsd))) {
@@ -120,13 +109,10 @@ export function demoServer() {
         for (const row of balances.filter(row => row.positionId === position.id)) {
           const time = Date.parse(row.at);
           const previous = points.get(time);
-          if (previous?.source === 'manual') {
-            if (row.transfers) previous.transfers = row.transfers;
-            continue;
-          }
+          if (previous?.source === 'manual') continue;
           // Only legacy records lack a captured valuation. A saved null records an unavailable value.
           const { unitPriceUsd, valueUsd } = row.valueUsd === undefined ? valueAtEntry(row.quantity, row.unitPriceUsd) : { unitPriceUsd: row.unitPriceUsd, valueUsd: row.valueUsd };
-          points.set(time, { at: row.at, quantity: row.quantity, source: row.source, valueUsd, unitPriceUsd, ...(row.transfers || previous?.transfers ? { transfers: row.transfers ?? previous?.transfers } : {}) });
+          points.set(time, { at: row.at, quantity: row.quantity, source: row.source, valueUsd, unitPriceUsd });
         }
         return { points: [...points.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
       }

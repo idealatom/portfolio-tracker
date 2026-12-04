@@ -5,7 +5,6 @@
   import type { WalletActivity, WalletActivityCursor } from '#lib/domain/wallet-activity.ts';
   import { evmHistoryNetwork } from '#lib/domain/holding-history.ts';
   import { dateTime, formatQuantity } from './display';
-  import ActionIcon from './ActionIcon.svelte';
 
   let { data, accountId, onaccount }: { data: PortfolioData; accountId?: string; onaccount: (account: Account) => void } = $props();
   let accounts = $derived(new Map(data.accounts.map(account => [account.id, account])));
@@ -21,17 +20,14 @@
   const networkName = (id: string) => evmHistoryNetwork(id)?.name ?? id;
   const explorer = (id: string) => new URL(evmHistoryNetwork(id)!.explorer).origin;
 
-  async function load(before?: WalletActivityCursor, syncId?: string) {
+  async function load(before?: WalletActivityCursor) {
     const id = ++generation;
     busy = true;
     error = '';
     try {
-      const result = syncId ? await portfolio.syncWalletActivity(syncId) : await portfolio.walletActivity(scope, before);
+      const result = await portfolio.walletActivity(scope, before);
       if (id !== generation) return;
-      if (syncId && !scope) {
-        const overview = await portfolio.walletActivity();
-        if (id === generation) activity = overview;
-      } else if (before && activity) {
+      if (before && activity) {
         const seen = new Set(activity.events.map(event => event.chainId + event.txHash));
         const extra = result.events.filter(event => !seen.has(event.chainId + event.txHash));
         activity = { ...result, events: [...activity.events, ...extra] };
@@ -74,9 +70,6 @@
   <section class="wallet-activity" aria-label="Wallet transfers" aria-busy={busy}>
     <div class="title">
       <div><h3>Wallet transfers</h3><p>Tracked ERC-20 assets on Ethereum and Optimism</p></div>
-      {#if accountId && eligible.length}
-        <button class="button secondary small" disabled={busy || !portfolio.online || portfolio.demo} onclick={() => load(undefined, accountId)}><ActionIcon name="sync" size={13} />Check now</button>
-      {/if}
     </div>
     {#if error}
       <p role="alert">{error} <button class="text-link" disabled={busy} onclick={() => load()}>Reload transfers</button></p>
@@ -108,7 +101,6 @@
           {#each activity.scans as scan (scan.accountId + scan.chainId)}
             <div><span>{accountId ? '' : (accounts.get(scan.accountId)?.name ?? 'Wallet') + ' · '}{networkName(scan.chainId)}</span>
               <span>{scan.error ?? (scan.pending ? 'More transfers to check' : scan.completeThrough ? 'Checked through ' + dateTime(scan.completeThrough, data.settings) : 'Awaiting first check')}</span>
-              {#if scan.error && !accountId && eligible.some(a => a.id === scan.accountId)}<button class="text-link" disabled={busy || !portfolio.online || portfolio.demo} onclick={() => load(undefined, scan.accountId)}>Retry wallet</button>{/if}
             </div>
           {/each}
         </details>

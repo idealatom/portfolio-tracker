@@ -82,12 +82,13 @@ describe('automatically discovered direct wallet transfers', () => {
     expect((await db.query(`select count(*)::int n from wallet_transfer_logs where entry->>'tokenId'=$1`,['0x'+'e'.repeat(40)])).rows).toEqual([{n:1}]);
     expect((await db.query('select * from snapshots')).rows).toHaveLength(0);
     offline=true;
-    const status = await walletActivityAction(owner,{action:'sync_wallet_activity',accountId:first.id},rpc,transport);
+    await syncWalletActivity(first,rpc,transport);
+    const status = await read(first.id);
     expect(status.scans.every(s => !!s.error && !!s.completeThrough)).toBe(true);
     expect(status.events).toEqual(partial.events);
     offline=false;
     await expect(read(crypto.randomUUID())).rejects.toThrow('NOT_FOUND');
-    await expect(walletActivityAction(other,{action:'sync_wallet_activity',accountId:first.id},rpc,transport)).rejects.toThrow('not found');
+    await expect(walletActivityAction(other,{action:'wallet_activity',accountId:first.id},rpc)).rejects.toThrow('NOT_FOUND');
   });
 
   it('atomically checkpoints one concurrent scan and pages without losing transactions at identical timestamps',async () => {
@@ -97,7 +98,7 @@ describe('automatically discovered direct wallet transfers', () => {
       txHash:makeHash(2000+n),logIndex:n,rawQuantity:'1',quantity:'1',symbol:'T',tokenId:contract,from:first.address!,to:external}));
     const commit = () => rpc('store_wallet_scan',{...scope,p_version:checkpoint.version,p_events:events,p_error:null,p_complete:at,p_scan:null});
     expect((await Promise.all([commit(),commit()])).sort()).toEqual([false,true]);
-    const page1 = await read(first.id), page2 = await walletActivityAction(owner,{action:'wallet_activity',accountId:first.id,before:page1.nextBefore},rpc,transport);
+    const page1 = await read(first.id), page2 = await walletActivityAction(owner,{action:'wallet_activity',accountId:first.id,before:page1.nextBefore},rpc);
     expect(page1.events).toHaveLength(30);
     expect(page2.nextBefore).toBeNull();
     expect(new Set([...page1.events,...page2.events].map(e=>e.txHash)).size).toBe(33);

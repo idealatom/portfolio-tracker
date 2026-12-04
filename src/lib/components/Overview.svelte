@@ -65,7 +65,7 @@
   let scopeGroup = $derived(scopeAccount ? accountAllocation.find(group => group.key === scopeAccount) : scopeCategory !== 'all' ? categoryGroups.find(group => group.key === scopeCategory) : undefined);
   let headline = $derived(selectedScope.value === 'all' ? valuation : scopeGroup ?? { valueUsd: '0' });
   let attention = $derived(valuation.items.filter(needsAttention));
-  let reviewOpen = $state(false);
+  let reviewOpen = $state(true);
   async function showReview() {
     reviewOpen = true;
     await tick();
@@ -98,12 +98,12 @@
     {/snippet}
   </HistoryChart>
 
-  <WalletActivity {data} onaccount={onopenaccount} />
-  <WalletReconciliation {data} {valuation} {onselect} onaccount={onopenaccount} />
-
   {#if attention.length}
     <ValuationReview items={attention} {data} accounts={accountRows} bind:open={reviewOpen} busy={refreshDisabled} {onselect} onaccount={onopenaccount} {oneditaccount} {onrefresh} {onsync} {onconfirm} />
   {/if}
+
+  <WalletReconciliation {data} {valuation} {onselect} showPending={false} />
+  <WalletActivity {data} onaccount={onopenaccount} />
 
   <div class="overview-grid" class:with-jurisdictions={showJurisdictions}>
     <section class="allocation-panel">

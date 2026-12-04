@@ -130,6 +130,7 @@ export interface WalletBalanceProof {
   debankObservationId: string;
   /** Quantity at the original DeBank valuation, used across later checks. */
   sourceQuantity?: DecimalString | null;
+  quantity: DecimalString;
 }
 
 export interface Observation {
@@ -157,9 +158,8 @@ export interface Observation {
     previousValueUsd: DecimalString;
     debankObservationId: string;
   };
-  /** A previously reported wallet token was independently confirmed absent at a finalized block. */
-  onchainZero?: WalletBalanceProof;
-  onchainBalance?: WalletBalanceProof & { quantity: DecimalString };
+  /** Direct wallet quantity confirmed independently at a finalized block. */
+  onchainBalance?: WalletBalanceProof;
   totalValueUsd: DecimalString | null;
   detailComplete: boolean;
   precision?: 'rounded' | 'exact' | 'less_than';
@@ -248,25 +248,7 @@ export interface PortfolioSettings {
 }
 
 /** Dated balances in a portable backup or demo session. Live clients load these per position. */
-export interface TransferNote {
-  label: string;
-  relatedChainId?: string;
-  relatedHash?: string;
-}
-
-export interface TokenTransfer {
-  ownerNote?: TransferNote;
-  chainId: string;
-  contractAddress: string;
-  transactionHash: string;
-  logIndex: number;
-  direction: 'sent' | 'received' | 'self';
-  counterparty: string;
-  quantity: string;
-}
-
 export interface SavedHoldingBalance {
-  transfers?: TokenTransfer[];
   positionId: string;
   at: string;
   quantity: DecimalString;

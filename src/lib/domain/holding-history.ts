@@ -1,7 +1,6 @@
-import type { Account, Instrument, Position, TokenTransfer, TransferNote } from './types.ts';
+import type { Account, Instrument, Position } from './types.ts';
 
 export interface HoldingHistoryPoint {
-  transfers?: TokenTransfer[];
   at: string;
   quantity: string;
   unitPriceUsd: string | null;
@@ -10,15 +9,6 @@ export interface HoldingHistoryPoint {
 }
 
 export interface HoldingHistory { points: HoldingHistoryPoint[] }
-
-export function isTransferNote(input: unknown): input is TransferNote {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
-  const note = input as Partial<TransferNote>;
-  return typeof note.label === 'string' && !!note.label.trim() && note.label.length <= 120
-    && Object.keys(note).every(key => ['label','relatedChainId','relatedHash'].includes(key))
-    && ((note.relatedHash === undefined && note.relatedChainId === undefined)
-      || (!!evmHistoryNetwork(note.relatedChainId) && typeof note.relatedHash === 'string' && /^0x[\da-f]{64}$/i.test(note.relatedHash)));
-}
 
 /** Public explorer and archive RPC pairs that serve the same mainnet without an API key. */
 const evmHistoryNetworks = new Map([

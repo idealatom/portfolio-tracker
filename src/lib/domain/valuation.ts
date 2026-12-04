@@ -238,7 +238,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       for (const position of data.positions) {
         if (position.accountId !== account.id || !position.observationId) continue;
         const proof = observationsById.get(position.observationId);
-        const balance = position.closed ? proof?.onchainZero : proof?.onchainBalance;
+        const balance = proof?.onchainBalance;
         if (proof?.positionId === position.id && proof.accountId === account.id && balance?.debankObservationId === account.observationId)
           adjustedTotal = new Decimal(adjustedTotal).minus(balance.previousValueUsd).toFixed();
       }

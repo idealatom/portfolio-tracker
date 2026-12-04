@@ -9,6 +9,7 @@ export const token = '0x' + '2'.repeat(40);
 export const tx = '0x' + '3'.repeat(64);
 const block = '0x' + '4'.repeat(64);
 export const withdrawal = '0x' + '5'.repeat(64);
+export const initiationTx = '0x' + 'a'.repeat(64);
 export const portal = '0x0bd48f6b86a26d3a217d0fa6ffe2b491b956a7a2';
 const bridge = '0x81014f44b0a345033bb2b3b21c7a1a308b35feea';
 const topic = (sig: string) => '0x' + Buffer.from(keccak_256(sig)).toString('hex');
@@ -56,5 +57,8 @@ export function bridgeFixture() {
     }
     return Response.json({ jsonrpc: '2.0', id, result });
   };
-  return { state, account, position, receipt, payment, payout, exit, facts, transport, verify: () => verifyBridgeSettlement(state, position.id, tx, transport) };
+  const initiation = { transactionHash: initiationTx, withdrawalHash: withdrawal, timestamp: now - 4 * day,
+    rawAmount: BigInt('0x' + paid), remoteToken: '0x' + '9'.repeat(40) };
+  return { state, account, position, receipt, payment, payout, exit, facts, transport,
+    verify: () => verifyBridgeSettlement(state, position.id, tx, transport, initiation) };
 }
