@@ -94,7 +94,10 @@ test('uses the wallet sync from Needs review and shows why a balance could not u
   await expect(walletGroup.getByText(/zero total without confirming/)).toBeVisible();
   await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toHaveAttribute('href', 'https://debank.com/profile/' + wallet.address);
   expect(syncs).toBe(1);
-  await review.screenshot({ path: testInfo.outputPath('needs-review.png'), animations: 'disabled', scale: 'css' });
+  await page.reload();
+  await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toBeVisible();
+  await (testInfo.project.name === 'mobile' ? walletGroup : review)
+    .screenshot({ path: testInfo.outputPath('needs-review.png'), animations: 'disabled', scale: 'css' });
   configured = false;
   await page.reload();
   await expect(walletGroup.getByRole('link', { name: 'View sync setup' })).toHaveAttribute('href', '/settings');
