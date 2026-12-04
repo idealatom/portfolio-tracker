@@ -49,6 +49,7 @@ const schemas: Record<string, Record<string, string>> = {
     liabilitiesUsd: 'decimal', compositionKey: 'fingerprint', latestObservedAt: '?date', observationFingerprint: '~fingerprint',
     ...precisionFields
   },
+  correction: { label: 'text', effectiveAt: 'date', amountUsd: 'signed' },
   items: {
     availability: '~available|locked|unknown',
     key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text',
@@ -56,7 +57,7 @@ const schemas: Record<string, Record<string, string>> = {
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',
     includedInTotal: 'boolean', includedInAllocation: 'boolean', observedAt: '?date', priceObservedAt: '?date',
-    priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', stale: 'boolean', staleFxOnly: '~boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
+    priceKind: 'realtime|delayed|close|fx|manual|missing', source: 'manual|debank|market', balanceSource: `~${balanceSources}`, stale: 'boolean', staleFxOnly: '~boolean', fxObservedAt: '~?date', fxDataDate: '~?day',
     ...precisionFields
   },
   settings: { timezone: 'timezone', timeFormat: '~12h|24h', numberFormat: `~${NUMBER_FORMATS.join('|')}`, currencyFormat: `~${CURRENCY_FORMATS.join('|')}`, observationStartedAt: '?date' },
@@ -104,6 +105,7 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     if (source.breakdown !== undefined) result.breakdown = cleanRecord(source.breakdown, 'breakdown', `${path}.breakdown`, issues);
   }
   if (schema === 'snapshots') {
+    if (source.correction !== undefined) result.correction = cleanRecord(source.correction, 'correction', `${path}.correction`, issues);
     if (!Array.isArray(source.items)) issues?.push({ path: `${path}.items`, message: 'Expected snapshot items.' });
     result.items = Array.isArray(source.items) ? source.items.map((item, index) => cleanRecord(item, 'items', `${path}.items.${index}`, issues)) : [];
     if (source.summaries !== undefined) {

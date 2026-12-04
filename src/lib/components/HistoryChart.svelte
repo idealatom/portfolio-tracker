@@ -3,6 +3,7 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
+  import { changeKinds, valuationIntervals, type ChangeKind } from '#lib/domain/valuation-changes.ts';
   import { combineStockGroups, compactMoney, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
   import { numberStyle } from '#lib/client/number-style.svelte.ts';
   import { theme } from '#lib/client/theme.svelte.ts';
@@ -47,6 +48,9 @@
   let historyLoading = $state(false);
   let historyError = $state('');
   let loadedSnapshots = $state<Snapshot[] | null>(null);
+  let showChanges = $state(false);
+  let wholePortfolio = $derived(hero && !positionId && !accountId && category === 'all');
+  let breakdown = $derived(wholePortfolio && showChanges);
   let invalidRange = $derived(period === 'CUSTOM' && !!from && !!to && from > to);
   type HistoryPoint = Snapshot & { unavailable?: boolean };
   const periods = ['1D', '7D', '30D', '90D', 'YTD', '1Y', 'ALL', 'CUSTOM'];
@@ -98,6 +102,10 @@
   let headline = $derived(current ?? (last ? { valueUsd: last.unavailable ? null : last.valueUsd, precision: last.precision, roundingErrorUsd: last.roundingErrorUsd } : null));
   let hasPartial = $derived(points.some(point => point.quality === 'partial' && !point.unavailable));
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
+  let intervals = $derived(breakdown ? valuationIntervals(points) : []);
+  let corrections = $derived(wholePortfolio ? points.flatMap(point => point.correction ? [{ timestamp: point.timestamp, ...point.correction }] : []) : []);
+  const changeLabels: Record<ChangeKind, string> = { prices: 'Prices and FX', manual: 'Manual values', balances: 'Balances', corrections: 'Corrections', unattributed: 'Unattributed' };
+  const changeColors: Record<ChangeKind, string> = { prices: 'var(--accent)', manual: 'var(--warning)', balances: 'var(--chart-2, #5185bf)', corrections: 'var(--red)', unattributed: 'var(--muted)' };
 
   $effect(() => {
     historyLoading = false;
@@ -105,7 +113,7 @@
     if (invalidRange) return;
     const start = range.start === null ? historyStartedAt ?? '1970-01-01T00:00:00Z' : new Date(range.start).toISOString();
     const end = new Date(range.end).toISOString();
-    const details = !!positionId;
+    const details = !!positionId || breakdown;
     if (!onrange || start > end) return;
     let cancelled = false;
     historyLoading = true;
@@ -118,12 +126,12 @@
     let observer: ResizeObserver;
     Promise.all([
       import('echarts/core'),
-      import('echarts/charts').then(({ LineChart }) => LineChart),
+      import('echarts/charts').then(({ LineChart, BarChart, ScatterChart }) => [LineChart, BarChart, ScatterChart]),
       import('echarts/components').then(({ GridComponent, TooltipComponent, AriaComponent }) => [GridComponent, TooltipComponent, AriaComponent]),
       import('echarts/renderers').then(({ CanvasRenderer }) => CanvasRenderer)
-    ]).then(([echarts, line, components, renderer]) => {
+    ]).then(([echarts, charts, components, renderer]) => {
       if (disposed) return;
-      echarts.use([line, ...components, renderer]);
+      echarts.use([...charts, ...components, renderer]);
       chart = echarts.init(container, undefined, { renderer: 'canvas' });
       observer = new ResizeObserver(() => chart?.resize()); observer.observe(container);
     }).catch(() => { if (!disposed) historyError = 'Could not load the chart. Reload the page to try again.'; });
@@ -147,6 +155,7 @@
     const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
     const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
     const surface = token('--surface', '#fff'), partial = token('--partial', '#b08a4a'), warning = token('--warning', '#986828');
+    const changeInk: Record<ChangeKind, string> = { prices: accent, manual: warning, balances: token('--chart-2', '#5185bf'), corrections: red, unattributed: muted };
     const color = trend < 0 ? red : accent;
     // Render the selected window even when its first days have no observations.
     const min = invalidRange ? undefined : range.start ?? undefined;
@@ -172,9 +181,19 @@
     const area = (alpha: number) => color.startsWith('#') && color.length === 7 ? `${color}${Math.round(alpha * 255).toString(16).padStart(2, '0')}` : color;
     chart.setOption({
       animation: false,
-      aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
+      aria: { enabled: true, description: breakdown ? 'Change between saved valuations, grouped by cause.' : `${title} over time. Gaps and partial valuations are not connected.` },
       grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
-      tooltip: {
+      tooltip: breakdown ? {
+        trigger: 'axis', confine: true, renderMode: 'richText',
+        formatter: (params: unknown) => {
+          const entries = (Array.isArray(params) ? params : [params]) as { value?: [string, number] }[];
+          const interval = intervals.find(item => item.to === entries[0]?.value?.[0]);
+          if (!interval) return '';
+          return [`${dateTime(interval.from, settings)} → ${dateTime(interval.to, settings)}`,
+            ...changeKinds.filter(kind => Number(interval.amounts[kind]) !== 0).map(kind => `${changeLabels[kind]}  ${signedMoney(interval.amounts[kind])}`),
+            `Net change  ${signedMoney(interval.total)}`].join('\n');
+        }
+      } : {
         trigger: 'axis', confine: true, renderMode: 'html', backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
         extraCssText: `box-shadow:${token('--shadow-pop', '0 8px 24px #142c3526')};border-radius:10px;`,
         axisPointer: { type: 'line', lineStyle: { color: token('--chart-pointer', '#9fb0b5'), type: 'dashed', width: 1 } },
@@ -193,12 +212,15 @@
       },
       xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
       yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
-      series: [
+      series: breakdown ? changeKinds.map(kind => ({ name: changeLabels[kind], type: 'bar', stack: 'causes', barMaxWidth: 20,
+        itemStyle: { color: changeInk[kind] }, data: intervals.map(interval => [interval.to, Number(interval.amounts[kind])]) })) : [
         { name: 'Value', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
           areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
           data: series(point => point.quality !== 'partial') },
-        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
+        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : []),
+        ...(corrections.length ? [{ name: 'Corrections', type: 'scatter', symbol: 'diamond', symbolSize: 12,
+          itemStyle: { color: red, borderColor: surface, borderWidth: 1 }, data: points.filter(point => point.correction).map(point => [point.timestamp, Number(point.valueUsd)]) }] : [])
       ]
     }, true);
   });
@@ -225,17 +247,38 @@
       </div>
     </div>
     <div class="chart-controls">
+      {#if wholePortfolio}<div class="periods" role="group" aria-label="History view">
+        <button type="button" class:active={!showChanges} aria-pressed={!showChanges} onclick={() => showChanges = false}>Value</button>
+        <button type="button" class:active={showChanges} aria-pressed={showChanges} onclick={() => showChanges = true}>Change breakdown</button>
+      </div>{/if}
       <div class="periods" role="group" aria-label="History period">{#each periods as value}<button type="button" class:active={period === value} aria-pressed={period === value} onclick={() => period = value}>{value === 'CUSTOM' ? 'Custom' : value}</button>{/each}</div>
       {#if period === 'CUSTOM'}<div class="chart-filters"><label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label></div>{/if}
     </div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
-  {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
+  {#if breakdown && intervals.length}
+    <div class="chart-notes" aria-label="Change categories">{#each changeKinds as kind}<span><i class="cause-swatch" style:background={changeColors[kind]} aria-hidden="true"></i>{changeLabels[kind]}</span>{/each}</div>
+    <p class="muted attribution-note">Each bar compares saved valuations. Manual values include positions maintained by an import or script. Changes without enough detail appear as Unattributed.</p>
+  {:else if breakdown && !historyLoading && points.length}<p class="muted attribution-note">Two saved valuations are needed to show changes.</p>
+  {:else if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
+  {#if corrections.length}
+    <div class="history-corrections" role="region" aria-label="Valuation corrections">
+      {#each corrections as correction (correction.timestamp)}
+        <div><span aria-hidden="true">◆</span> <strong>{correction.label}</strong> · {signedMoney(correction.amountUsd)}
+          <small class="muted">Recorded {dateTime(correction.timestamp, settings)} · affected history from {dateTime(correction.effectiveAt, settings)}</small></div>
+      {/each}
+    </div>
+  {/if}
   {@render footer?.()}
 </section>
 
 <style>
+  .cause-swatch { display: inline-block; width: .65em; height: .65em; border-radius: 2px; }
+  .attribution-note { margin: 8px 0 0; font-size: .8rem; }
+  .history-corrections { display: grid; gap: 8px; margin-top: 12px; font-size: .85rem; }
+  .history-corrections div > span { color: var(--red); }
+  .history-corrections small { display: block; }
   .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
   .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .chart-value { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }
