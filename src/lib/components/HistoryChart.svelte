@@ -3,11 +3,12 @@
   import type { ECharts } from 'echarts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { combineStockGroups, compactMoney, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
+  import { combineStockGroups, shortPrice, shortQuantity, compactMoney, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
   import { numberStyle } from '#lib/client/number-style.svelte.ts';
   import { theme } from '#lib/client/theme.svelte.ts';
+  import type { HoldingHistoryPoint } from '#lib/domain/holding-history.ts';
   import RollingNumber from './RollingNumber.svelte';
-  let { snapshots, settings, positionId, accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
+  let { snapshots, settings, positionId, holdingPoints = [], priceSamples = [], period = $bindable('30D'), accountId, category = 'all', historyStartedAt, onrange, title = 'Portfolio value', current, hero = false, scope, meta, footer }: {
     /**
      * History at hand before `onrange` answers: all of it in the demo, none in the app. A new list means the portfolio
      * changed, so the chart reloads its range.
@@ -15,6 +16,9 @@
     snapshots: Snapshot[];
     settings: PortfolioSettings;
     positionId?: string;
+    holdingPoints?: HoldingHistoryPoint[];
+    priceSamples?: Pick<HoldingHistoryPoint, 'at' | 'quantity' | 'valueUsd' | 'unitPriceUsd'>[];
+    period?: string;
     accountId?: string;
     /** History category key, or 'all' for the whole portfolio. */
     category?: string;
@@ -41,14 +45,13 @@
 
   let container: HTMLDivElement;
   let chart = $state<ECharts | null>(null);
-  let period = $state('30D');
   let from = $state('');
   let to = $state('');
   let historyLoading = $state(false);
   let historyError = $state('');
   let loadedSnapshots = $state<Snapshot[] | null>(null);
   let invalidRange = $derived(period === 'CUSTOM' && !!from && !!to && from > to);
-  type HistoryPoint = Snapshot & { unavailable?: boolean };
+  type HistoryPoint = Pick<Snapshot, 'timestamp' | 'valueUsd' | 'compositionKey' | 'quality' | 'precision' | 'roundingErrorUsd' | 'carryOnly'> & { unavailable?: boolean; marketPriceUsd?: string };
   const periods = ['1D', '7D', '30D', '90D', 'YTD', '1Y', 'ALL', 'CUSTOM'];
   const periodDays: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
   const periodLabels: Record<string, string> = { '1D': 'past 24 hours', '7D': 'past 7 days', '30D': 'past 30 days', '90D': 'past 90 days', YTD: 'year to date', '1Y': 'past year', ALL: 'all time', CUSTOM: 'selected range' };
@@ -67,10 +70,10 @@
   });
   let points = $derived.by(() => {
     if (invalidRange) return [];
-    return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= (range.start ?? 0) && Date.parse(point.timestamp) <= range.end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
+    const saved = (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= (range.start ?? 0) && Date.parse(point.timestamp) <= range.end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
       if (positionId) {
         const item = point.items.find((item) => item.positionId === positionId);
-        return item ? { ...point, valueUsd: item.valueUsd ?? '0', unavailable: item.valueUsd === null, precision: item.precision, roundingErrorUsd: item.roundingErrorUsd, quality: item.valueUsd === null ? 'partial' : item.stale ? 'mixed' : 'complete' } : null;
+        return item ? { ...point, valueUsd: item.valueUsd ?? '0', compositionKey: item.quantity == null ? positionId : new Decimal(item.quantity).toFixed(), unavailable: item.valueUsd === null, precision: item.precision, roundingErrorUsd: item.roundingErrorUsd, quality: item.valueUsd === null ? 'partial' : item.stale ? 'mixed' : 'complete' } : null;
       }
       if (accountId || category !== 'all') {
         const groups = point.summaries?.[accountId ? 'accounts' : 'categories'] ?? groupValuation(point, accountId ? 'account' : 'category');
@@ -79,6 +82,16 @@
       }
       return point;
     }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    if (!positionId || !holdingPoints.length) return saved;
+    const byTime = new Map(saved.map(point => [Date.parse(point.timestamp), point]));
+    for (const entry of [...holdingPoints, ...priceSamples]) {
+      const time = Date.parse(entry.at);
+      if (time < (range.start ?? 0) || time > range.end || byTime.has(time)) continue;
+      byTime.set(time, { timestamp: entry.at, valueUsd: entry.valueUsd ?? '0', unavailable: entry.valueUsd === null,
+        quality: entry.valueUsd === null ? 'partial' : 'complete', carryOnly: false, compositionKey: new Decimal(entry.quantity).toFixed(),
+        marketPriceUsd: 'source' in entry ? undefined : entry.unitPriceUsd ?? undefined });
+    }
+    return [...byTime.values()].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   });
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
@@ -134,6 +147,7 @@
     if (point.unavailable) return 'Not valued at this time';
     if (point.quality === 'partial') return 'Valued portion only';
     if (point.quality === 'mixed') return 'Includes stale values';
+    if (point.marketPriceUsd) return `Market price ${shortPrice(point.marketPriceUsd)} × ${shortQuantity(point.compositionKey)} held`;
     if (point.carryOnly) return 'Carried forward';
     return '';
   }
@@ -231,6 +245,7 @@
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
+  {#if points.some(point => point.marketPriceUsd)}<p class="price-note">Between on-chain balance changes, values use the quantity held and the market price at that time.</p>{/if}
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
   {@render footer?.()}
 </section>
@@ -257,6 +272,7 @@
   .chart-controls { display: flex; flex-direction: column; align-items: stretch; gap: 10px; flex-shrink: 0; }
   .chart-controls .chart-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 0; }
   .chart-controls .chart-filters label { min-width: 0; }
+  .price-note { margin-top: 8px; font-size: 12px; color: var(--muted); }
   .chart-notes { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 12px; color: var(--muted); }
   .chart-notes > span { display: inline-flex; align-items: center; gap: 6px; }
   .legend-line { width: 16px; border-top: 2px dotted var(--partial); display: inline-block; }

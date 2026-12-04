@@ -8,6 +8,8 @@ import { chains } from '../catalog.ts';
 import { safeIconUrl } from '../shared/icon-origins.ts';
 import { stableUuid } from './hash.ts';
 import { sourceProblem, withBudget } from './http.ts';
+import { reconcileBridgeClaims } from './bridge-discovery.ts';
+import { reconcileWalletZero } from './wallet-zero.ts';
 import { fetchCryptoPrices } from './prices.ts';
 import type { PageRenderer } from './renderer.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
@@ -280,17 +282,49 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
   const valid = (result.status === 'ok' || result.status === 'partial') && result.total_usd !== null;
   await rpc('finish_browser_attempt', { p_attempt_id: attempt.attemptId, p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_measured_seconds: result.browser_ms_used === null ? null : result.browser_ms_used / 1000, p_outcome: result.quota_uncertain ? 'unknown' : valid ? 'success' : 'error', p_error: result.error_code, p_retry_after: result.retry_after });
   const current = state.accounts.find((row) => row.id === account.id);
-  const olderSource = result.source_updated_at !== null && current?.totalObservedAt != null && Date.parse(result.source_updated_at) < Date.parse(current.totalObservedAt);
+  if (result.error_code === 'zero_unverified' && current && canSyncWallet(current) && current.version === account.version) {
+    const startVersion = current.version;
+    const observations = await reconcileWalletZero(current, context);
+    const bridge = await reconcileBridgeClaims(current, context, false);
+    observations.push(...bridge.observations);
+    const changed = !current.unverifiedZeroAt && current.observationId !== null && (state.positions.some(row =>
+      row.accountId === current.id && row.source === 'debank' && !row.closed) || (current.totalValueUsd !== null && !new Decimal(current.totalValueUsd).isZero()) || observations.length > 0);
+    if (changed) Object.assign(current, { unverifiedZeroAt: result.fetched_at, stale: true, detailComplete: false, version: startVersion + 1 });
+    problem(bridge.observations.length ? 'bridge_payout_confirmed' : observations.length ? 'onchain_balances_confirmed' : 'zero_unverified');
+    return { observations, changed, scanTransfers:true };
+  }
+  const sourceTime = result.source_updated_at ? Date.parse(result.source_updated_at)
+    : Date.parse(result.fetched_at) - (debankSourceAgeMs(result.source_age) ?? Infinity);
+  const olderSource = valid && ((current?.totalObservedAt != null && sourceTime < Date.parse(current.totalObservedAt))
+    || (current?.observationId && state.observations.some(row => row.accountId === account.id &&
+      (row.onchainBalance?.debankObservationId === current.observationId || row.bridgeSettlement?.debankObservationId === current.observationId)
+      && sourceTime <= Date.parse(row.observedAt))));
   if (!valid || olderSource || !current || !canSyncWallet(current) || current.version !== account.version) {
     problem(olderSource ? 'older_source_observation' : valid ? 'account_changed' : result.error_code ?? result.status);
-    return {};
+    if (!current || !canSyncWallet(current) || current.version !== account.version) return {};
+    if (current.unverifiedZeroAt) {
+      const direct = await reconcileWalletZero(current, context);
+      const bridge = await reconcileBridgeClaims(current, context, false);
+      return { observations: [...direct, ...bridge.observations], scanTransfers: true };
+    }
+    return { scanTransfers: true };
   }
+  // A new page can repeat a previously settled claim. Stage the page until its renewed entitlement has been checked.
+  const paidClaimOnPage = result.positions.some(row => row.protocol === 'Unichain Bridge') &&
+    state.observations.some(row => row.accountId === current.id && row.bridgeSettlement);
+  const before = paidClaimOnPage ? { account: { ...current }, positions: state.positions.map(row => row.accountId === current.id ? { ...row } : row),
+    observations: state.observations.length } : null;
   const { ownerId } = current;
+  const accountVersion = current.version;
+  const listed = new Set(result.positions.map(detail => stableUuid(`${ownerId}:${current.id}:${detail.source_id}`)));
+  // Preserve the actual payout when a verified refresh already dropped a previously visible bridge row.
+  const gone = await reconcileBridgeClaims(current, context, false, listed);
   const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId: account.id, source: 'debank', observedAt: result.fetched_at, fetchedAt: result.fetched_at, sourceAge: result.source_age, parserVersion: result.parser_version, totalValueUsd: result.total_usd, detailComplete: result.detail_complete, precision: result.precision ?? undefined, roundingErrorUsd: result.total_rounding_error_usd });
   const stale = debankObservationStale(observation, result.fetched_at);
   state.observations.push(observation);
   // Positions are valued by amount and market price; the DeBank total stays as the reference the remainder is measured against.
-  Object.assign(current, { valuationMode: 'detailed', totalValueUsd: result.total_usd, totalObservedAt: result.source_updated_at, observationId: observation.id, detailComplete: result.detail_complete, stale, version: current.version + 1 });
+  Object.assign(current, { valuationMode: 'detailed', totalValueUsd: result.total_usd, totalObservedAt: result.source_updated_at, observationId: observation.id, detailComplete: result.detail_complete, stale, version: accountVersion + 1 });
+  delete current.unverifiedZeroAt;
   const ids = new Set<string>();
   for (const detail of result.positions) {
     // The same row of the same wallet keeps its position, and with it its history, from one sync to the next.
@@ -304,9 +338,17 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     if (index < 0) state.positions.push(position); else state.positions[index] = position;
   }
   for (const position of state.positions) {
-    if (position.accountId !== account.id || position.source !== 'debank' || ids.has(position.id)) continue;
+    if (position.accountId !== account.id || position.source !== 'debank' || ids.has(position.id) || gone.closed.has(position.id)) continue;
     // A position missing from the page is gone; whatever DeBank still counts without a row stays in the wallet remainder.
     if (!position.stale || !position.closed) Object.assign(position, { stale: true, closed: true, version: position.version + 1 });
+  }
+  const bridge = await reconcileBridgeClaims(current, context, true);
+  if (bridge.discard && before) {
+    Object.assign(current, before.account);
+    state.positions = before.positions;
+    state.observations.length = before.observations;
+    problem('bridge_claim_unverified');
+    return { scanTransfers: true };
   }
   // Amounts come from this sync; prices from the market, checked against DeBank's own value of each holding.
   const remaining = context.deadline - Date.now();
@@ -321,5 +363,5 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
   for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', accountId: account.id, symbol: mismatch.symbol, code: 'price_mismatch' });
   // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
   if (result.reconciliation_warning) problem('details_incomplete');
-  return { observation };
+  return { observations: [observation, ...gone.observations, ...bridge.observations], scanTransfers:true };
 }

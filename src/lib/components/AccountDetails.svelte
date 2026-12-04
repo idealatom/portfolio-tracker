@@ -1,8 +1,9 @@
 <script lang="ts">
   import { bitcoinFormatLabels } from '#lib/domain/bitcoin.ts';
-  import type { PortfolioData, Snapshot } from '#lib/domain/types.ts';
+  import type { Account, PortfolioData, Snapshot } from '#lib/domain/types.ts';
   import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
   import CopyButton from './CopyButton.svelte';
+  import WalletActivity from './WalletActivity.svelte';
   import HistoryChart from './HistoryChart.svelte';
   import { accountLabels, dateTime, estimateMoney } from './display';
   import { accountKey, formatShare, type AccountRow } from './account-rows.ts';
@@ -10,7 +11,7 @@
    * An account card's body, the same for every type: one summary line, the wallet's address or key, its sync status,
    * then its value over time. Its actions sit in the title row.
    */
-  let { row, data, onrange }: { row: AccountRow; data: PortfolioData; onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
+  let { row, data, onrange, onaccount }: { onaccount: (account: Account) => void; row: AccountRow; data: PortfolioData; onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]> } = $props();
   let account = $derived(row.account);
   let synced = $derived(account.source !== 'manual');
   let key = $derived(accountKey(account));
@@ -59,6 +60,8 @@
   {#if row.unitemized}<p class="account-note">{estimateMoney(row.unitemized.valueUsd, row.unitemized)} of the account total is not broken down into positions.</p>{/if}
   {#if row.sameNames.length}<p class="account-note">Same name as {row.sameNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. Compare the account details before deleting anything.</p>{/if}
 </section>
+
+{#if account.kind === 'evm'}<WalletActivity {data} accountId={account.id} {onaccount} />{/if}
 
 <div class="account-chart"><HistoryChart title={account.archived ? 'Account value · archived' : 'Account value'} current={{ valueUsd: row.shownValue, precision: row.value?.precision, roundingErrorUsd: row.value?.roundingErrorUsd }} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings} accountId={account.id} /></div>
 

@@ -62,5 +62,5 @@ test('keeps investment totals within narrow dialogs and explains wallet and FX s
   await page.goto('/');
   const review = page.locator('.attention-panel');
   await review.locator('summary').click();
-  await expect(review.locator('li').filter({ hasText: 'Cash with no rate' })).toContainText('Investment account · Missing valuation');
+  await expect(review.locator('li').filter({ hasText: 'Cash with no rate' })).toContainText('Investment account · Missing EUR exchange rate');
 });

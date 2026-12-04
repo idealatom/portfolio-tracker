@@ -200,6 +200,7 @@ describe('HTTP to real PostgreSQL persistence', () => {
     await database.query("insert into portfolio_operations(owner_id,idempotency_key,action,result) values($1,'unrelated-request','test','{}')", [second]);
     const started = await (await call({ action: 'read' }, second)).json();
     expect(started.history).toEqual({ snapshots: true, holdings: false });
+    await database.query("insert into holding_history(position_id, at, source, quantity, unit_price_usd, value_usd) values ($1, '2020-01-03T17:15:00Z', 'manual', 42.314, 1, -42.314)", [positionId]);
     const backup = JSON.parse((await (await call({ action: 'export_json' })).json()).backup);
     for (const point of backup.snapshots) point.timestamp = new Date(Date.parse(point.timestamp) - 86_400_000).toISOString();
     expect((await (await call({ action: 'preview_import', backup }, second)).json()).preview.canRestore).toBe(true);
@@ -208,6 +209,9 @@ describe('HTTP to real PostgreSQL persistence', () => {
     const state = (await restored.json()).state;
     expect(state.accounts).toHaveLength(backup.accounts.length);
     expect(state.positions).toHaveLength(backup.positions.length);
+    expect(backup.holdingHistory).toEqual([expect.objectContaining({ positionId, quantity: '42.314', unitPriceUsd: '1', valueUsd: '-42.314', source: 'manual' })]);
+    const reExported = JSON.parse((await (await call({ action: 'export_json' }, second)).json()).backup);
+    expect(reExported.holdingHistory).toEqual([{ ...backup.holdingHistory[0], positionId: state.positions.find((p: Position) => p.name === 'USD cash')?.id }]);
     // The restored history replaces the snapshot of the empty portfolio and starts where the backup's did.
     const saved = await history(second) as unknown as { id: string; timestamp: string }[];
     expect(saved).toHaveLength(backup.snapshots.length);

@@ -4,6 +4,8 @@ import { evaluatePortfolio, mergeQuotes, type parsePositionCsv, type previewImpo
 import type { PortfolioData, PortfolioSettings, Instrument, Quote, Snapshot } from '#lib/domain/types.ts';
 import type { StockSearchResult } from '#lib/server/stocks.ts';
 import { savedTrendPeriod, trendHistoryDays, type PositionHistory } from '#lib/components/display.ts';
+import type { HoldingHistory } from '#lib/domain/holding-history.ts';
+import type { WalletActivity, WalletActivityCursor } from '#lib/domain/wallet-activity.ts';
 import { clock } from './clock';
 import { applyNumberStyle } from './number-style.svelte.ts';
 import { toasts } from './toasts.svelte.ts';
@@ -249,6 +251,26 @@ export const portfolio = new class {
     return result;
   }
 
+  walletActivity(accountId?: string, before?: WalletActivityCursor): Promise<WalletActivity> {
+    return this.request('wallet_activity', { ...(accountId && { accountId }), ...(before && { before }) });
+  }
+
+  loadHoldingHistory(positionId: string): Promise<HoldingHistory> {
+    return this.request('holding_history', { positionId });
+  }
+
+  saveHoldingHistory(positionId: string, at: string, quantity: string, unitPriceUsd?: string): Promise<HoldingHistory> {
+    return this.request('save_holding_history', { positionId, at, quantity, unitPriceUsd });
+  }
+
+  previewHoldingHistory(positionId: string): Promise<HoldingHistory & { previewId: string }> {
+    return this.request('preview_holding_history', { positionId });
+  }
+
+  backfillHoldingHistory(positionId: string, previewId: string): Promise<HoldingHistory> {
+    return this.request('backfill_holding_history', { positionId, previewId });
+  }
+
   async searchStocks(query: string): Promise<StockSearchResult[]> {
     return (await this.request('search_stocks', { query })).stocks;
   }
@@ -363,13 +385,14 @@ export const portfolio = new class {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
       if (this.demo) { toasts.info('Demo mode uses manual values. Market data refreshes on a running server.', { key: 'refresh' }); return; }
-      const response = await this.applyEdit('refresh', { accountId, trigger });
+      const response = await this.applyEdit('refresh', { accountId, trigger, ...(trigger === 'manual' && !accountId ? { quotesOnly: true } : {}) });
       if (trigger !== 'manual') return;
       const status = response.refresh?.status;
-      if (status === 'complete') toasts.success('Manual balances keep their confirmation dates.', { key: 'refresh', title: 'Refresh completed' });
+      if (status === 'complete' && response.refresh?.updated === false) toasts.info('No new quotes were available. Market prices can be checked again after a minute and exchange rates refresh hourly.', { key: 'refresh' });
+      else if (status === 'complete') toasts.success(accountId ? 'Account sync completed.' : 'Checked available prices and exchange rates.', { key: 'refresh', title: 'Refresh completed' });
       else if (status === 'running') toasts.info('A refresh is already running. Its result will appear automatically.', { key: 'refresh' });
-      else if (status === 'partial') toasts.warning('Refresh finished with source warnings. Check the account’s sync status.', { key: 'refresh' });
-      else if (status === 'deferred') toasts.warning('Refresh was not started. Check the sync status and try again after the indicated time.', { key: 'refresh' });
+      else if (status === 'partial') toasts.warning(response.refresh.errors?.[0]?.message ?? 'Refresh finished with source warnings. See the refresh log in Settings.', { key: 'refresh' });
+      else if (status === 'deferred') toasts.warning(response.refresh.errors?.[0]?.message ?? 'Refresh was not started. Check the refresh log in Settings for the next available time.', { key: 'refresh' });
       else toasts.error('Refresh did not complete. Check the sync status before trying again.', { key: 'refresh' });
     });
   }

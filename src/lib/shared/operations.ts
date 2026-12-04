@@ -98,7 +98,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
           });
         }
       }
+      delete account.unverifiedZeroAt;
       if (account.source === 'debank') {
+        if (previous?.source === 'debank' && previous.unverifiedZeroAt) account.unverifiedZeroAt = previous.unverifiedZeroAt;
         if (previous && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');
         Object.assign(account, { totalValueUsd: previous?.totalValueUsd ?? null, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null, detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'debank' ? previous.stale : true });
       }
