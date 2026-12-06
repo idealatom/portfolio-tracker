@@ -50,7 +50,7 @@
   const layerColors: Record<Layer, string> = { crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2', cash: '--chart-3', other: '--chart-6' };
   let selected = $state<Layer[]>([...layers]);
   const layersPreference = 'portfolio-overview-show-layers';
-  let showLayers = $state(true);
+  let showLayers = $state(false);
   let canShowLayers = $derived(hero && category === 'all' && !accountId);
   let layered = $derived(canShowLayers && showLayers);
 
@@ -155,7 +155,7 @@
   });
 
   onMount(() => {
-    if (hero) showLayers = localStorage.getItem(layersPreference) !== 'false';
+    if (hero) showLayers = localStorage.getItem(layersPreference) === 'true';
     let disposed = false;
     let observer: ResizeObserver;
     Promise.all([
@@ -231,9 +231,10 @@
               key === 'crypto' && entry?.combined ? 'Crypto + stablecoins' : layerNames[key], entry?.values?.[key] ?? null
             ] as const);
             const amounts = [...rows, ['Selected', entry?.subtotal ?? null], ['Whole portfolio', point.valueUsd]] as const;
+            const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
             return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
               '<div style="display:flex;justify-content:space-between;gap:18px"><span>' + label + '</span><b>' + (value === null ? 'Unavailable' : displayValue(value, point)) + '</b></div>').join('') +
-              (qualityNote(point) ? '<small>' + qualityNote(point) + '</small>' : '');
+              (note ? '<small>' + note + '</small>' : '');
           }
           const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
           const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
@@ -251,11 +252,11 @@
           itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.5 }, areaStyle: { opacity: 0.66 },
           data: series(point => breakdown.get(point)?.subtotal != null, point => breakdown.get(point)!.values![key]!)
         })) : []),
-        { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: layered ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
+        { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: hero ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
           areaStyle: layered ? undefined : { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
           data: series(point => point.quality !== 'partial') },
-        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
+        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: hero ? false : 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
       ]
     }, true);
   });
