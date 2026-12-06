@@ -1,6 +1,7 @@
 import { hash, timingSafeEqual } from 'node:crypto';
 import { AGENT_TOKEN_LIMIT, createSnapshot, exportPortfolioJson, isUuid, MANUAL_POSITION_LIMIT, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '../domain/index.ts';
-import type { Account, Quote, ValuedItem } from '../domain/types.ts';
+import { attributeHistory, type LayerHolding } from '../domain/layers.ts';
+import type { Account, Quote, Snapshot, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage } from '../shared/refresh-errors.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, READ_ONLY_TOKEN, type AgentAccess, type AgentBackend } from './agent-tools.ts';
@@ -231,12 +232,26 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     return updated(ownerId, caller);
   } });
 
+  async function loadLayerBasis(ownerId: string, snapshots: Snapshot[], onBytes?: (size: number) => void) {
+    const saved = snapshots.filter(point => point.layers);
+    for (let i = 0; i < saved.length; i += 100) {
+      const batch = saved.slice(i, i + 100);
+      const rows = await rpc<Record<string, LayerHolding[]>>('get_layer_holdings', { p_owner_id: ownerId, p_snapshot_ids: batch.map(point => point.id) });
+      if (onBytes) onBytes(Buffer.byteLength(JSON.stringify(rows)));
+      for (const point of batch) point.layerHoldings = rows[point.id];
+    }
+  }
+
   /** The full backup, with every detailed snapshot's items, as long as it stays within what a restore accepts. */
   const exportBackup = async (ownerId: string) => {
     const data = await state(ownerId, { p_history_from: null, p_history_to: null, p_history_details: false });
     const detailed = data.snapshots.filter((snapshot) => snapshot.detailed);
     const encoder = new TextEncoder();
     let bytes = encoder.encode(JSON.stringify(data)).byteLength;
+    await loadLayerBasis(ownerId, data.snapshots, size => {
+      bytes += size;
+      if (bytes > MAX_BODY_BYTES) throw new RequestError('EXPORT_TOO_LARGE', 'This backup exceeds the 64 MiB export limit.', 413);
+    });
     // Immutable snapshot IDs keep equal timestamps and concurrent new snapshots unambiguous.
     for (let offset = 0; offset < detailed.length; offset += 20) {
       const batch = new Map(detailed.slice(offset, offset + 20).map((snapshot) => [snapshot.id, snapshot]));
@@ -268,6 +283,19 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       if (!isUuid(input.id)) throw new RequestError('INVALID_REQUEST', 'Invalid token ID.');
       await rpc('revoke_agent_token', { p_owner_id: ownerId, p_token_id: input.id });
       return tokens(ownerId);
+    } },
+    portfolio_attribution: { access: 'session', run: async (ownerId, input) => {
+      const from = isoInstant(input.from), to = isoInstant(input.to);
+      if (!from || !to || from > to) throw new RequestError('INVALID_REQUEST', 'Choose a valid history range.');
+      const { snapshots } = await state(ownerId, { p_history_from: from, p_history_to: to });
+      await loadLayerBasis(ownerId, snapshots);
+      const legacy = snapshots.filter(point => !point.layers && point.detailed);
+      for (let i = 0; i < legacy.length; i += 20) {
+        const batch = new Map(legacy.slice(i, i + 20).map(point => [point.id, point]));
+        const rows = await rpc<{ snapshotId: string; item: ValuedItem }[]>('get_snapshot_items', { p_owner_id: ownerId, p_snapshot_ids: [...batch.keys()] });
+        for (const row of rows) batch.get(row.snapshotId)?.items.push(row.item);
+      }
+      return attributeHistory(snapshots);
     } },
     search_stocks: { access: 'read', run: async (_, input) => {
       if (typeof input.query !== 'string') throw new RequestError('INVALID_REQUEST', 'Enter a company name or ticker.');

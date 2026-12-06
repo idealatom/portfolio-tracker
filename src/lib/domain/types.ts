@@ -143,6 +143,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   positionId: string | null;
   instrumentId: string | null;
   instrumentKey: string | null;
+  /** Verified stablecoin identity of a DeFi leg for history attribution. */
+  layerInstrumentKey?: string;
   name: string;
   assetType: AssetType;
   category: AssetType | 'deposits' | 'unallocated';
@@ -191,6 +193,8 @@ export interface ValuationGroup extends Pick<Observation, 'precision' | 'roundin
   missingCount: number;
 }
 
+import type { LayerHolding, LayerValues } from './layers.ts';
+
 export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
   id: string;
   ownerId: string;
@@ -198,6 +202,8 @@ export interface Snapshot extends Omit<PortfolioValuation, 'items'> {
   reason: 'manual' | 'refresh' | 'daily' | 'archive' | 'import' | 'mode_change';
   idempotencyKey: string;
   calculationVersion: string;
+  layers?: LayerValues;
+  layerHoldings?: LayerHolding[];
   carryOnly: boolean;
   detailed: boolean;
   items: ValuedItem[];

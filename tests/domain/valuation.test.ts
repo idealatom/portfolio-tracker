@@ -1,3 +1,5 @@
+import { attributeHistory, chartLayerOrder, chartLayerStack, chartLayerValues, layers, snapshotLayers } from '../../src/lib/domain/layers';
+import type { Snapshot } from '../../src/lib/domain/types';
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
 import { compareSnapshots, createSnapshot } from '../../src/lib/domain/history';
@@ -437,5 +439,142 @@ describe('DeBank wallets valued by their positions', () => {
   it('counts a DeBank lock label as locked', () => {
     const valuation = evaluatePortfolio(data({ positions: [{ ...holding, kind: 'defi', protocol: 'Dolomite', pool: 'Locked', locked: true }] }), now);
     expect(groupValuation(valuation, 'availability')).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'locked', valueUsd: '1000' })]));
+  });
+});
+
+describe('portfolio layer history', () => {
+  const at = (data: PortfolioData, day: number, detailed = false) => createSnapshot(data, {
+    id: String(day), idempotencyKey: String(day), ownerId: 'u', reason: 'daily', timestamp: new Date(Date.parse(now) + day * 86400000).toISOString(), detailed
+  });
+  const cryptoState = () => {
+    const data = state([{ ...position, assetType: 'crypto', quantity: '1', manualUnitPrice: '100' }]);
+    data.instruments = [{ ...instrument, assetType: 'crypto', provider: 'coingecko', providerId: 'bitcoin' }];
+    return data;
+  };
+  it('reconciles adjacent price and quantity effects through a transfer and a later price move', () => {
+    const data = cryptoState();
+    const first = at(data, 0);
+    data.positions[0] = { ...data.positions[0], quantity: '2', manualUnitPrice: '110' };
+    const second = at(data, 1);
+    const group = (points: Snapshot[]) => attributeHistory(points).groups.find(row => row.layer === 'crypto')!;
+    expect(group([first, second])).toMatchObject({ price: '10', quantity: '110', change: '120', residual: '0' });
+    data.accounts.push({ ...account, id: 'second' });
+    data.positions = [{ ...data.positions[0], accountId: 'second', id: 'new-holding' }];
+    const third = at(data, 2);
+    expect(group([second, third])).toMatchObject({ change: '0', quantity: '0', residual: '0', instruments: [{ change: '0' }] });
+    data.positions[0].manualUnitPrice = '100';
+    expect(group([first, second, third, at(data, 3)])).toMatchObject({ price: '-10', quantity: '110', change: '100' });
+    data.positions = [];
+    expect(group([third, at(data, 3)])).toMatchObject({ quantity: '-220', residual: '0' });
+  });
+  it('tracks depegs by identity, values debt with its sign and keeps legacy ambiguity visible', () => {
+    const data = cryptoState();
+    data.instruments[0].providerId = 'usd-coin';
+    data.positions[0] = { ...data.positions[0], quantity: '10', direction: 'liability', manualUnitPrice: '1' };
+    const first = at(data, 0);
+    data.positions[0].manualUnitPrice = '0.8';
+    const second = at(data, 1, true);
+    expect(second.layers).toMatchObject({ stable: '-8', crypto: '0' });
+    expect(attributeHistory([first, second]).groups.find(row => row.layer === 'stable')).toMatchObject({ price: '2', quantity: '0' });
+    delete first.layers; delete first.layerHoldings;
+    delete second.layers; delete second.layerHoldings;
+    expect(snapshotLayers(first)).toMatchObject({ crypto: null, stable: null, cash: '0' });
+    expect(attributeHistory([first, second]).recovered[second.id].stable).toBe('-8');
+    expect(attributeHistory([first, second]).groups.find(row => row.layer === 'stable')?.available).toBe(false);
+  });
+  it('keeps alternating legacy observations on one comparable stack and preserves the valued portion of partial snapshots', () => {
+    const data = cryptoState();
+    data.instruments.push({ ...data.instruments[0], id: 'usdc', providerId: 'usd-coin' });
+    data.positions.push({ ...data.positions[0], id: 'stable', instrumentId: 'usdc', manualUnitPrice: '1', quantity: '40' });
+    const compact = at(data, 0);
+    const detailed = at(data, 1, true);
+    for (const point of [compact, detailed]) {
+      delete point.layers;
+      delete point.layerHoldings;
+    }
+    const report = attributeHistory([compact, detailed]);
+    for (const point of [compact, detailed]) {
+      expect(chartLayerValues(point, layers, report.recovered[point.id])).toMatchObject({
+        combined: true, values: { crypto: '140', stable: '0' }, subtotal: '140'
+      });
+    }
+    expect(chartLayerValues(compact, ['stable'])).toMatchObject({ subtotal: null, splitUnavailable: true });
+    expect(chartLayerValues(compact, ['crypto'])).toMatchObject({ subtotal: null, splitUnavailable: true });
+    expect(chartLayerValues(compact, ['cash'])).toMatchObject({ subtotal: '0', splitUnavailable: false });
+    expect(chartLayerValues(detailed, ['stable'], report.recovered[detailed.id]).subtotal).toBe('40');
+
+    data.positions.push({ ...data.positions[0], id: 'unpriced', manualUnitPrice: null });
+    const partial = at(data, 2);
+    const valued = attributeHistory([partial]).valued[partial.id];
+    expect(partial.layers?.crypto).toBeNull();
+    expect(chartLayerValues(partial, layers, valued)).toMatchObject({
+      combined: false, values: { crypto: '100', stable: '40' }, subtotal: '140'
+    });
+  });
+  it('orders calm layers first and keeps priced bands when a selected legacy layer has no split', () => {
+    const sample = (hour: number, crypto: string | null, cash: string, equity: string) => ({
+      timestamp: new Date(Date.parse(now) + hour * 3_600_000).toISOString(), combined: false,
+      values: { cash, crypto, equity, other: '0', stable: '40' }
+    });
+    expect(chartLayerOrder([sample(0, '100', '500', '80'), sample(1, '140', '500', '85')]))
+      .toEqual(['cash', 'stable', 'other', 'equity', 'crypto']);
+    const stack = chartLayerStack([
+      sample(0, null, '500', '80'), sample(1, '100', '500', '85'), sample(2, null, '500', '86'),
+      sample(3, '120', '500', '87'), sample(4, '140', '500', '90')
+    ], ['cash', 'equity', 'crypto']);
+    expect(stack.rows.map(row => row.values)).toEqual([
+      [500, 80, null], [500, 85, null], [500, 86, null], [null, null, null], [500, 87, 120], [500, 90, 140]
+    ]);
+    expect(stack.markers).toEqual([[], [], [[sample(1, '100', '500', '85').timestamp, 685]]]);
+    const stableOnly = chartLayerStack([0, 1, 2].map(hour => {
+      const row = sample(hour, null, '500', '80');
+      return { ...row, values: { ...row.values, stable: hour === 1 ? '-40' : null } };
+    }), ['cash', 'equity', 'stable']);
+    expect(stableOnly.markers).toEqual([[], [], [[sample(1, null, '500', '80').timestamp, -40]]]);
+    const combined = chartLayerStack([0, 1].map(hour => ({
+      ...sample(hour, '140', '500', '80'), combined: true
+    })), ['cash', 'stable', 'crypto']);
+    expect(combined.order).toEqual(['cash', 'stable', 'combinedCrypto', 'crypto']);
+    expect(combined.rows.map(row => row.values)).toEqual([[500, null, 140, null], [500, null, 140, null]]);
+    expect(chartLayerStack([sample(0, '100', '500', '80')], []).markers).toEqual([]);
+  });
+  it('keeps Binance-Peg USDT in stablecoins when depegged and reclassifies snapshots with its saved identity', () => {
+    const data = cryptoState();
+    Object.assign(data.instruments[0], {
+      chainId: '56', contractAddress: '0x55d398326f99059ff775485246999027b3197955'
+    });
+    data.positions[0].manualUnitPrice = '0.8';
+    data.positions[0].quantity = '10';
+    const snapshot = at(data, 0);
+    expect(snapshot.layers).toMatchObject({ stable: '8', crypto: '0' });
+    const legacy = { ...snapshot, layers: { ...snapshot.layers!, crypto: '8', stable: '0' },
+      layerHoldings: snapshot.layerHoldings!.map(row => ({ ...row, layer: 'crypto' as const })) };
+    const report = attributeHistory([legacy]);
+    expect(chartLayerValues(legacy, ['stable'], report.recovered[snapshot.id]).subtotal).toBe('8');
+    expect(legacy.layers.crypto).toBe('8');
+
+    data.positions[0].kind = 'defi';
+    data.positions[0].protocol = 'Lending';
+    const lending = at(data, 1, true);
+    expect(lending.items[0]).toMatchObject({ instrumentKey: null });
+    expect(lending.layers).toMatchObject({ stable: '8', crypto: '0' });
+    expect(lending.layerHoldings?.[0].instrument).toBe('erc20:56:0x55d398326f99059ff775485246999027b3197955');
+  });
+  it('includes FX and separates manual revaluations and fees into the residual', () => {
+    const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },
+      { ...position, id: 'private', assetType: 'private', valuationMode: 'manual_total', manualTotalValue: '100', instrumentId: null }]);
+    data.quotes = [fx('EUR', '1')];
+    const first = at(data, 0);
+    data.quotes = [fx('EUR', '1.5')];
+    data.positions[0].entryPrice = '10'; data.positions[0].feePercent = '10';
+    data.positions[1].manualTotalValue = '120';
+    const groups = attributeHistory([first, at(data, 1)]).groups;
+    expect(groups.find(row => row.layer === 'equity')).toMatchObject({ change: '7', price: '10', residual: '-3' });
+    expect(groups.find(row => row.layer === 'other')).toMatchObject({ change: '20', price: '0', residual: '20' });
+  });
+  it('reconciles itemized positions and the unallocated remainder of a total-valued account once', () => {
+    const data = state([{ ...position, quantity: '1', manualUnitPrice: '80', observationId: 'current' }]);
+    data.accounts[0] = { ...account, kind: 'evm', valuationMode: 'account_total', totalValueUsd: '100', observationId: 'current' };
+    expect(at(data, 0).layers).toMatchObject({ equity: '80', crypto: '20' });
   });
 });

@@ -1,3 +1,4 @@
+import { layers, layerValues } from './layers.ts';
 import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
@@ -51,7 +52,7 @@ const schemas: Record<string, Record<string, string>> = {
   },
   items: {
     availability: '~available|locked|unknown',
-    key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text',
+    key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text', layerInstrumentKey: '~text',
     name: 'id', assetType: assetTypes, category: `${assetTypes}|deposits|unallocated`, assetClass: `~${ASSET_CLASSES.join('|')}`, kind: 'position|account_total|unallocated',
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',
@@ -61,6 +62,8 @@ const schemas: Record<string, Record<string, string>> = {
   },
   settings: { timezone: 'timezone', timeFormat: '~12h|24h', numberFormat: `~${NUMBER_FORMATS.join('|')}`, currencyFormat: `~${CURRENCY_FORMATS.join('|')}`, observationStartedAt: '?date' },
   breakdown: { supplyUsd: '?decimal', debtUsd: '?decimal', rewardsUsd: '?decimal' },
+  layers: Object.fromEntries(layers.map(key => [key, '?signed'])),
+  layerHolding: { key: 'id', instrument: '?id', name: 'text', layer: layers.join('|'), valueUsd: '?signed', quantity: '?signed', priceUsd: '?decimal', direct: 'boolean', stale: 'boolean' },
   groups: { key: 'id', label: 'text', valueUsd: 'signed', sharePercent: '?decimal', missingCount: 'integer', ...precisionFields }
 };
 
@@ -104,6 +107,11 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     if (source.breakdown !== undefined) result.breakdown = cleanRecord(source.breakdown, 'breakdown', `${path}.breakdown`, issues);
   }
   if (schema === 'snapshots') {
+    if (source.layers !== undefined) result.layers = cleanRecord(source.layers, 'layers', path + '.layers', issues);
+    if (source.layerHoldings !== undefined) {
+      if (!Array.isArray(source.layerHoldings)) issues?.push({ path, message: 'Expected layer holdings.' });
+      else result.layerHoldings = source.layerHoldings.map((row, index) => cleanRecord(row, 'layerHolding', path + '.layerHoldings.' + index, issues));
+    }
     if (!Array.isArray(source.items)) issues?.push({ path: `${path}.items`, message: 'Expected snapshot items.' });
     result.items = Array.isArray(source.items) ? source.items.map((item, index) => cleanRecord(item, 'items', `${path}.items.${index}`, issues)) : [];
     if (source.summaries !== undefined) {
@@ -168,6 +176,12 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   data.snapshots.forEach((snapshot, index) => {
     if (snapshot.valuedCount > snapshot.totalCount) issues.push({ path: `snapshots.${index}.valuedCount`, message: 'Valued count exceeds total count.' });
     if (!agrees(new Decimal(snapshot.assetsUsd).minus(snapshot.liabilitiesUsd), snapshot.valueUsd)) issues.push({ path: `snapshots.${index}.valueUsd`, message: 'Historical assets, liabilities and net value do not agree.' });
+    if (snapshot.layerHoldings) {
+      const totals = layerValues(snapshot.layerHoldings);
+      if (!snapshot.layers || layers.some(key => totals[key] !== snapshot.layers![key]) ||
+        new Set(snapshot.layerHoldings.map(row => row.key)).size !== snapshot.layerHoldings.length)
+        issues.push({ path: 'snapshots.' + index + '.layers', message: 'Layer totals or holding keys disagree with the snapshot basis.' });
+    }
     if (snapshot.summaries) {
       for (const field of ['accounts', 'categories'] as const) {
         const groups = snapshot.summaries[field];
@@ -257,6 +271,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
     row.idempotencyKey = `import:${row.id}`;
     delete row.observationFingerprint;
     row.summaries?.accounts.forEach((group) => { group.key = mapped(group.key); });
+    row.layerHoldings?.forEach(item => { item.key = key(item.key); item.instrument = identity(item.instrument); });
     row.items.forEach((item) => {
       item.key = key(item.key);
       item.accountId = mapped(item.accountId);

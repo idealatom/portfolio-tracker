@@ -1,4 +1,5 @@
 import { Decimal } from './decimal.ts';
+import { isStablecoinIdentity } from './layers.ts';
 import { instrumentIdentity } from './validation.ts';
 import { fingerprint, quoteIndex, type QuoteIndex } from './records.ts';
 import type { Account, AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, PriceReminder, Quote, ValuedItem, ValuationGroup } from './types.ts';
@@ -238,11 +239,13 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       }
       const { instrumentIdentity: identity, investment, ...values } = evaluated;
       const symbol = (position.privateInstrument ?? instrument)?.symbol;
+      const layerInstrumentKey = position.kind === 'defi' && identity && isStablecoinIdentity(identity) ? identity : undefined;
       const unitPriceUsd = values.valueUsd !== null && position.quantity !== null && new Decimal(position.quantity).gt(0)
         ? new Decimal(values.valueUsd).abs().div(position.quantity).toFixed() : null;
       accountItems.push({
         ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: position.kind === 'defi' ? null : identity, name: position.name, assetType: position.assetType,
+        ...(layerInstrumentKey ? { layerInstrumentKey } : {}),
         category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType,
         assetClass: position.assetType === 'crypto' && isStablecoin(symbol, unitPriceUsd, pegUsd) ? 'cash' : typeClasses[position.assetType],
         kind: 'position', direction: position.direction,
