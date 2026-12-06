@@ -93,7 +93,8 @@ export function snapshotLayers(point: Snapshot): LayerValues | undefined {
 export function chartLayerValues(point: Snapshot, selected: Layer[], split?: LayerValues) {
   const bothCrypto = selected.includes('crypto') && selected.includes('stable');
   const combined = bothCrypto && !point.layers && point.summaries?.categories.some(group => group.key === 'crypto' || group.key === 'unallocated');
-  const values = combined ? categoryLayers(point, true, true) : split ?? snapshotLayers(point);
+  const values = combined ? categoryLayers(point, true, true)
+    : split ?? point.layers ?? (point.items.length ? snapshotLayers(point) : categoryLayers(point, false, true));
   const subtotal = selectedValue(values, selected);
   return { values, subtotal, combined: !!combined };
 }
@@ -105,6 +106,54 @@ export function selectedValue(values: LayerValues | undefined, selected: Layer[]
     sum = sum.plus(values[key]);
   }
   return sum.toFixed();
+}
+
+type ChartLayerSample = Pick<ReturnType<typeof chartLayerValues>, 'values' | 'combined'> & { timestamp: string };
+
+const quietFirst: Layer[] = ['cash', 'stable', 'equity', 'other', 'crypto'];
+
+/** Order by mean absolute USD change between comparable observations, independently of the filters. */
+export function chartLayerOrder(samples: ChartLayerSample[]): Layer[] {
+  const volatility = new Map(quietFirst.map(layer => {
+    let total = 0, count = 0;
+    for (let i = 1; i < samples.length; i++) {
+      const before = samples[i - 1], after = samples[i];
+      const start = before.values?.[layer], end = after.values?.[layer];
+      if (start == null || end == null || Date.parse(after.timestamp) - Date.parse(before.timestamp) > historyGapMs) continue;
+      if ((layer === 'stable' || layer === 'crypto') && before.combined !== after.combined) continue;
+      if (layer === 'stable' && before.combined) continue;
+      total += Math.abs(Number(end) - Number(start));
+      count++;
+    }
+    return [layer, count ? total / count : 0] as const;
+  }));
+  return [...quietFirst].sort((a, b) => volatility.get(a)! - volatility.get(b)!);
+}
+
+/** Draw known bands through missing layers, with a break where the set of stacked values changes. */
+export function chartLayerStack(samples: ChartLayerSample[], order: Layer[]) {
+  const times = samples.map(sample => Date.parse(sample.timestamp));
+  const showsBoth = order.includes('crypto') && order.includes('stable');
+  const rows = samples.map((sample, index) => order.map(layer => {
+    const value = sample.values?.[layer];
+    if (value == null) return null;
+    const connected = [index - 1, index + 1].some(neighbor =>
+      samples[neighbor]?.values?.[layer] != null && Math.abs(times[neighbor] - times[index]) <= historyGapMs);
+    // A single detailed snapshot among compact snapshots still appears in the tooltip.
+    return connected || Number(value) === 0 ? Number(value) : null;
+  }));
+  return rows.flatMap((values, index) => {
+    const row = { timestamp: samples[index].timestamp, values };
+    if (!index) return [row];
+    const previous = rows[index - 1];
+    const coverageChanged = values.some((value, layer) => (value === null) !== (previous[layer] === null)
+      && (value ?? previous[layer]) !== 0);
+    const splitChanged = showsBoth && samples[index].combined !== samples[index - 1].combined;
+    if (times[index] > times[index - 1] && (times[index] - times[index - 1] > historyGapMs || coverageChanged || splitChanged)) {
+      return [{ timestamp: new Date(times[index] - 1).toISOString(), values: order.map(() => null) }, row];
+    }
+    return [row];
+  });
 }
 
 export interface Movement {

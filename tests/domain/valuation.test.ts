@@ -1,4 +1,4 @@
-import { attributeHistory, chartLayerValues, layers, snapshotLayers } from '../../src/lib/domain/layers';
+import { attributeHistory, chartLayerOrder, chartLayerStack, chartLayerValues, layers, snapshotLayers } from '../../src/lib/domain/layers';
 import type { Snapshot } from '../../src/lib/domain/types';
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
@@ -508,6 +508,21 @@ describe('portfolio layer history', () => {
     expect(chartLayerValues(partial, layers, valued)).toMatchObject({
       combined: false, values: { crypto: '100', stable: '40' }, subtotal: '140'
     });
+  });
+  it('orders calm layers first and keeps priced bands when a selected legacy layer has no split', () => {
+    const sample = (hour: number, crypto: string | null, cash: string, equity: string) => ({
+      timestamp: new Date(Date.parse(now) + hour * 3_600_000).toISOString(), combined: false,
+      values: { cash, crypto, equity, other: '0', stable: '40' }
+    });
+    expect(chartLayerOrder([sample(0, '100', '500', '80'), sample(1, '140', '500', '85')]))
+      .toEqual(['cash', 'stable', 'other', 'equity', 'crypto']);
+    const rows = chartLayerStack([
+      sample(0, null, '500', '80'), sample(1, '100', '500', '85'), sample(2, null, '500', '86'),
+      sample(3, '120', '500', '87'), sample(4, '140', '500', '90')
+    ], ['cash', 'equity', 'crypto']);
+    expect(rows.map(row => row.values)).toEqual([
+      [500, 80, null], [500, 85, null], [500, 86, null], [null, null, null], [500, 87, 120], [500, 90, 140]
+    ]);
   });
   it('includes FX and separates manual revaluations and fees into the residual', () => {
     const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },

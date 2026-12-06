@@ -1,6 +1,6 @@
 <script lang="ts">
   import LayerMovements from './LayerMovements.svelte';
-  import { chartLayerValues, historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, type Attribution, type Layer } from '#lib/domain/layers.ts';
+  import { chartLayerOrder, chartLayerStack, chartLayerValues, historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, type Attribution, type Layer } from '#lib/domain/layers.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { onMount, untrack, type Snippet } from 'svelte';
   import type { ECharts } from 'echarts';
@@ -97,9 +97,17 @@
       return point;
     }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   });
+  let allLayers = $derived(layered ? points.map(point => ({
+    timestamp: point.timestamp,
+    ...chartLayerValues(point, layers, report?.valued?.[point.id] ?? report?.recovered[point.id])
+  })) : []);
+  let orderedLayers = $derived(chartLayerOrder(allLayers).filter(layer => selected.includes(layer)));
   let breakdown = $derived(new Map(layered ? points.map(point => [point, chartLayerValues(
     point, selected, report?.valued?.[point.id] ?? report?.recovered[point.id]
   )]) : []));
+  let stack = $derived(chartLayerStack([...breakdown].map(([point, entry]) => ({
+    timestamp: point.timestamp, ...entry
+  })), orderedLayers));
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
   /** The usual time between observations in the window: a window that opens between two of them has not started late. */
@@ -217,7 +225,7 @@
       aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
       grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
       tooltip: {
-        trigger: 'axis', confine: true, renderMode: 'html', backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
+        trigger: 'axis', triggerOn: 'mousemove|click', confine: true, renderMode: 'html', backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
         extraCssText: `box-shadow:${token('--shadow-pop', '0 8px 24px #142c3526')};border-radius:10px;`,
         axisPointer: { type: 'line', lineStyle: { color: token('--chart-pointer', '#9fb0b5'), type: 'dashed', width: 1 } },
         formatter: (params: unknown) => {
@@ -227,14 +235,18 @@
           if (!point) return '';
           if (layered) {
             const entry = breakdown.get(point);
-            const rows = selected.filter(key => key !== 'stable' || !entry?.combined).map(key => [
+            const rows = orderedLayers.filter(key => key !== 'stable' || !entry?.combined).map(key => [
               key === 'crypto' && entry?.combined ? 'Crypto + stablecoins' : layerNames[key], entry?.values?.[key] ?? null
             ] as const);
             const amounts = [...rows, ['Selected', entry?.subtotal ?? null], ['Whole portfolio', point.valueUsd]] as const;
-            const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
+            const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : '',
+              entry?.combined ? 'Older snapshot groups crypto and stablecoins' : '',
+              selected.length && entry?.subtotal == null ? 'Some selected layers are unavailable' : '',
+              report?.groups.some(group => selected.includes(group.layer) && group.incomplete)
+                ? 'Unexplained includes intervals without comparable holdings' : ''].filter(Boolean);
             return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
               '<div style="display:flex;justify-content:space-between;gap:18px"><span>' + label + '</span><b>' + (value === null ? 'Unavailable' : displayValue(value, point)) + '</b></div>').join('') +
-              (note ? '<small>' + note + '</small>' : '');
+              note.map(value => '<div><small>' + value + '</small></div>').join('');
           }
           const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
           const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
@@ -247,10 +259,10 @@
       xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
       yAxis: { type: 'value', scale: !layered, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
       series: [
-        ...(layered ? layers.filter(key => selected.includes(key)).map(key => ({
+        ...(layered ? orderedLayers.map((key, index) => ({
           name: layerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: false, connectNulls: false,
           itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.5 }, areaStyle: { opacity: 0.66 },
-          data: series(point => breakdown.get(point)?.subtotal != null, point => breakdown.get(point)!.values![key]!)
+          data: stack.map(row => [row.timestamp, row.values[index]])
         })) : []),
         { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: hero ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
@@ -308,12 +320,6 @@
     <div class="layer-totals"><span><i></i>Whole portfolio</span><span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{subtotal == null ? '—' : displayValue(subtotal, historicalEnd ? last : current ?? last)}</strong>{#if subtotal != null && partialSubtotal && selected.length} <small>· partial</small>{/if}</span></div>
   {/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
-  {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
-  {#if layered && selected.length && points.some(point => breakdown.get(point)?.subtotal == null)}
-    <small class="muted">Gaps in layer history.</small>
-  {:else if layered && points.some(point => breakdown.get(point)?.combined)}
-    <small class="muted">Older snapshots group crypto and stablecoins.</small>
-  {/if}
   {@render footer?.()}
   {#if layered}<LayerMovements {selected} {report} error={reportError} busy={reportBusy} />{/if}
 </section>
@@ -351,9 +357,6 @@
   .chart-controls { display: flex; flex-direction: column; align-items: stretch; gap: 10px; flex-shrink: 0; }
   .chart-controls .chart-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 0; }
   .chart-controls .chart-filters label { min-width: 0; }
-  .chart-notes { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 12px; color: var(--muted); }
-  .chart-notes > span { display: inline-flex; align-items: center; gap: 6px; }
-  .legend-line { width: 16px; border-top: 2px dotted var(--partial); display: inline-block; }
   .hero :global(.chart-wrap) { height: 300px; }
   @media (max-width: 780px) {
     .hero .chart-head { flex-direction: column; align-items: stretch; gap: 12px; }

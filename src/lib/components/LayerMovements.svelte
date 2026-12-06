@@ -17,12 +17,11 @@
   {/each}
 {/snippet}
 
+{#if error || busy || visible.some(row => row.available)}
 <section class="movement-panel" aria-label="Portfolio change drivers" aria-busy={busy}>
   <h3>What moved your portfolio</h3>
   {#if error}<p class="form-error" role="alert">{error}</p>
   {:else if busy}<p class="muted" role="status">Loading change drivers…</p>
-  {:else if !selected.length}<p class="muted">Select a layer to see its contribution.</p>
-  {:else if !visible.some(row => row.available)}<p class="muted">Insufficient data for the selected period.</p>
   {:else}
     {#if ranked.length}<div class="drivers"><span>Largest price moves</span>{#each ranked as row}<strong>{row.name} <b class:negative={Number(row.price) < 0}>{signedMoney(row.price)}</b></strong>{/each}</div>{/if}
     <div class="movement-row labels"><span>Asset layer</span>{#each columns as [, label]}<span>{label}</span>{/each}</div>
@@ -34,16 +33,15 @@
         </button>
         {@render amounts(row, row.available, row.hasComparableInterval)}
       </div>
-      {#if !row.available}<small class="muted">Insufficient data for this layer.</small>
-      {:else if expanded.includes(row.layer)}
+      {#if row.available && expanded.includes(row.layer)}
         {#each row.instruments as instrument (instrument.id)}
           <div class="movement-row detail"><span>{instrument.name}</span>{@render amounts(instrument, true)}</div>
         {/each}
       {/if}
     {/each}
-    {#if visible.some(row => row.incomplete)}<small class="muted">Intervals without comparable holdings are included in Unexplained.</small>{/if}
   {/if}
 </section>
+{/if}
 
 <style>
   .movement-panel { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; }
