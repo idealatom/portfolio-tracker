@@ -143,6 +143,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   positionId: string | null;
   instrumentId: string | null;
   instrumentKey: string | null;
+  /** Verified stablecoin identity of a DeFi leg for history attribution. */
+  layerInstrumentKey?: string;
   name: string;
   assetType: AssetType;
   category: AssetType | 'deposits' | 'unallocated';

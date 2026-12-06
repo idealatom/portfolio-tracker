@@ -30,7 +30,7 @@ const stableContracts = new Set([
 ]);
 const exchangeStables = new Set('USDC USDT USDT0 DAI USDS USDE FDUSD PYUSD TUSD USDP GUSD BUSD USDBC FRAX FRXUSD LUSD BOLD GHO CRVUSD DOLA USD0 USD1 RLUSD USDG USDTB AUSD USDF FEUSD USDHL USDXL EURC EURE EURS EURCV EURA'.split(' '));
 
-function stableIdentity(key: string | null) {
+export function isStablecoinIdentity(key: string | null | undefined) {
   if (!key) return false;
   if (stableContracts.has(key.toLowerCase())) return true;
   const coin = /^crypto:(?:coingecko:|defillama:coingecko:)(.+)$/.exec(key);
@@ -39,14 +39,14 @@ function stableIdentity(key: string | null) {
 }
 
 function itemLayer(item: ValuedItem): Layer {
-  if (item.assetType === 'crypto') return stableIdentity(item.instrumentKey) ? 'stable' : 'crypto';
+  if (item.assetType === 'crypto') return isStablecoinIdentity(item.instrumentKey ?? item.layerInstrumentKey) ? 'stable' : 'crypto';
   if (item.assetType === 'equity' || item.assetType === 'fund') return 'equity';
   return item.assetType === 'cash' ? 'cash' : 'other';
 }
 
 export function layerHoldings(items: ValuedItem[]): LayerHolding[] {
   return items.filter(item => item.includedInAllocation).map(item => ({
-    key: item.key, instrument: item.instrumentKey ?? (item.assetType === 'cash' ? 'cash:' + item.currency : null),
+    key: item.key, instrument: item.instrumentKey ?? item.layerInstrumentKey ?? (item.assetType === 'cash' ? 'cash:' + item.currency : null),
     name: item.instrumentKey || item.assetType !== 'cash' ? item.name : item.currency,
     layer: itemLayer(item), valueUsd: item.valueUsd,
     quantity: item.quantity === null ? null : new Decimal(item.quantity).times(item.direction === 'liability' ? -1 : 1).toFixed(),
@@ -226,7 +226,7 @@ export function attributeHistory(points: Snapshot[]): Attribution {
   const observations = [...points].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)).map(point => {
     let reclassified = false;
     const basis = point.layerHoldings?.map(row => {
-      if (row.layer !== 'crypto' || !stableIdentity(row.instrument)) return row;
+      if (row.layer !== 'crypto' || !isStablecoinIdentity(row.instrument)) return row;
       reclassified = true;
       return { ...row, layer: 'stable' as const };
     }) ?? (point.detailed && (point.items.length || !point.totalCount) ? layerHoldings(point.items) : undefined);

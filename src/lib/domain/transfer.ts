@@ -52,7 +52,7 @@ const schemas: Record<string, Record<string, string>> = {
   },
   items: {
     availability: '~available|locked|unknown',
-    key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text',
+    key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text', layerInstrumentKey: '~text',
     name: 'id', assetType: assetTypes, category: `${assetTypes}|deposits|unallocated`, assetClass: `~${ASSET_CLASSES.join('|')}`, kind: 'position|account_total|unallocated',
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',

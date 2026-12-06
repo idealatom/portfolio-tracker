@@ -552,6 +552,13 @@ describe('portfolio layer history', () => {
     const report = attributeHistory([legacy]);
     expect(chartLayerValues(legacy, ['stable'], report.recovered[snapshot.id]).subtotal).toBe('8');
     expect(legacy.layers.crypto).toBe('8');
+
+    data.positions[0].kind = 'defi';
+    data.positions[0].protocol = 'Lending';
+    const lending = at(data, 1, true);
+    expect(lending.items[0]).toMatchObject({ instrumentKey: null });
+    expect(lending.layers).toMatchObject({ stable: '8', crypto: '0' });
+    expect(lending.layerHoldings?.[0].instrument).toBe('erc20:56:0x55d398326f99059ff775485246999027b3197955');
   });
   it('includes FX and separates manual revaluations and fees into the residual', () => {
     const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },
