@@ -58,11 +58,27 @@ export function layerHoldings(items: ValuedItem[]): LayerHolding[] {
 function emptyValues(): LayerValues {
   return { crypto: '0', stable: '0', equity: '0', cash: '0', other: '0' };
 }
-export function layerValues(holdings: LayerHolding[]): LayerValues {
+export function layerValues(holdings: LayerHolding[], valuedOnly = false): LayerValues {
   const values = emptyValues();
   for (const row of holdings) {
+    if (valuedOnly && row.valueUsd === null) continue;
     const value = values[row.layer];
     values[row.layer] = value === null || row.valueUsd === null ? null : new Decimal(value).plus(row.valueUsd).toFixed();
+  }
+  return values;
+}
+
+function categoryLayers(point: Snapshot, combineCrypto: boolean, valuedOnly: boolean): LayerValues | undefined {
+  if (!point.summaries) return undefined;
+  const values = emptyValues();
+  for (const group of point.summaries.categories) {
+    const crypto = group.key === 'crypto' || group.key === 'unallocated';
+    if (crypto && !combineCrypto) {
+      values.stable = values.crypto = null;
+      continue;
+    }
+    const key = crypto ? 'crypto' : ['equity', 'fund'].includes(group.key) ? 'equity' : ['cash', 'deposits'].includes(group.key) ? 'cash' : 'other';
+    if (values[key] !== null) values[key] = !valuedOnly && group.missingCount ? null : new Decimal(values[key]).plus(group.valueUsd).toFixed();
   }
   return values;
 }
@@ -70,17 +86,16 @@ export function layerValues(holdings: LayerHolding[]): LayerValues {
 export function snapshotLayers(point: Snapshot): LayerValues | undefined {
   if (point.layers) return point.layers;
   if (point.detailed && (point.items.length || !point.totalCount)) return layerValues(layerHoldings(point.items));
-  if (!point.summaries) return undefined;
-  const values = emptyValues();
-  for (const group of point.summaries.categories) {
-    if (group.key === 'crypto' || group.key === 'unallocated') {
-      values.stable = values.crypto = null;
-      continue;
-    }
-    const key = ['equity', 'fund'].includes(group.key) ? 'equity' : ['cash', 'deposits'].includes(group.key) ? 'cash' : 'other';
-    if (values[key] !== null) values[key] = group.missingCount ? null : new Decimal(values[key]).plus(group.valueUsd).toFixed();
-  }
-  return values;
+  return categoryLayers(point, false, false);
+}
+
+/** Keep one consistent band across the legacy history when both crypto layers are enabled. */
+export function chartLayerValues(point: Snapshot, selected: Layer[], split?: LayerValues) {
+  const bothCrypto = selected.includes('crypto') && selected.includes('stable');
+  const combined = bothCrypto && !point.layers && point.summaries?.categories.some(group => group.key === 'crypto' || group.key === 'unallocated');
+  const values = combined ? categoryLayers(point, true, true) : split ?? snapshotLayers(point);
+  const subtotal = selectedValue(values, selected);
+  return { values, subtotal, combined: !!combined };
 }
 
 export function selectedValue(values: LayerValues | undefined, selected: Layer[]) {
@@ -116,6 +131,8 @@ export interface Attribution {
   groups: LayerMovement[];
   /** Recovered summaries of older detailed observations, keyed by immutable snapshot ID. */
   recovered: Record<string, LayerValues>;
+  /** Valued portion of each layer when one or more holdings have no valuation. */
+  valued: Record<string, LayerValues>;
 }
 
 export const historyGapMs = 36 * 3_600_000;
@@ -135,10 +152,12 @@ function holdingMovement(left: LayerHolding | undefined, right: LayerHolding | u
 
 export function attributeHistory(points: Snapshot[]): Attribution {
   const recovered: Record<string, LayerValues> = {};
+  const valued: Record<string, LayerValues> = {};
   const observations = [...points].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)).map(point => {
     const basis = point.layerHoldings ?? (point.detailed && (point.items.length || !point.totalCount) ? layerHoldings(point.items) : undefined);
     const values = snapshotLayers(point);
     if (!point.layers && point.detailed && basis && values) recovered[point.id] = values;
+    if (basis && values && layers.some(layer => values[layer] === null)) valued[point.id] = layerValues(basis, true);
     return { point, values, rows: basis && new Map(basis.map(row => [row.key, row])) };
   });
   const groups = layers.map(layer => {
@@ -175,7 +194,7 @@ export function attributeHistory(points: Snapshot[]): Attribution {
       }
     }
   }
-  return { recovered, groups: groups.map(group => ({ ...group,
+  return { recovered, valued, groups: groups.map(group => ({ ...group,
     residual: new Decimal(group.change).minus(group.price).minus(group.quantity).toFixed(),
     instruments: [...group.instruments.values()].sort((a, b) =>
       new Decimal(b.price).abs().cmp(new Decimal(a.price).abs()) || new Decimal(b.change).abs().cmp(new Decimal(a.change).abs())) })) };

@@ -1,4 +1,4 @@
-import { attributeHistory, snapshotLayers } from '../../src/lib/domain/layers';
+import { attributeHistory, chartLayerValues, layers, snapshotLayers } from '../../src/lib/domain/layers';
 import type { Snapshot } from '../../src/lib/domain/types';
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
@@ -481,6 +481,33 @@ describe('portfolio layer history', () => {
     expect(snapshotLayers(first)).toMatchObject({ crypto: null, stable: null, cash: '0' });
     expect(attributeHistory([first, second]).recovered[second.id].stable).toBe('-8');
     expect(attributeHistory([first, second]).groups.find(row => row.layer === 'stable')?.available).toBe(false);
+  });
+  it('keeps alternating legacy observations on one comparable stack and preserves the valued portion of partial snapshots', () => {
+    const data = cryptoState();
+    data.instruments.push({ ...data.instruments[0], id: 'usdc', providerId: 'usd-coin' });
+    data.positions.push({ ...data.positions[0], id: 'stable', instrumentId: 'usdc', manualUnitPrice: '1', quantity: '40' });
+    const compact = at(data, 0);
+    const detailed = at(data, 1, true);
+    for (const point of [compact, detailed]) {
+      delete point.layers;
+      delete point.layerHoldings;
+    }
+    const report = attributeHistory([compact, detailed]);
+    for (const point of [compact, detailed]) {
+      expect(chartLayerValues(point, layers, report.recovered[point.id])).toMatchObject({
+        combined: true, values: { crypto: '140', stable: '0' }, subtotal: '140'
+      });
+    }
+    expect(chartLayerValues(compact, ['stable']).subtotal).toBeNull();
+    expect(chartLayerValues(detailed, ['stable'], report.recovered[detailed.id]).subtotal).toBe('40');
+
+    data.positions.push({ ...data.positions[0], id: 'unpriced', manualUnitPrice: null });
+    const partial = at(data, 2);
+    const valued = attributeHistory([partial]).valued[partial.id];
+    expect(partial.layers?.crypto).toBeNull();
+    expect(chartLayerValues(partial, layers, valued)).toMatchObject({
+      combined: false, values: { crypto: '100', stable: '40' }, subtotal: '140'
+    });
   });
   it('includes FX and separates manual revaluations and fees into the residual', () => {
     const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },

@@ -1,6 +1,6 @@
 <script lang="ts">
   import LayerMovements from './LayerMovements.svelte';
-  import { historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, snapshotLayers, type Attribution, type Layer } from '#lib/domain/layers.ts';
+  import { chartLayerValues, historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, type Attribution, type Layer } from '#lib/domain/layers.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { onMount, untrack, type Snippet } from 'svelte';
   import type { ECharts } from 'echarts';
@@ -26,7 +26,7 @@
     /** Small heading above the headline value. */
     title?: string;
     /** Headline value; defaults to the latest point in the selected range. */
-    current?: { valueUsd: string | null; items?: ValuedItem[] } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
+    current?: { valueUsd: string | null; items?: ValuedItem[]; quality?: Snapshot['quality'] } & Pick<ValuedItem, 'precision' | 'roundingErrorUsd'>;
     /** Larger headline and chart for the overview. */
     hero?: boolean;
     /** Replaces the small heading, e.g. with a picker for what the chart shows. */
@@ -97,8 +97,9 @@
       return point;
     }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   });
-  let breakdown = $derived(new Map<Pick<Snapshot, 'timestamp'>, ReturnType<typeof snapshotLayers>>(
-    layered ? (loadedSnapshots ?? snapshots).map(point => [point, report?.recovered[point.id] ?? snapshotLayers(point)]) : []));
+  let breakdown = $derived(new Map(layered ? points.map(point => [point, chartLayerValues(
+    point, selected, report?.valued?.[point.id] ?? report?.recovered[point.id]
+  )]) : []));
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
   /** The usual time between observations in the window: a window that opens between two of them has not started late. */
@@ -117,9 +118,10 @@
   let headline = $derived(current ?? (last ? { valueUsd: last.unavailable ? null : last.valueUsd, precision: last.precision, roundingErrorUsd: last.roundingErrorUsd } : null));
   let hasPartial = $derived(points.some(point => point.quality === 'partial' && !point.unavailable));
   // Refresh throttling can leave the latest saved observation behind the live headline.
-  let liveLayers = $derived(layered && current?.items ? layerValues(layerHoldings(current.items)) : undefined);
+  let liveLayers = $derived(layered && current?.items ? layerValues(layerHoldings(current.items), true) : undefined);
   let historicalEnd = $derived(period === 'CUSTOM' && !!to);
-  let selectedLayers = $derived(!historicalEnd && liveLayers ? liveLayers : last && breakdown.get(last));
+  let subtotal = $derived(!historicalEnd && liveLayers ? selectedValue(liveLayers, selected) : last && breakdown.get(last)?.subtotal);
+  let partialSubtotal = $derived((historicalEnd ? last?.quality : current?.quality ?? last?.quality) === 'partial');
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
 
   $effect(() => {
@@ -224,9 +226,11 @@
           const point = points.find((item) => item.timestamp === timestamp);
           if (!point) return '';
           if (layered) {
-            const values = breakdown.get(point);
-            const rows = selected.map(key => [layerNames[key], values?.[key] ?? null] as const);
-            const amounts = [...rows, ['Selected', selectedValue(values, selected)], ['Whole portfolio', point.valueUsd]] as const;
+            const entry = breakdown.get(point);
+            const rows = selected.filter(key => key !== 'stable' || !entry?.combined).map(key => [
+              key === 'crypto' && entry?.combined ? 'Crypto + stablecoins' : layerNames[key], entry?.values?.[key] ?? null
+            ] as const);
+            const amounts = [...rows, ['Selected', entry?.subtotal ?? null], ['Whole portfolio', point.valueUsd]] as const;
             return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
               '<div style="display:flex;justify-content:space-between;gap:18px"><span>' + label + '</span><b>' + (value === null ? 'Unavailable' : displayValue(value, point)) + '</b></div>').join('') +
               (qualityNote(point) ? '<small>' + qualityNote(point) + '</small>' : '');
@@ -243,9 +247,9 @@
       yAxis: { type: 'value', scale: !layered, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
       series: [
         ...(layered ? layers.filter(key => selected.includes(key)).map(key => ({
-          name: layerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: true, symbolSize: 4, connectNulls: false,
-          itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.8 }, areaStyle: { opacity: 0.8 },
-          data: series(point => breakdown.get(point)?.[key] != null, point => breakdown.get(point)![key]!)
+          name: layerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: false, connectNulls: false,
+          itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.5 }, areaStyle: { opacity: 0.66 },
+          data: series(point => breakdown.get(point)?.subtotal != null, point => breakdown.get(point)!.values![key]!)
         })) : []),
         { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: layered ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
@@ -284,26 +288,37 @@
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   {#if canShowLayers}
-    <label class="layer-toggle">
-      <input type="checkbox" role="switch" checked={showLayers} onchange={event => setShowLayers(event.currentTarget.checked)} />
-      Show layers
-    </label>
+    <div class="layer-toolbar">
+      <label class="layer-toggle">
+        <input type="checkbox" role="switch" checked={showLayers} onchange={event => setShowLayers(event.currentTarget.checked)} />
+        Show layers
+      </label>
+      {#if layered}
+        <div class="layer-controls" role="group" aria-label="Portfolio layers">
+          {#each layers as key}
+            <button type="button" aria-pressed={selected.includes(key)} style={'--swatch:var(' + layerColors[key] + ')'}
+              onclick={() => selected = selected.includes(key) ? selected.filter(value => value !== key) : [...selected, key]}><i></i>{layerNames[key]}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
   {/if}
   {#if layered}
-    <div class="layer-controls" role="group" aria-label="Portfolio layers">
-      {#each layers as key}<button type="button" aria-pressed={selected.includes(key)} style={'--swatch:var(' + layerColors[key] + ')'}
-        onclick={() => selected = selected.includes(key) ? selected.filter(value => value !== key) : [...selected, key]}><i></i>{layerNames[key]}</button>{/each}
-    </div>
-    <div class="layer-totals"><span><i></i>Whole portfolio</span><span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{displayValue(selectedValue(selectedLayers, selected), historicalEnd ? last : current ?? last)}</strong></span></div>
+    <div class="layer-totals"><span><i></i>Whole portfolio</span><span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{subtotal == null ? '—' : displayValue(subtotal, historicalEnd ? last : current ?? last)}</strong>{#if subtotal != null && partialSubtotal && selected.length} <small>· partial</small>{/if}</span></div>
   {/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
-  {#if layered && points.some(point => layers.some(key => breakdown.get(point)?.[key] == null))}<small class="muted">Layer details are unavailable for some observations.</small>{/if}
+  {#if layered && selected.length && points.some(point => breakdown.get(point)?.subtotal == null)}
+    <small class="muted">Gaps in layer history.</small>
+  {:else if layered && points.some(point => breakdown.get(point)?.combined)}
+    <small class="muted">Older snapshots group crypto and stablecoins.</small>
+  {/if}
   {@render footer?.()}
   {#if layered}<LayerMovements {selected} {report} error={reportError} busy={reportBusy} />{/if}
 </section>
 
 <style>
+  .layer-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; }
   .layer-toggle { display:inline-flex; flex-direction:row; align-items:center; width:fit-content; min-height:32px; gap:8px; color:var(--ink); font-size:13px; cursor:pointer; }
   .layer-toggle input { width:16px; height:16px; min-height:16px; margin:0; accent-color:var(--accent); }
   .layer-controls,.layer-totals { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
