@@ -24,7 +24,7 @@
   };
   function lastCheck(item: ValuedItem, position?: Position) {
     if (item.kind === 'unallocated' && item.valueUsd === null) return { label: 'Awaiting balance', at: null };
-    if (item.fxRate === null && item.currency !== 'USD' && item.valueUsd === null) return { label: 'FX rate missing', at: null };
+    if (item.fxRate === null && item.currency !== 'USD' && item.valueUsd === null) return { label: `Missing ${item.currency} exchange rate`, at: null };
     if (item.priceKind === 'missing' && item.valueUsd === null && position) return { label: 'Price missing', at: null };
     const subject = staleSubject(item, position);
     if (item.valueUsd === null && subject === 'value') return { label: 'Value missing', at: null };

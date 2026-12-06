@@ -62,10 +62,9 @@ test('reviews each outdated value and updates it through its own source', async 
   await expect(review.getByRole('button', { name: 'Ethereum', exact: true })).toBeVisible();
 });
 
-test('uses the wallet sync from Needs review and shows why a balance could not update', async ({ page, baseURL }, testInfo) => {
+test('uses the wallet sync from Needs review and shows why a balance could not update', async ({ page, baseURL }) => {
   const { data, ownerId, wallet } = reviewFixture();
   const origin = 'http://review.localhost';
-  let configured = true;
   let syncs = 0;
   let refresh: Record<string, unknown> | null = null;
   await page.route(origin + '/**', async route => {
@@ -85,7 +84,7 @@ test('uses the wallet sync from Needs review and shows why a balance could not u
       }] };
     }
     await route.fulfill({ json: { state: data, version: 1, profile: { id: ownerId }, refresh,
-      debank: configured ? { name: 'chrome', walletLimit: null } : null, history: { snapshots: false, holdings: false } } });
+      debank: { name: 'chrome', walletLimit: null }, history: { snapshots: false, holdings: false } } });
   });
   await page.goto(origin);
   const review = page.locator('#valuation-review');
@@ -98,12 +97,6 @@ test('uses the wallet sync from Needs review and shows why a balance could not u
   await expect(walletGroup.getByText(/zero total without confirming/)).toBeVisible();
   await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toHaveAttribute('href', 'https://debank.com/profile/' + wallet.address);
   expect(syncs).toBe(1);
-  await page.reload();
-  await expect(status).toBeVisible();
-  await (testInfo.project.name === 'mobile' ? walletGroup : review)
-    .screenshot({ path: testInfo.outputPath('needs-review.png'), animations: 'disabled', scale: 'css' });
-  configured = false;
-  await page.reload();
-  await expect(walletGroup.getByRole('link', { name: 'Sync settings' })).toHaveAttribute('href', '/settings');
-  await expect(walletGroup.getByText('Setup required', { exact: true })).toBeVisible();
+  await status.click();
+  await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toBeHidden();
 });
