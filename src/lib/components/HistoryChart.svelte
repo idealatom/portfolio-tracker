@@ -1,6 +1,6 @@
 <script lang="ts">
   import LayerMovements from './LayerMovements.svelte';
-  import { chartLayerOrder, chartLayerStack, chartLayerValues, historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, type Attribution, type Layer } from '#lib/domain/layers.ts';
+  import { chartLayerOrder, chartLayerStack, chartLayerValues, historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, type Attribution, type ChartLayer, type Layer } from '#lib/domain/layers.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { onMount, untrack, type Snippet } from 'svelte';
   import type { ECharts } from 'echarts';
@@ -47,7 +47,8 @@
   let period = $state('30D');
   let from = $state('');
   let to = $state('');
-  const layerColors: Record<Layer, string> = { crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2', cash: '--chart-3', other: '--chart-6' };
+  const layerColors: Record<ChartLayer, string> = { crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2', cash: '--chart-3', other: '--chart-6', combinedCrypto: '--chart-neutral' };
+  const chartLayerNames = { ...layerNames, combinedCrypto: 'Crypto + stablecoins' };
   let selected = $state<Layer[]>([...layers]);
   const layersPreference = 'portfolio-overview-show-layers';
   let showLayers = $state(false);
@@ -128,8 +129,13 @@
   // Refresh throttling can leave the latest saved observation behind the live headline.
   let liveLayers = $derived(layered && current?.items ? layerValues(layerHoldings(current.items), true) : undefined);
   let historicalEnd = $derived(period === 'CUSTOM' && !!to);
-  let subtotal = $derived(!historicalEnd && liveLayers ? selectedValue(liveLayers, selected) : last && breakdown.get(last)?.subtotal);
-  let partialSubtotal = $derived((historicalEnd ? last?.quality : current?.quality ?? last?.quality) === 'partial');
+  function knownSelection(values: ReturnType<typeof chartLayerValues>['values']) {
+    const known = selected.filter(layer => values?.[layer] != null);
+    return { amount: known.length || !selected.length ? selectedValue(values, known) : null, incomplete: known.length !== selected.length };
+  }
+  let selection = $derived(knownSelection(!historicalEnd && liveLayers ? liveLayers : last && breakdown.get(last)?.values));
+  let subtotal = $derived(selection.amount);
+  let partialSubtotal = $derived(selection.incomplete || (historicalEnd ? last?.quality : current?.quality ?? last?.quality) === 'partial');
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
 
   $effect(() => {
@@ -236,16 +242,15 @@
           if (layered) {
             const entry = breakdown.get(point);
             const rows = orderedLayers.filter(key => key !== 'stable' || !entry?.combined).map(key => [
-              key === 'crypto' && entry?.combined ? 'Crypto + stablecoins' : layerNames[key], entry?.values?.[key] ?? null
+              key === 'crypto' && entry?.combined ? chartLayerNames.combinedCrypto : layerNames[key], entry?.values?.[key] ?? null
             ] as const);
-            const knownLayers = orderedLayers.filter(key => entry?.values?.[key] != null);
-            const missingLayers = knownLayers.length !== orderedLayers.length;
-            const selectedAmount = knownLayers.length ? selectedValue(entry?.values, knownLayers) : entry?.subtotal ?? null;
+            const { amount: selectedAmount, incomplete: missingLayers } = knownSelection(entry?.values);
             const amounts = [...rows, [missingLayers && selectedAmount !== null ? 'Selected (known)' : 'Selected', selectedAmount],
               ['Whole portfolio', point.valueUsd]] as const;
             const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : '',
               entry?.combined ? 'Older snapshot groups crypto and stablecoins' : '',
-              missingLayers ? 'Some selected layers are unavailable' : '',
+              entry?.splitUnavailable ? 'This snapshot has only a combined crypto and stablecoin value'
+                : missingLayers ? 'Some selected layers are unavailable' : '',
               report?.groups.some(group => selected.includes(group.layer) && group.incomplete)
                 ? 'Unexplained includes intervals without comparable holdings' : ''].filter(Boolean);
             return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
@@ -263,11 +268,16 @@
       xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
       yAxis: { type: 'value', scale: !layered, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
       series: [
-        ...(layered ? orderedLayers.map((key, index) => ({
-          name: layerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: false, connectNulls: false,
+        ...(layered ? stack.order.map((key, index) => ({
+          name: chartLayerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: false, connectNulls: false,
           itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.5 }, areaStyle: { opacity: 0.66 },
-          data: stack.map(row => [row.timestamp, row.values[index]])
+          data: stack.rows.map(row => [row.timestamp, row.values[index]])
         })) : []),
+        ...(layered ? stack.order.flatMap((key, index) => stack.markers[index].length ? [{
+          name: chartLayerNames[key], type: 'line', z: 6, showSymbol: true, symbol: 'circle', symbolSize: 7,
+          lineStyle: { opacity: 0 }, itemStyle: { color: token(layerColors[key], accent), borderColor: surface, borderWidth: 1.5 },
+          data: stack.markers[index]
+        }] : []) : []),
         { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: hero ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
           emphasis: { focus: 'none', scale: 1.4 },
           areaStyle: layered ? undefined : { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
@@ -321,7 +331,11 @@
     </div>
   {/if}
   {#if layered}
-    <div class="layer-totals"><span><i></i>Whole portfolio</span><span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{subtotal == null ? '—' : displayValue(subtotal, historicalEnd ? last : current ?? last)}</strong>{#if subtotal != null && partialSubtotal && selected.length} <small>· partial</small>{/if}</span></div>
+    <div class="layer-totals">
+      <span><i></i>Whole portfolio</span>
+      {#if stack.order.includes('combinedCrypto')}<span><i class="combined-swatch"></i>{chartLayerNames.combinedCrypto}</span>{/if}
+      <span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{subtotal == null ? '—' : displayValue(subtotal, historicalEnd ? last : current ?? last)}</strong>{#if subtotal != null && partialSubtotal && selected.length} <small>· partial</small>{/if}</span>
+    </div>
   {/if}
   <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {@render footer?.()}
@@ -339,6 +353,7 @@
   .layer-controls [aria-pressed=true] i { background:var(--swatch); }
   .layer-totals { margin:10px 0 0; font-size:12px; color:var(--muted); gap:16px; }
   .layer-totals i { display:inline-block; vertical-align:middle; width:18px; height:2px; background:var(--ink); margin-right:6px; }
+  .layer-totals .combined-swatch { width:9px; height:9px; border-radius:2px; background:var(--chart-neutral); }
   .layer-totals strong { color:var(--ink); font-variant-numeric:tabular-nums; }
   .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
   .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }

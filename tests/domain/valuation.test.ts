@@ -498,7 +498,9 @@ describe('portfolio layer history', () => {
         combined: true, values: { crypto: '140', stable: '0' }, subtotal: '140'
       });
     }
-    expect(chartLayerValues(compact, ['stable']).subtotal).toBeNull();
+    expect(chartLayerValues(compact, ['stable'])).toMatchObject({ subtotal: null, splitUnavailable: true });
+    expect(chartLayerValues(compact, ['crypto'])).toMatchObject({ subtotal: null, splitUnavailable: true });
+    expect(chartLayerValues(compact, ['cash'])).toMatchObject({ subtotal: '0', splitUnavailable: false });
     expect(chartLayerValues(detailed, ['stable'], report.recovered[detailed.id]).subtotal).toBe('40');
 
     data.positions.push({ ...data.positions[0], id: 'unpriced', manualUnitPrice: null });
@@ -516,13 +518,40 @@ describe('portfolio layer history', () => {
     });
     expect(chartLayerOrder([sample(0, '100', '500', '80'), sample(1, '140', '500', '85')]))
       .toEqual(['cash', 'stable', 'other', 'equity', 'crypto']);
-    const rows = chartLayerStack([
+    const stack = chartLayerStack([
       sample(0, null, '500', '80'), sample(1, '100', '500', '85'), sample(2, null, '500', '86'),
       sample(3, '120', '500', '87'), sample(4, '140', '500', '90')
     ], ['cash', 'equity', 'crypto']);
-    expect(rows.map(row => row.values)).toEqual([
+    expect(stack.rows.map(row => row.values)).toEqual([
       [500, 80, null], [500, 85, null], [500, 86, null], [null, null, null], [500, 87, 120], [500, 90, 140]
     ]);
+    expect(stack.markers).toEqual([[], [], [[sample(1, '100', '500', '85').timestamp, 685]]]);
+    const stableOnly = chartLayerStack([0, 1, 2].map(hour => {
+      const row = sample(hour, null, '500', '80');
+      return { ...row, values: { ...row.values, stable: hour === 1 ? '-40' : null } };
+    }), ['cash', 'equity', 'stable']);
+    expect(stableOnly.markers).toEqual([[], [], [[sample(1, null, '500', '80').timestamp, -40]]]);
+    const combined = chartLayerStack([0, 1].map(hour => ({
+      ...sample(hour, '140', '500', '80'), combined: true
+    })), ['cash', 'stable', 'crypto']);
+    expect(combined.order).toEqual(['cash', 'stable', 'combinedCrypto', 'crypto']);
+    expect(combined.rows.map(row => row.values)).toEqual([[500, null, 140, null], [500, null, 140, null]]);
+    expect(chartLayerStack([sample(0, '100', '500', '80')], []).markers).toEqual([]);
+  });
+  it('keeps Binance-Peg USDT in stablecoins when depegged and reclassifies snapshots with its saved identity', () => {
+    const data = cryptoState();
+    Object.assign(data.instruments[0], {
+      chainId: '56', contractAddress: '0x55d398326f99059ff775485246999027b3197955'
+    });
+    data.positions[0].manualUnitPrice = '0.8';
+    data.positions[0].quantity = '10';
+    const snapshot = at(data, 0);
+    expect(snapshot.layers).toMatchObject({ stable: '8', crypto: '0' });
+    const legacy = { ...snapshot, layers: { ...snapshot.layers!, crypto: '8', stable: '0' },
+      layerHoldings: snapshot.layerHoldings!.map(row => ({ ...row, layer: 'crypto' as const })) };
+    const report = attributeHistory([legacy]);
+    expect(chartLayerValues(legacy, ['stable'], report.recovered[snapshot.id]).subtotal).toBe('8');
+    expect(legacy.layers.crypto).toBe('8');
   });
   it('includes FX and separates manual revaluations and fees into the residual', () => {
     const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },

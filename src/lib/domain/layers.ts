@@ -24,6 +24,7 @@ const stableCoinIds = new Set(('usd-coin tether tether-usdt0 dai usds ethena-usd
 const stableContracts = new Set([
   'erc20:1:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 'erc20:1:0xdac17f958d2ee523a2206206994597c13d831ec7',
   'erc20:1:0x6b175474e89094c44da98b954eedeac495271d0f', 'erc20:1:0x4c9edd5852cd905f086c759e8383e09bff1e68b3',
+  'erc20:56:0x55d398326f99059ff775485246999027b3197955', // Binance-Peg USDT
   'erc20:42161:0xaf88d065e77c8cc2239327c5edb3a432268e5831', 'erc20:42161:0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
   'erc20:8453:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'erc20:137:0x3c499c542cef5e3811e1192ce70d8cc03d5c3359'
 ]);
@@ -92,11 +93,14 @@ export function snapshotLayers(point: Snapshot): LayerValues | undefined {
 /** Keep one consistent band across the legacy history when both crypto layers are enabled. */
 export function chartLayerValues(point: Snapshot, selected: Layer[], split?: LayerValues) {
   const bothCrypto = selected.includes('crypto') && selected.includes('stable');
-  const combined = bothCrypto && !point.layers && point.summaries?.categories.some(group => group.key === 'crypto' || group.key === 'unallocated');
+  const legacyCrypto = !point.layers && !!point.summaries?.categories.some(group => group.key === 'crypto' || group.key === 'unallocated');
+  const combined = bothCrypto && legacyCrypto;
   const values = combined ? categoryLayers(point, true, true)
     : split ?? point.layers ?? (point.items.length ? snapshotLayers(point) : categoryLayers(point, false, true));
   const subtotal = selectedValue(values, selected);
-  return { values, subtotal, combined: !!combined };
+  const splitUnavailable = legacyCrypto && !combined
+    && selected.some(layer => (layer === 'crypto' || layer === 'stable') && values?.[layer] == null);
+  return { values, subtotal, combined, splitUnavailable };
 }
 
 export function selectedValue(values: LayerValues | undefined, selected: Layer[]) {
@@ -130,30 +134,47 @@ export function chartLayerOrder(samples: ChartLayerSample[]): Layer[] {
   return [...quietFirst].sort((a, b) => volatility.get(a)! - volatility.get(b)!);
 }
 
-/** Draw known bands through missing layers, with a break where the set of stacked values changes. */
-export function chartLayerStack(samples: ChartLayerSample[], order: Layer[]) {
+export type ChartLayer = Layer | 'combinedCrypto';
+
+/** Keep isolated observations visible without shifting the surrounding bands. */
+export function chartLayerStack(samples: ChartLayerSample[], layerOrder: Layer[]) {
   const times = samples.map(sample => Date.parse(sample.timestamp));
-  const showsBoth = order.includes('crypto') && order.includes('stable');
-  const rows = samples.map((sample, index) => order.map(layer => {
-    const value = sample.values?.[layer];
-    if (value == null) return null;
-    const connected = [index - 1, index + 1].some(neighbor =>
-      samples[neighbor]?.values?.[layer] != null && Math.abs(times[neighbor] - times[index]) <= historyGapMs);
-    // A single detailed snapshot among compact snapshots still appears in the tooltip.
-    return connected || Number(value) === 0 ? Number(value) : null;
+  const order: ChartLayer[] = layerOrder.flatMap(layer =>
+    layer === 'crypto' && samples.some(sample => sample.combined) ? ['combinedCrypto', layer] : [layer]);
+  const raw = samples.map(sample => order.map(layer => {
+    if (layer === 'combinedCrypto') return sample.combined ? sample.values?.crypto ?? null : null;
+    if (sample.combined && (layer === 'crypto' || layer === 'stable')) return null;
+    return sample.values?.[layer] ?? null;
   }));
-  return rows.flatMap((values, index) => {
+  const markers = order.map(() => [] as [string, number][]);
+  const rows = raw.map((values, index) => {
+    const amounts = values.map((value, layer) => {
+      if (value === null) return null;
+      const connected = [index - 1, index + 1].some(neighbor =>
+        raw[neighbor]?.[layer] != null && Math.abs(times[neighbor] - times[index]) <= historyGapMs);
+      return connected || Number(value) === 0 ? Number(value) : null;
+    });
+    values.forEach((value, layer) => {
+      if (value === null || amounts[layer] !== null) return;
+      const amount = Number(value);
+      // Match the area stack's positive and negative baselines.
+      const base = amounts.slice(0, layer).reduce<number>((sum, lower) =>
+        lower !== null && Math.sign(lower) === Math.sign(amount) ? sum + lower : sum, 0);
+      markers[layer].push([samples[index].timestamp, base + amount]);
+    });
+    return amounts;
+  });
+  return { order, markers, rows: rows.flatMap((values, index) => {
     const row = { timestamp: samples[index].timestamp, values };
     if (!index) return [row];
     const previous = rows[index - 1];
     const coverageChanged = values.some((value, layer) => (value === null) !== (previous[layer] === null)
       && (value ?? previous[layer]) !== 0);
-    const splitChanged = showsBoth && samples[index].combined !== samples[index - 1].combined;
-    if (times[index] > times[index - 1] && (times[index] - times[index - 1] > historyGapMs || coverageChanged || splitChanged)) {
+    if (times[index] > times[index - 1] && (times[index] - times[index - 1] > historyGapMs || coverageChanged)) {
       return [{ timestamp: new Date(times[index] - 1).toISOString(), values: order.map(() => null) }, row];
     }
     return [row];
-  });
+  }) };
 }
 
 export interface Movement {
@@ -203,9 +224,14 @@ export function attributeHistory(points: Snapshot[]): Attribution {
   const recovered: Record<string, LayerValues> = {};
   const valued: Record<string, LayerValues> = {};
   const observations = [...points].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)).map(point => {
-    const basis = point.layerHoldings ?? (point.detailed && (point.items.length || !point.totalCount) ? layerHoldings(point.items) : undefined);
-    const values = snapshotLayers(point);
-    if (!point.layers && point.detailed && basis && values) recovered[point.id] = values;
+    let reclassified = false;
+    const basis = point.layerHoldings?.map(row => {
+      if (row.layer !== 'crypto' || !stableIdentity(row.instrument)) return row;
+      reclassified = true;
+      return { ...row, layer: 'stable' as const };
+    }) ?? (point.detailed && (point.items.length || !point.totalCount) ? layerHoldings(point.items) : undefined);
+    const values = reclassified && basis ? layerValues(basis) : snapshotLayers(point);
+    if ((reclassified || !point.layers && point.detailed && basis) && values) recovered[point.id] = values;
     if (basis && values && layers.some(layer => values[layer] === null)) valued[point.id] = layerValues(basis, true);
     return { point, values, rows: basis && new Map(basis.map(row => [row.key, row])) };
   });
