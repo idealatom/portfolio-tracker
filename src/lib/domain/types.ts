@@ -34,6 +34,8 @@ export interface Account {
   source: BalanceSource;
   totalValueUsd: DecimalString | null;
   totalObservedAt: string | null;
+  /** First unresolved DeBank page that reported zero without confirming the wallet was empty. */
+  unverifiedZeroAt?: string;
   observationId: string | null;
   detailComplete: boolean;
   stale: boolean;
@@ -117,6 +119,20 @@ export interface Quote {
   stale: boolean;
 }
 
+export interface WalletBalanceProof {
+  chainId: string;
+  address: string;
+  contractAddress: string | null;
+  blockNumber: number;
+  blockHash: string;
+  previousQuantity: DecimalString | null;
+  previousValueUsd: DecimalString;
+  debankObservationId: string;
+  /** Quantity at the original DeBank valuation, used across later checks. */
+  sourceQuantity?: DecimalString | null;
+  quantity: DecimalString;
+}
+
 export interface Observation {
   id: string;
   ownerId: string;
@@ -128,6 +144,22 @@ export interface Observation {
   sourceAge: string | null;
   parserVersion: string;
   bitcoinFormats?: BitcoinFormat[];
+  /** A reviewed bridge payout which retired the matching claim in a source snapshot. */
+  bridgeSettlement?: {
+    initiationTransactionHash?: string;
+    transactionHash: string;
+    withdrawalHash: string;
+    blockNumber: number;
+    blockHash: string;
+    contractAddress: string;
+    address: string;
+    paidQuantity: DecimalString;
+    previousQuantity: DecimalString;
+    previousValueUsd: DecimalString;
+    debankObservationId: string;
+  };
+  /** Direct wallet quantity confirmed independently at a finalized block. */
+  onchainBalance?: WalletBalanceProof;
   totalValueUsd: DecimalString | null;
   detailComplete: boolean;
   precision?: 'rounded' | 'exact' | 'less_than';
@@ -166,6 +198,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   priceObservedAt: string | null;
   priceKind: Quote['kind'] | 'manual' | 'missing';
   source: 'manual' | 'debank' | 'market';
+  /** The provider's balance needs a new sync, independently of its market price. */
+  staleSyncedAmount?: boolean;
   /** Stale only because an exchange rate is out of date. */
   staleFxOnly?: boolean;
   stale: boolean;
@@ -213,7 +247,19 @@ export interface PortfolioSettings {
   observationStartedAt: string | null;
 }
 
+/** Dated balances in a portable backup or demo session. Live clients load these per position. */
+export interface SavedHoldingBalance {
+  positionId: string;
+  at: string;
+  quantity: DecimalString;
+  unitPriceUsd: DecimalString | null;
+  valueUsd?: DecimalString | null;
+  source: 'manual' | 'blockscout' | 'bitcoin';
+}
+
 export interface PortfolioData {
+  walletTransfers?: import('./wallet-activity.ts').SavedWalletTransfer[];
+  holdingHistory?: SavedHoldingBalance[];
   accounts: Account[];
   positions: Position[];
   instruments: Instrument[];

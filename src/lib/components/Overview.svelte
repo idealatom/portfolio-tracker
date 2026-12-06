@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { hint } from './hint';
+  import WalletActivity from './WalletActivity.svelte';
+  import WalletReconciliation from './WalletReconciliation.svelte';
+  import { tick } from 'svelte';
+  import ValuationReview from './ValuationReview.svelte';
+  import type { AccountRow } from './account-rows';
   import { goto } from '$app/navigation';
   import { groupValuation } from '#lib/domain/index.ts';
   import { jurisdictionKey, jurisdictionName, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
@@ -14,19 +18,23 @@
   import RelativeTime from './RelativeTime.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import RollingNumber from './RollingNumber.svelte';
-  import { assetLabels, attentionReason, availabilityLabels, classLabels, combineStockGroups, overviewMoney, needsAttention, positionName, qualityLabel, staleSubject } from './display';
-  let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled }: {
+  import { assetLabels, availabilityLabels, classLabels, combineStockGroups, overviewMoney, needsAttention, qualityLabel } from './display';
+  let { data, valuation, starting, onselect, oneditposition, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled, accountRows, onsync, onconfirm }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
     /** Nothing is held now and no snapshot ever counted a holding. */
     starting: boolean;
     onselect: (position: Position) => void;
+    oneditposition: (position: Position) => void;
     onaddasset: () => void;
     onaddaccount: () => void;
     oneditaccount: (account: Account | undefined) => void;
-    onopenaccount?: (account: Account) => void;
+    onopenaccount: (account: Account) => void;
     onrefresh: () => void;
     refreshDisabled: boolean;
+    accountRows: AccountRow[];
+    onsync: (account: Account) => void;
+    onconfirm: (account: Account, position?: Position) => void;
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
@@ -57,30 +65,15 @@
   let scopeAccount = $derived(selectedScope.value.startsWith('account:') ? selectedScope.value.slice(8) : undefined);
   let scopeGroup = $derived(scopeAccount ? accountAllocation.find(group => group.key === scopeAccount) : scopeCategory !== 'all' ? categoryGroups.find(group => group.key === scopeCategory) : undefined);
   let headline = $derived(selectedScope.value === 'all' ? valuation : scopeGroup ?? { valueUsd: '0' });
-  let attention = $derived.by(() => {
-    const positions = new Map(data.positions.map(position => [position.id, position]));
-    const accounts = new Map(activeAccounts.map(account => [account.id, account]));
-    const wallets = new Map<string, { account: Account; count: number }>();
-    const entries = [];
-    let total = 0, stalePrices = 0;
-    for (const item of valuation.items) {
-      if (!needsAttention(item)) continue;
-      total++;
-      const position = item.positionId ? positions.get(item.positionId) : undefined;
-      const account = accounts.get(item.accountId);
-      const subject = staleSubject(item, position);
-      if (account?.source === 'debank' && subject === 'amount') {
-        const group = wallets.get(account.id) ?? { account, count: 0 };
-        group.count++;
-        wallets.set(account.id, group);
-      } else if (item.stale && item.valueUsd !== null && (subject === 'price' || subject === 'fx')) {
-        stalePrices++;
-      } else {
-        entries.push({ item, position, account });
-      }
-    }
-    return { total, wallets: [...wallets.values()], stalePrices, entries };
-  });
+  let attention = $derived(valuation.items.filter(needsAttention));
+  let reviewOpen = $state(true);
+  async function showReview() {
+    reviewOpen = true;
+    await tick();
+    const summary = document.querySelector<HTMLElement>('#valuation-review summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'start' });
+  }
 </script>
 
 {#if starting}
@@ -88,10 +81,13 @@
     <h2>{activeAccounts.length ? 'Add your first asset' : 'Start with your first account'}</h2>
     <button class="button primary" onclick={activeAccounts.length ? onaddasset : onaddaccount}>{activeAccounts.length ? 'Add your first asset' : 'Add your first account'}</button>
   </section>
+  <WalletActivity {data} onaccount={onopenaccount} />
 {:else}
   <HistoryChart hero title={selectedScope.label} current={headline} category={scopeCategory} accountId={scopeAccount} snapshots={data.snapshots} {onrange} historyStartedAt={data.settings.observationStartedAt} settings={data.settings}>
     {#snippet scope()}<div class="chart-scope"><SearchSelect label="Chart scope" hideLabel sort={false} bind:value={chartScope} options={scopeOptions} /></div>{/snippet}
-    {#snippet meta()}{#if selectedScope.value === 'all' && valuation.quality !== 'complete'}<span class="status-badge warning" {@attach hint(valuation.quality === 'partial' ? 'Some items have no value yet; an unvalued liability could reduce the total.' : 'Some values have not been confirmed recently.')}>{qualityLabel(valuation.quality)}</span>{/if}{/snippet}
+    {#snippet meta()}{#if selectedScope.value === 'all' && attention.length}
+      <button class="status-badge warning review-link" aria-controls="valuation-review" aria-expanded={reviewOpen} onclick={showReview}>{qualityLabel(valuation.quality)} · Review {attention.length} <span aria-hidden="true">↓</span></button>
+    {/if}{/snippet}
     {#snippet footer()}
       <dl class="kpi-strip">
         <div><dt>Assets</dt><dd><RollingNumber text={overviewMoney(valuation.assetsUsd, valuation)} value={valuation.assetsUsd} /></dd></div>
@@ -103,33 +99,12 @@
     {/snippet}
   </HistoryChart>
 
-  {#if attention.total}
-    <details class="attention-panel">
-      <summary><span class="attention-icon" aria-hidden="true">!</span><span>Needs review · {attention.total}</span><span class="select-chevron" aria-hidden="true"></span></summary>
-      <ul class="attention-list">
-        {#each attention.wallets as { account, count } (account.id)}
-          <li>
-            <div><strong>{account.name}</strong><small>{count} {count === 1 ? 'value needs' : 'values need'} a fresh DeBank sync</small></div>
-            {#if onopenaccount}<button class="button secondary small" onclick={() => onopenaccount(account)}><ActionIcon name="open" />Open wallet</button>
-            {:else}<a class="text-link" href={`/accounts?review=${encodeURIComponent(account.id)}`}>Open wallet <span aria-hidden="true">→</span></a>{/if}
-          </li>
-        {/each}
-        {#if attention.stalePrices}
-          <li>
-            <div><strong>Market prices</strong><small>{attention.stalePrices} {attention.stalePrices === 1 ? 'price is' : 'prices are'} outdated</small></div>
-            <button class="button secondary small" disabled={refreshDisabled} onclick={onrefresh}><ActionIcon name="sync" />Refresh prices</button>
-          </li>
-        {/if}
-        {#each attention.entries as { item, position, account } (item.key)}
-          <li>
-            <div><strong>{position ? positionName(position) : account?.name ?? item.name}</strong><small>{position && account ? `${account.name} · ` : ''}{attentionReason(item, position)}</small></div>
-            {#if position}<button class="button secondary small" onclick={() => onselect(position)}>{position.source === 'manual' && item.valueUsd !== null ? 'Review balance' : 'Review valuation'}</button>
-            {:else if account}<button class="button secondary small" onclick={() => oneditaccount(account)}>Review account value</button>{/if}
-          </li>
-        {/each}
-      </ul>
-    </details>
+  {#if attention.length}
+    <ValuationReview items={attention} {data} accounts={accountRows} bind:open={reviewOpen} busy={refreshDisabled} {onselect} {oneditposition} onaccount={onopenaccount} {oneditaccount} {onrefresh} {onsync} {onconfirm} />
   {/if}
+
+  <WalletReconciliation {data} {valuation} {onselect} showPending={false} />
+  <WalletActivity {data} onaccount={onopenaccount} />
 
   <div class="overview-grid" class:with-jurisdictions={showJurisdictions}>
     <section class="allocation-panel">
@@ -157,3 +132,8 @@
 
   <Assets {data} {valuation} {onselect} onadd={onaddasset} onaccount={onopenaccount} limit={8} />
 {/if}
+
+<style>
+  .review-link { text-transform: none; cursor: pointer; }
+  .review-link:hover { text-decoration: underline; }
+</style>

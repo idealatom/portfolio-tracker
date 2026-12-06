@@ -76,6 +76,8 @@ describe('one persisted refresh coordinator', () => {
     // DefiLlama does not price the synthetic token, so both rows keep DeBank's values.
     const result = await runRefresh(owner, 'manual', { accountId: account.id }, rpc, { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) }, async (input) => {
       if (String(input).startsWith('https://coins.llama.fi/')) return Response.json({ coins: {} });
+      if (String(input).includes('blockscout.com') || String(input).includes('explorer.optimism.io')) return Response.json({items:[],next_page_params:null});
+      if (!String(input).includes('cloudflare.com')) return Response.json({}, {status:503});
       browserCalls++;
       return Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } });
     });

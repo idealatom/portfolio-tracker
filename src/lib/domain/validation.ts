@@ -115,6 +115,7 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
     add('bitcoinXpub', 'Bitcoin public keys belong to Bitcoin accounts.');
   }
   if (account.totalValueUsd !== null && !isDecimal(account.totalValueUsd, true)) add('totalValueUsd', 'Enter a decimal value');
+  if (account.unverifiedZeroAt !== undefined && (account.source !== 'debank' || !isIsoDate(account.unverifiedZeroAt))) add('unverifiedZeroAt', 'A DeBank discrepancy needs an observation date');
   if (account.totalObservedAt !== null && !isIsoDate(account.totalObservedAt)) add('totalObservedAt', 'Use an ISO date with a timezone offset');
   if (account.source === 'manual' && account.totalValueUsd !== null && account.totalObservedAt === null) add('totalObservedAt', 'A confirmed total needs an observation date');
   if (!Number.isInteger(account.version) || account.version < 0) add('version', 'Invalid record version');

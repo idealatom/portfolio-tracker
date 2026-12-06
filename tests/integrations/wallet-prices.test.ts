@@ -169,7 +169,7 @@ describe('DeBank amounts priced by the market', () => {
       privateInstrument: { id: `token:eth:${USDC}`, assetType: 'crypto', name: 'USDC', symbol: 'USDC', currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: `token:eth:${USDC}`, exchange: null, isin: null, chainId: '1', contractAddress: USDC, native: false, iconUrl: null } };
     delete usdc.sourceValueUsd;
     saved.positions.push(base, usdc);
-    const { rpc, writes, commit } = harness(saved, { [`crypto:${owner}`]: true }, [eth.id]);
+    const { rpc, writes, commit } = harness(saved, { [`crypto:${owner}`]: true }, [eth.id, `defillama:1:${USDC}`]);
     const urls: string[] = [];
     const result = await runRefresh(owner, 'cron', {}, rpc, config, async (input) => {
       urls.push(String(input));
@@ -182,6 +182,7 @@ describe('DeBank amounts priced by the market', () => {
     const stored = writes.find(write => write.name === 'store_quotes')!.params;
     expect((stored.p_instruments as Instrument[]).map(instrument => instrument.id)).toEqual([`defillama:1:${USDC}`]);
     expect((stored.p_quotes as Quote[]).map(quote => quote.id).sort()).toEqual([`defillama:1:${USDC}`, 'defillama:1:native']);
+    // USDC had a live price but no history in the chart response. It must be eligible for retry.
     expect(writes.find(write => write.name === 'store_price_history')?.params).toMatchObject({ p_completed: [eth.id], p_points: [{ instrumentId: eth.id, price: '1800' }] });
     const state = commit()!.p_state as PortfolioData;
     expect(state.positions.find(position => position.name === 'USDC')).toMatchObject({ valuationMode: 'market', sourceValueUsd: '1000', version: 3 });

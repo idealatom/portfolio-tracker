@@ -327,7 +327,7 @@
       {#if draft.kind === 'defi'}<label>Pool or strategy<input bind:value={draft.pool} placeholder="Optional" /></label>{/if}
       {#if stock && !draft.instrumentId && !automaticStock && (symbol || exchange)}<label>Quote unit factor<DecimalInput bind:value={quoteUnitFactor} required placeholder="1" /><small>1 for major currency units; 0.01 for cents.</small></label>{/if}
       {#if !inlineAvailability}{@render availabilityControl()}{/if}
-      {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /></label>{/if}
+      {#if !automaticStock}<label>Checked on<input type="date" bind:value={checkedOn} max={localDay()} required /><small>For earlier quantities and prices, use Holding history in the saved asset.</small></label>{/if}
       {#if showsPriceReminder}
         <label>Price reminder
           <select bind:value={() => draft.priceReminder ?? '', (value: PriceReminder | '') => draft.priceReminder = value || undefined}>

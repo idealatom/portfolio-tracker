@@ -274,5 +274,5 @@ export async function refreshBinanceAccount(account: Account, context: SyncConte
   const existing = new Set(state.instruments.map(row => row.id));
   state.instruments.push(...instruments.filter(row => !existing.has(row.id)));
   state.quotes = mergeQuotes(state.quotes, quotes);
-  return { observation };
+  return { observations: [observation] };
 }

@@ -50,12 +50,26 @@ function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = o
   return { saved, writes, requested, controls,
     addWallets: () => saved.accounts.push(...[1, 2].map(index => ({ ...saved.accounts[0], id: `wallet-${index}`, kind: 'evm' as const, address: '0x' + String(index).repeat(40), source: 'debank' as const }))),
     browserAttempts: () => writes.filter(write => write.name === 'reserve_browser_attempt').map(write => write.params.p_account_id),
-    run: (trigger: 'manual' | 'open' | 'cron' = 'manual', options: { accountId?: string } = {}) => runRefresh(portfolioOwner, trigger, options, rpc, { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) }, transport) };
+    run: (trigger: 'manual' | 'open' | 'cron' = 'manual', options: { accountId?: string; quotesOnly?: boolean } = {}) => runRefresh(portfolioOwner, trigger, options, rpc, { ...config, renderer: cloudflareRenderer({ accountId: 'a'.repeat(32), apiToken: 'server-only' }) }, transport) };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('held stock refresh', () => {
+  it('refreshes quotes on a reserved wallet turn and leaves that wallet queued', async () => {
+    const h = harness();
+    h.addWallets();
+    await h.run();
+    h.saved.quotes[0].fetchedAt = '2026-10-08T21:00:00.000Z';
+    await h.run('manual', { quotesOnly: true });
+    // A repeated price-only request with fresh quotes also leaves the wallet alone.
+    await h.run('manual', { quotesOnly: true });
+    expect(h.requested).toEqual(['AAPL', 'AAPL']);
+    expect(h.browserAttempts()).toEqual([]);
+    await h.run('cron');
+    expect(h.browserAttempts()).toEqual(['wallet-1']);
+  });
+
   it('refreshes an IPO through its shared equity ticker and snapshots net exit value', async () => {
     const h = harness();
     Object.assign(h.saved.positions[0], { assetType: 'equity', locked: true, entryPrice: '100', feePercent: '5', profitFeePercent: '20' });

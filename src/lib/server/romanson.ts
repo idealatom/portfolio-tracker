@@ -350,7 +350,7 @@ export async function refreshRomansonAccount(account: Account, { state, rpc, con
     if (result.login !== claim.login) throw new SourceError('romanson_identity_changed');
     const observation = await applyRomansonBalances(state, current, result.balances, new Date().toISOString(), rpc, transport, errors);
     current.version++;
-    return { observation };
+    return { observations: [observation] };
   } catch (error) {
     if (!(error instanceof SourceError)) throw error;
     errors.push({ source, accountId: account.id, code: error.code, retryAfter: error.retryAfter });

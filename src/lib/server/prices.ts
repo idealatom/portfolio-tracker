@@ -149,3 +149,30 @@ export async function fetchFx(currencies: string[], fetchImpl: typeof fetch = fe
   }
   return quotes;
 }
+
+/** Price historical wallet observations at a nearby market quote, never at today's price. */
+export async function fetchDatedCryptoPrices(instrument: Instrument, instants: string[], fetchImpl: typeof fetch): Promise<Map<string, string>> {
+  const key = instrument.providerId ?? '';
+  const prices = new Map<string, string>();
+  if (instrument.provider !== 'defillama' || !coinKey.test(key)) return prices;
+  for (const dates of chunks(instants, 60)) {
+    const timestamps = dates.map(at => Math.floor(Date.parse(at) / 1000));
+    const query = new URLSearchParams({ coins: JSON.stringify({ [key]: timestamps }), searchWidth: '4h' });
+    const coins = await requestLlama(`/batchHistorical?${query}`, fetchImpl, new Date());
+    const row = coins[key] as { prices?: unknown } | undefined;
+    if (!Array.isArray(row?.prices)) continue;
+    for (const [i, timestamp] of timestamps.entries()) {
+      let nearest = Infinity;
+      for (const observation of row.prices) {
+        if (!observation || typeof observation !== 'object' || !Number.isSafeInteger(observation.timestamp) || !confident(observation)) continue;
+        const distance = Math.abs(timestamp - observation.timestamp);
+        const price = decimalPrice(observation.price);
+        if (price && distance <= 4 * 3600 && distance < nearest) {
+          prices.set(dates[i], price);
+          nearest = distance;
+        }
+      }
+    }
+  }
+  return prices;
+}
