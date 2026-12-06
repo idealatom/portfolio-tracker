@@ -135,7 +135,7 @@ test('shows an unresolved protocol balance beside a finalized direct wallet exit
   const review = page.getByRole('region', {name:'Wallet balance checks'});
   const attention = page.locator('#valuation-review');
   await expect(attention.getByRole('button', { name: 'Sync DeBank' })).toBeVisible();
-  await expect(attention.getByText(/DeBank returned an unconfirmed zero/)).toBeVisible();
+  await attention.getByText('Balance unverified', { exact: true }).click();
   await expect(attention.getByRole('link', { name: 'Open in DeBank' })).toBeVisible();
   await expect(review.getByRole('link',{name:'Finalized block 7654321'})).toHaveAttribute('href',/block\/0x[a]{64}$/);
   await review.scrollIntoViewIfNeeded();

@@ -78,6 +78,7 @@
     modal = 'asset';
   }
   function showPosition(position: Position) { selectedPosition = position; modal = 'detail'; }
+  function editPosition(position: Position) { selectedPosition = position; editingPosition = position; modal = 'asset'; }
   function showAccount(account: Account) { selectedAccount = account; modal = 'account_detail'; }
   function closeAccount() { modal = null; selectedAccount = undefined; }
   // Editing from an account's card returns to it; editing from the list returns to the list.
@@ -163,7 +164,7 @@
 
         {#if portfolio.data && portfolio.valuation}
           {#if active.id === 'overview'}
-            <Overview {accountRows} onsync={(account) => run(() => syncAccount(account))} onconfirm={(account, position) => run(() => confirmReviewedValue(account, position))} data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={() => addAccount()} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
+            <Overview {accountRows} oneditposition={editPosition} onsync={(account) => run(() => syncAccount(account))} onconfirm={(account, position) => run(() => confirmReviewedValue(account, position))} data={portfolio.data} valuation={portfolio.valuation} {starting} onselect={showPosition} onaddasset={addAsset} onaddaccount={() => addAccount()} oneditaccount={editAccount} onopenaccount={showAccount} onrange={loadHistory} onrefresh={() => run(() => portfolio.refresh())} refreshDisabled={portfolio.busy || offline} />
 
           {:else if active.id === 'assets'}
             <Assets data={portfolio.data} valuation={portfolio.valuation} onselect={showPosition} onadd={addAsset} onaccount={showAccount} onclasschange={(type) => selectedAssetClass = type} />
@@ -201,7 +202,7 @@
       <AssetDetails onrange={loadHistory} {position} data={portfolio.data} valuation={portfolio.valuation} busy={portfolio.busy || offline}
         onaccount={showAccount} accountRow={accountRows.find(row => row.account.id === position.accountId)}
         onrefresh={() => run(() => portfolio.refresh())} onsync={(account) => run(() => syncAccount(account))}
-        onedit={() => { editingPosition = position; modal = 'asset'; }}
+        onedit={() => editPosition(position)}
         onconfirm={() => done('confirm_position', { id: position.id, version: position.version }, 'Balance confirmed.', closePosition)}
         onclose={() => done('close_position', { id: position.id, version: position.version }, 'Position closed.', closePosition)} />
     </Modal>

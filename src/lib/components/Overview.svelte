@@ -19,12 +19,13 @@
   import SearchSelect from './SearchSelect.svelte';
   import RollingNumber from './RollingNumber.svelte';
   import { assetLabels, availabilityLabels, classLabels, combineStockGroups, overviewMoney, needsAttention, qualityLabel } from './display';
-  let { data, valuation, starting, onselect, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled, accountRows, onsync, onconfirm }: {
+  let { data, valuation, starting, onselect, oneditposition, onaddasset, onaddaccount, oneditaccount, onopenaccount, onrange, onrefresh, refreshDisabled, accountRows, onsync, onconfirm }: {
     data: PortfolioData;
     valuation: PortfolioValuation;
     /** Nothing is held now and no snapshot ever counted a holding. */
     starting: boolean;
     onselect: (position: Position) => void;
+    oneditposition: (position: Position) => void;
     onaddasset: () => void;
     onaddaccount: () => void;
     oneditaccount: (account: Account | undefined) => void;
@@ -99,7 +100,7 @@
   </HistoryChart>
 
   {#if attention.length}
-    <ValuationReview items={attention} {data} accounts={accountRows} bind:open={reviewOpen} busy={refreshDisabled} {onselect} onaccount={onopenaccount} {oneditaccount} {onrefresh} {onsync} {onconfirm} />
+    <ValuationReview items={attention} {data} accounts={accountRows} bind:open={reviewOpen} busy={refreshDisabled} {onselect} {oneditposition} onaccount={onopenaccount} {oneditaccount} {onrefresh} {onsync} {onconfirm} />
   {/if}
 
   <WalletReconciliation {data} {valuation} {onselect} showPending={false} />

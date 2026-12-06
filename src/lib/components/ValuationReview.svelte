@@ -2,19 +2,39 @@
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import type { Account, PortfolioData, Position, ValuedItem } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
+  import { refreshProblemMessage } from '#lib/shared/refresh-errors.ts';
   import type { AccountRow } from './account-rows';
-  import { attentionReason, dateTime, estimateMoney, positionName, reviewAction } from './display';
+  import { dateTime, estimateMoney, positionName, reviewAction, staleSubject } from './display';
 
-  let { items, data, accounts, open = $bindable(false), busy, onselect, onaccount, oneditaccount, onrefresh, onsync, onconfirm }: {
+  let { items, data, accounts, open = $bindable(false), busy, onselect, oneditposition, onaccount, oneditaccount, onrefresh, onsync, onconfirm }: {
     items: ValuedItem[]; data: PortfolioData; accounts: AccountRow[]; open?: boolean; busy: boolean;
-    onselect: (position: Position) => void; onaccount: (account: Account) => void; oneditaccount: (account: Account) => void;
+    onselect: (position: Position) => void; oneditposition: (position: Position) => void; onaccount: (account: Account) => void; oneditaccount: (account: Account) => void;
     onrefresh: () => void; onsync: (account: Account) => void; onconfirm: (account: Account, position?: Position) => void;
   } = $props();
 
   const connectionErrors = new Set(['binance_not_configured', 'binance_auth', 'binance_read_only_required', 'binance_identity_changed',
     'romanson_auth', 'romanson_not_configured']);
-  let missing = $derived(items.filter(item => item.valueUsd === null).length);
-  let stale = $derived(items.length - missing);
+  const syncProblems: Record<string, string> = {
+    zero_unverified: 'Balance unverified',
+    onchain_balances_confirmed: 'Partial balance',
+    bridge_payout_confirmed: 'Partial balance',
+    bridge_claim_unverified: 'Payout unverified',
+    source_stale: 'Outdated source',
+    details_incomplete: 'Partial balance'
+  };
+  function lastCheck(item: ValuedItem, position?: Position) {
+    if (item.kind === 'unallocated' && item.valueUsd === null) return { label: 'Awaiting balance', at: null };
+    if (item.fxRate === null && item.currency !== 'USD' && item.valueUsd === null) return { label: 'FX rate missing', at: null };
+    if (item.priceKind === 'missing' && item.valueUsd === null && position) return { label: 'Price missing', at: null };
+    const subject = staleSubject(item, position);
+    if (item.valueUsd === null && subject === 'value') return { label: 'Value missing', at: null };
+    switch (subject) {
+      case 'amount': return { label: item.observedAt ? 'Balance as of' : 'Awaiting balance', at: item.observedAt };
+      case 'price': return { label: item.priceObservedAt ? 'Price as of' : 'Price missing', at: item.priceObservedAt };
+      case 'fx': return { label: item.fxObservedAt ? 'FX rate as of' : 'FX rate missing', at: item.fxObservedAt };
+      case 'value': return { label: item.priceObservedAt || item.observedAt ? 'Confirmed' : 'Unconfirmed', at: item.priceObservedAt ?? item.observedAt };
+    }
+  }
   type Entry = { item: ValuedItem; name: string; position?: Position; row: AccountRow; action: ReturnType<typeof reviewAction> };
   let groups = $derived.by(() => {
     const positions = new Map(data.positions.map(position => [position.id, position]));
@@ -41,19 +61,24 @@
 </script>
 
 {#snippet entries(rows: Entry[], showAccount: boolean)}
-  <ul class="attention-list">
+  <ul class="review-list">
     {#each rows as { item, name, row, position, action } (item.key)}
+      {@const check = lastCheck(item, position)}
       <li>
-        <div class="affected-item">
+        <div class="review-value">
           <button class="text-link" onclick={() => position ? onselect(position) : onaccount(row.account)}>{name}</button>
-          <small>{showAccount && position ? row.account.name + ' · ' : ''}{attentionReason(item, position)}</small>
+          <small>
+            {#if showAccount && position}{row.account.name} · {/if}
+            {#if check.at}{check.label} <time datetime={check.at}>{dateTime(check.at, data.settings)}</time>
+            {:else}{check.label}{/if}
+          </small>
         </div>
-        <div class="entry-actions">
+        <div class="review-actions">
           <span class="amount">{item.valueUsd === null ? 'Unvalued' : estimateMoney(item.valueUsd, item)}</span>
           {#if action === 'confirm'}
-            <button class="button secondary small" disabled={busy} onclick={() => onconfirm(row.account, position)}><ActionIcon name="confirm" />Confirm unchanged</button>
+            <button class="button secondary small" disabled={busy} onclick={() => onconfirm(row.account, position)}><ActionIcon name="confirm" />Confirm</button>
           {:else if action === 'edit'}
-            <button class="button secondary small" disabled={busy} onclick={() => position ? onselect(position) : oneditaccount(row.account)}>{position ? 'Review asset' : 'Edit account value'}</button>
+            <button class="button secondary small" disabled={busy} onclick={() => position ? oneditposition(position) : oneditaccount(row.account)}>{position ? 'Edit value' : 'Edit account'}</button>
           {/if}
         </div>
       </li>
@@ -64,13 +89,10 @@
 <details id="valuation-review" class="attention-panel" bind:open>
   <summary><span class="attention-icon" aria-hidden="true">!</span><span>Needs review · {items.length}</span><span class="select-chevron" aria-hidden="true"></span></summary>
   <div class="review-body">
-    <p class="impact">
-      {#if stale}Net worth includes the last known {stale === 1 ? 'value of 1 item' : `values of ${stale} items`}.{/if}
-      {#if missing}{missing === 1 ? '1 item has' : `${missing} items have`} no valuation and {missing === 1 ? 'is' : 'are'} excluded from the total.{/if}
-    </p>
     {#if groups.quotes.length}
       <section>
-        <div class="review-heading"><h3>Market prices &amp; exchange rates</h3>
+        <div class="review-heading">
+          <div><h3>Prices &amp; rates</h3><small>Hourly</small></div>
           <button class="button secondary small" disabled={busy} onclick={onrefresh}><ActionIcon name="sync" />Refresh prices &amp; rates</button>
         </div>
         {@render entries(groups.quotes, true)}
@@ -79,38 +101,39 @@
     {#each groups.syncs as { row, entries: balances } (row.account.id)}
       {@const needsSetup = row.account.source === 'debank' && !portfolio.demo && !portfolio.debank}
       {@const needsCredentials = row.problem && connectionErrors.has(row.problem.code)}
+      {@const daily = row.account.source === 'debank' || row.account.source === 'bitcoin'}
+      {@const status = needsSetup ? 'Setup required' : needsCredentials ? 'Connection needs attention'
+        : row.withoutSlot || row.putOff ? row.status.label : row.waiting ? 'Waiting to sync'
+        : row.problem ? syncProblems[row.problem.code] ?? row.status.label
+        : row.account.unverifiedZeroAt ? 'Balance unverified' : null}
       <section aria-label={row.account.name + ' sync'}>
-        <div class="review-heading"><h3>{row.account.name} <small>· {row.provider} balances</small></h3>
+        <div class="review-heading">
+          <div><h3>{row.account.name}</h3><small>{row.provider} · {daily ? 'Daily' : 'Hourly'}</small></div>
           {#if needsSetup}
-            <a class="button secondary small" href="/settings">View sync setup</a>
+            <a class="button secondary small" href="/settings">Sync settings</a>
           {:else if needsCredentials}
             <button class="button secondary small" disabled={busy} onclick={() => oneditaccount(row.account)}>Edit connection</button>
           {:else if row.withoutSlot}
-            <a class="button secondary small" href="/accounts">Manage wallet slots</a>
+            <a class="button secondary small" href="/accounts">Manage wallets</a>
           {:else}
             <button class="button secondary small" disabled={busy} onclick={() => onsync(row.account)}><ActionIcon name="sync" />{row.status.label === 'Syncing…' ? row.status.label : 'Sync ' + row.provider}</button>
           {/if}
         </div>
-        <div class="sync-status" aria-live="polite">
-          {#if needsSetup}
-            <p>Automatic DeBank sync needs a browser renderer. Settings shows which browser is connected.</p>
-          {:else if row.problem || row.waiting || row.putOff || row.withoutSlot}
-            <p>{row.status.hint ?? row.status.label}{#if row.retryAfter} Try again after {dateTime(row.retryAfter, data.settings)}.{/if}</p>
-          {:else if row.account.unverifiedZeroAt}
-            <p>DeBank returned an unconfirmed zero. Sync again to check the balances or compare them with the wallet’s DeBank profile.</p>
-          {:else}
-            <p>Sync this account to update the balances below.</p>
-          {/if}
-          {#if row.account.address && row.account.source === 'debank' && (row.problem || row.account.unverifiedZeroAt)}
-            <a class="text-link" href={'https://debank.com/profile/' + encodeURIComponent(row.account.address)} target="_blank" rel="noopener noreferrer">Open in DeBank ↗</a>
-          {/if}
-        </div>
+        {#if status}
+          <details class="review-status" aria-live="polite">
+            <summary>{status}{#if row.retryAfter} · <time datetime={row.retryAfter}>After {dateTime(row.retryAfter, data.settings)}</time>{/if}</summary>
+            <p>{needsSetup ? 'DeBank needs a browser renderer.' : (row.waiting ? refreshProblemMessage(row.waiting) : row.status.hint) ?? (row.account.unverifiedZeroAt ? 'DeBank could not verify the wallet total.' : row.status.label)}</p>
+            {#if row.account.address && row.account.source === 'debank' && !needsSetup}
+              <a class="text-link" href={'https://debank.com/profile/' + encodeURIComponent(row.account.address)} target="_blank" rel="noopener noreferrer">Open in DeBank ↗</a>
+            {/if}
+          </details>
+        {/if}
         {@render entries(balances, false)}
       </section>
     {/each}
     {#if groups.manual.length}
       <section>
-        <div class="review-heading"><h3>Manual review</h3></div>
+        <div class="review-heading"><h3>Manual values</h3></div>
         {@render entries(groups.manual, true)}
       </section>
     {/if}
@@ -118,25 +141,23 @@
 </details>
 
 <style>
-  .impact { font-size: 13px; color: var(--warning-ink); margin: 0 0 10px; }
-  .review-body { padding: 0 14px 12px; }
-  section { background: var(--surface); border: 1px solid var(--warning-line); border-radius: 8px; margin-top: 8px; }
-  .review-heading, li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
-  .review-heading { padding: 10px 12px; }
-  h3 { margin: 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
-  h3 small { color: var(--muted); font-weight: normal; }
-  .sync-status p { margin: 0 0 4px; }
-  .sync-status { color: var(--muted); margin: 0; padding: 0 12px 8px; font-size: 12px; }
-  .attention-list { margin: 0; padding: 0 12px; overflow: visible; max-height: none; }
-  .attention-list li { border-top: 1px solid var(--line); padding: 8px 0; }
-  .affected-item { min-width: 0; }
-  .affected-item .text-link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
-  .affected-item small { color: var(--muted); font-size: 12px; }
-  .entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
-  .amount { color: var(--ink); font-variant-numeric: tabular-nums; font-size: 13px; }
+  .review-body { display: grid; gap: 6px; padding: 0 12px 12px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+  .review-heading, li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; }
+  .review-heading { padding: 7px 10px; }
+  h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+  small { display: block; color: var(--muted); font-size: 12px; }
+  .review-status { margin: 0 10px 6px; font-size: 12px; color: var(--muted); }
+  .review-status summary { display: list-item; cursor: pointer; color: var(--warning-ink); min-height: 0; padding: 0; list-style: revert; }
+  .review-status summary::after { content: '›'; display: inline-block; margin-inline-start: 5px; }
+  .review-status[open] summary::after { transform: rotate(90deg); }
+  .review-status p { margin: 3px 0; }
+  .review-list { margin: 0; padding: 0 10px; list-style: none; }
+  li { border-top: 1px solid var(--line); padding: 6px 0; }
+  .review-value .text-link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .review-actions { display: flex; align-items: center; justify-content: end; gap: 8px; }
+  .amount { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   @media (max-width: 480px) {
-    .review-heading { align-items: flex-start; }
-    .entry-actions { justify-content: space-between; }
-    .entry-actions:has(button) { width: 100%; }
+    .review-actions:has(button) { flex-direction: column; align-items: end; gap: 2px; }
   }
 </style>

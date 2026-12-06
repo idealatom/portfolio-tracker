@@ -41,10 +41,10 @@ test('reviews each outdated value and updates it through its own source', async 
   await expect(review.locator('summary')).toBeFocused();
   await expect(review.getByRole('button', { name: 'Refresh prices & rates' })).toBeEnabled();
   await expect(review.getByRole('button', { name: 'Sync DeBank' })).toBeEnabled();
-  await expect(review.getByText('Main wallet · DeBank balances')).toBeVisible();
-  await expect(review.getByText(/Last price/)).toBeVisible();
-  await expect(review.getByText(/Last DeBank sync/)).toBeVisible();
-  await expect(review.getByText(/Value confirmed/)).toBeVisible();
+  await expect(review.getByText('DeBank · Daily')).toBeVisible();
+  await expect(review.getByText(/Price as of/)).toBeVisible();
+  await expect(review.getByText(/Balance as of/)).toBeVisible();
+  await expect(review.getByText(/Confirmed/)).toBeVisible();
   await review.screenshot({ path: testInfo.outputPath('valuation-review.png'), animations: 'disabled', scale: 'css' });
   await review.getByRole('button', { name: 'Apple', exact: true }).click();
   const detail = page.getByRole('dialog', { name: 'Apple' });
@@ -55,7 +55,7 @@ test('reviews each outdated value and updates it through its own source', async 
   await refresh.click();
   await expect(page.getByText(/Market data refreshes on a running server/)).toBeVisible();
   await page.keyboard.press('Escape');
-  await review.getByRole('button', { name: 'Confirm unchanged' }).click();
+  await review.getByRole('button', { name: 'Confirm' }).click();
   await expect(review.getByText('Needs review · 2')).toBeVisible();
   await expect(review.getByText('Equipment fund')).toHaveCount(0);
   await expect(review.getByRole('button', { name: 'Apple', exact: true })).toBeVisible();
@@ -91,15 +91,19 @@ test('uses the wallet sync from Needs review and shows why a balance could not u
   const review = page.locator('#valuation-review');
   const walletGroup = review.getByRole('region', { name: 'Main wallet sync' });
   await walletGroup.getByRole('button', { name: 'Sync DeBank' }).click();
+  const status = walletGroup.getByText('Balance unverified', { exact: true });
+  await expect(status).toBeVisible();
+  await expect(walletGroup.getByText(/zero total without confirming/)).toBeHidden();
+  await status.click();
   await expect(walletGroup.getByText(/zero total without confirming/)).toBeVisible();
   await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toHaveAttribute('href', 'https://debank.com/profile/' + wallet.address);
   expect(syncs).toBe(1);
   await page.reload();
-  await expect(walletGroup.getByRole('link', { name: 'Open in DeBank' })).toBeVisible();
+  await expect(status).toBeVisible();
   await (testInfo.project.name === 'mobile' ? walletGroup : review)
     .screenshot({ path: testInfo.outputPath('needs-review.png'), animations: 'disabled', scale: 'css' });
   configured = false;
   await page.reload();
-  await expect(walletGroup.getByRole('link', { name: 'View sync setup' })).toHaveAttribute('href', '/settings');
-  await expect(walletGroup.getByText(/needs a browser renderer/)).toBeVisible();
+  await expect(walletGroup.getByRole('link', { name: 'Sync settings' })).toHaveAttribute('href', '/settings');
+  await expect(walletGroup.getByText('Setup required', { exact: true })).toBeVisible();
 });
