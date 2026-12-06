@@ -225,7 +225,7 @@
       aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
       grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
       tooltip: {
-        trigger: 'axis', triggerOn: 'mousemove|click', confine: true, renderMode: 'html', backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
+        trigger: 'axis', triggerOn: 'mousemove|click', confine: true, renderMode: 'html', textStyle: { color: ink, fontSize: 12 }, backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
         extraCssText: `box-shadow:${token('--shadow-pop', '0 8px 24px #142c3526')};border-radius:10px;`,
         axisPointer: { type: 'line', lineStyle: { color: token('--chart-pointer', '#9fb0b5'), type: 'dashed', width: 1 } },
         formatter: (params: unknown) => {
@@ -238,10 +238,14 @@
             const rows = orderedLayers.filter(key => key !== 'stable' || !entry?.combined).map(key => [
               key === 'crypto' && entry?.combined ? 'Crypto + stablecoins' : layerNames[key], entry?.values?.[key] ?? null
             ] as const);
-            const amounts = [...rows, ['Selected', entry?.subtotal ?? null], ['Whole portfolio', point.valueUsd]] as const;
+            const knownLayers = orderedLayers.filter(key => entry?.values?.[key] != null);
+            const missingLayers = knownLayers.length !== orderedLayers.length;
+            const selectedAmount = knownLayers.length ? selectedValue(entry?.values, knownLayers) : entry?.subtotal ?? null;
+            const amounts = [...rows, [missingLayers && selectedAmount !== null ? 'Selected (known)' : 'Selected', selectedAmount],
+              ['Whole portfolio', point.valueUsd]] as const;
             const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : '',
               entry?.combined ? 'Older snapshot groups crypto and stablecoins' : '',
-              selected.length && entry?.subtotal == null ? 'Some selected layers are unavailable' : '',
+              missingLayers ? 'Some selected layers are unavailable' : '',
               report?.groups.some(group => selected.includes(group.layer) && group.incomplete)
                 ? 'Unexplained includes intervals without comparable holdings' : ''].filter(Boolean);
             return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
