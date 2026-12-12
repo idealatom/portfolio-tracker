@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, confirmationDays, Decimal, detailDecimal, evaluatePosition, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, confirmationDays, Decimal, detailDecimal, evaluatePosition, holdingAvailability, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
   import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
   import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
@@ -20,7 +20,8 @@
   let checkedOn = $state(localDay(initial.position?.observedAt));
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
   let unlock = $state(initialUnlockDate);
-  let availability = $state(initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
+  const unspecified = initial.position && holdingAvailability(initial.position) === 'unknown';
+  let availability = $state(unspecified ? '' : initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
   let error = $state('');
   let privateIdentity = $state(initial.position?.privateInstrument ? initial.position.privateInstrument.contractAddress ? 'erc20' : initial.position.privateInstrument.native ? 'native' : initial.position.privateInstrument.exchange ? 'equity' : 'provider' : 'generic');
   let symbol = $state(initial.position?.privateInstrument?.symbol ?? '');
@@ -57,10 +58,10 @@
   /** The name follows a selected ticker or coin; it can still be changed under More options. */
   let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
   let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
-  const generalFee = started?.feeAmount !== undefined ? 'feeAmount' : 'feePercent';
+  let generalFee = $state<'feeAmount' | 'feePercent'>(started?.feeAmount !== undefined ? 'feeAmount' : 'feePercent');
   let hasFees = $derived(!!(draft[generalFee] || draft.profitFeePercent));
   let showsTerms = $derived(!cash || !!draft.entryPrice || hasFees);
-  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started[generalFee] || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feeAmount || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -184,7 +185,7 @@
     const name = draft.name.trim() || fallbackName();
     // A manually valued stock records an exchange identity only when one is entered.
     const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
-    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? newInstrument({ id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native' }) : undefined };
+    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), locked: availability ? availability !== 'available' : undefined, unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? newInstrument({ id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native' }) : undefined };
     // An edit that leaves the value and its confirmation day alone keeps the original observation and freshness.
     Object.assign(next, checkDates(initial.position, {
       unchanged: !!initial.position && observationFields === initialObservation && checkedOn === localDay(initial.position.observedAt),
@@ -214,6 +215,7 @@
   <fieldset class="segmented-field">
     <legend>Availability</legend>
     <div class="segmented" role="radiogroup" aria-label="Availability">
+      {#if unspecified}<label><input type="radio" name="availability" value="" bind:group={availability} /><span>Unknown</span></label>{/if}
       {#each [['available', 'Available'], ['dated', 'Locked until a date'], ['unknown', 'Locked — date unknown']] as [value, label]}<label><input type="radio" name="availability" {value} bind:group={availability} /><span>{label}</span></label>{/each}
     </div>
   </fieldset>
@@ -328,11 +330,21 @@
             </div>
           {/if}
           <div class="form-grid">
-            <label>General commission ({generalFee === 'feeAmount' ? draft.currency : '%'})
-              <DecimalInput bind:value={() => draft[generalFee] ?? '', value => draft[generalFee] = value || undefined} placeholder="None" />
+            <div class="fee-field">
+              <label>
+                <span>General commission{' '}<span class="sr-only">({generalFee === 'feeAmount' ? draft.currency : '%'})</span></span>
+                <DecimalInput bind:value={() => draft[generalFee] ?? '', value => draft[generalFee] = value || undefined} placeholder="None" />
+              </label>
+              <select aria-label="General commission unit" bind:value={() => generalFee, (unit: typeof generalFee) => {
+                delete draft[generalFee];
+                generalFee = unit;
+              }}>
+                <option value="feePercent">%</option>
+                <option value="feeAmount">{draft.currency}</option>
+              </select>
               <small>{generalFee === 'feeAmount' ? 'Fixed amount deducted before profit commission.' : 'Of the invested amount, at exit.'}</small>
-            </label>
-            <label>Profit commission (%)<DecimalInput bind:value={() => draft.profitFeePercent ?? '', value => draft.profitFeePercent = value || undefined} placeholder="None" /><small>{draft.feeAmount ? 'Of positive gains after the fixed fee.' : 'Of positive gains, before the general fee.'}</small></label>
+            </div>
+            <label>Profit commission (%)<DecimalInput bind:value={() => draft.profitFeePercent ?? '', value => draft.profitFeePercent = value || undefined} placeholder="None" /><small>{generalFee === 'feeAmount' ? 'Of positive gains after the fixed fee.' : 'Of positive gains, before the general fee.'}</small></label>
           </div>
         </fieldset>
       {/if}
@@ -380,6 +392,9 @@
   .quote-card span { font-size: 12px; color: var(--muted); }
   .quote-card .text-link { margin-left: auto; min-height: 0; }
   .more-options > summary { font-size: 13px; color: var(--label); }
+  .fee-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; align-content: start; align-items: end; }
+  .fee-field select { width: auto; padding-inline: 9px; }
+  .fee-field small { grid-column: 1 / -1; color: var(--muted); }
   .terms-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .terms-group legend { font-size: 12px; font-weight: 650; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 0; margin-bottom: 10px; }
   .check-label small { display: block; width: 100%; color: var(--muted); }

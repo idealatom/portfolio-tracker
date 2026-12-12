@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { Decimal, evaluatePortfolio, evaluatePosition, newPosition, validateImport } from '../../src/lib/domain/index.ts';
 import type { Account, Position } from '../../src/lib/domain/types.ts';
 import { describeAccounts } from '../../src/lib/components/account-rows.ts';
+import { portfolioTools } from '../../src/lib/server/agent-tools.ts';
 import { createHandler } from '../../src/lib/server/api.ts';
 import { openTestDatabase } from '../database/harness.ts';
 import { PASSWORD, realDatabase } from './support.ts';
@@ -18,8 +19,9 @@ const base = {
 };
 let rows: Record<string, unknown>[], signedAs: string;
 let db: PGlite, server: ReturnType<typeof createHandler>, cookie: string;
-let failure: 'partial' | 'expired' | 'missing' | 'denied' | 'mismatch' | 'badcash' | undefined;
-let quotePrice: number, verified: number, reads: number;
+let failure: 'partial' | 'expired' | 'missing' | 'denied' | 'mismatch' | 'badcash' | 'outage' | 'bad_email' | undefined;
+let listingDate: string | null, terms: Record<string, unknown>;
+let quotePrice: number, verified: number, reads: number, availableUsd: bigint;
 let sessionCookie: string, rotate: boolean;
 const transport: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -27,8 +29,7 @@ const transport: typeof fetch = async (input, init) => {
   expect(url.origin).toBe('https://api.ownitmarkets.com');
   expect(init?.redirect).toBe('error');
   if (url.pathname === '/auth/user/status') {
-    if (!headers.has('cookie') || failure === 'expired') return Response.json({ guest: true });
-    expect(headers.get('cookie')).toBe(sessionCookie);
+    if (headers.get('cookie') !== sessionCookie || failure === 'expired') return Response.json({ guest: true });
     const info = { email, accountId: signedAs, sessionId: 'private-id', identity: { id: signedAs } };
     if (!rotate) return Response.json(info);
     sessionCookie = 'active=rotated-session';
@@ -36,6 +37,7 @@ const transport: typeof fetch = async (input, init) => {
     return Response.json(info, { headers: { 'set-cookie': sessionCookie + '; Secure; HttpOnly; Path=/' } });
   }
   if (url.pathname === '/auth/user/magic-link') {
+    if (failure === 'bad_email') return Response.json({}, { status: 422 });
     expect(JSON.parse(String(init?.body))).toEqual({ email });
     return Response.json({ sent: true }, { headers: { 'set-cookie': 'binding=private-binding; Secure; HttpOnly; Path=/auth/user/magic-link' } });
   }
@@ -50,16 +52,16 @@ const transport: typeof fetch = async (input, init) => {
     expect(headers.has('cookie')).toBe(false);
     expect(headers.has('X-OwnIt-Session')).toBe(false);
     if (url.pathname === '/ui/opportunities') return Response.json({ items: [
-      { id: deal, slug: 'test-ipo', name: 'Different label', listingDate: '2026-01-15', content: {
-        image: { src: icon }, keyTerms: [{ label: 'Lock-up', value: 'Full unlock' }] } }
+      { id: deal, slug: 'test-ipo', name: 'Different label', listingDate, content: { image: { src: icon }, ...terms } }
     ], totalCount: 1, nextOffset: null });
+    if (failure === 'outage') return Response.json({}, { status: 502 });
     if (failure === 'missing') return Response.json({}, { status: 404 });
     return Response.json({ symbol: failure === 'mismatch' ? 'INVALID' : '9941.HK', usdPrice: quotePrice, quotedAt: new Date().toISOString() });
   }
   expect(headers.get('cookie')).toBe(sessionCookie);
   expect(headers.get('X-OwnIt-Session')).toBe('private-id');
   if (url.pathname === '/ui/account/usd-balance') return Response.json({
-    investableUnits: failure === 'badcash' ? null : String(25n * 10n ** 36n), withdrawableUnits: String(20n * 10n ** 36n)
+    investableUnits: failure === 'badcash' ? null : String(availableUsd * 10n ** 36n), withdrawableUnits: String(20n * 10n ** 36n)
   });
   expect(url.pathname).toBe('/ui/investment-history');
   if (failure === 'denied') return Response.json({}, { status: 403 });
@@ -109,7 +111,10 @@ beforeEach(async () => {
   sessionCookie = 'active=private-session';
   rotate = false;
   failure = undefined;
+  listingDate = '2026-01-15';
+  terms = { keyTerms: [{ label: 'Lock-up', value: 'Full unlock' }] };
   quotePrice = 20;
+  availableUsd = 25n;
   reads = verified = 0;
   db = await openTestDatabase([ownerId]);
   await restart();
@@ -210,7 +215,7 @@ it('refreshes USD quotes independently of the expired login and rejects a differ
   failure = 'mismatch';
   const result = await refresh(state.accounts[0].id);
   expect(result.refresh.errors[0].code).toBe('ownit_invalid_response');
-  expect(result.state.positions).toEqual(state.positions);
+  expect(result.state.quotes.find((q: {source:string}) => q.source === 'OwnIt')).toMatchObject({ price: '24', stale: true });
 });
 
 it('separates rounds sharing a ticker and treats a private allocation as cost, not a live quote', async () => {
@@ -240,7 +245,7 @@ it('does not present an unavailable quote as an entry-price valuation', async ()
   expect(item).toMatchObject({ priceKind: 'missing', valueUsd: null });
 });
 
-it('separates pending payments and deducts a fixed fee before profit commission on the open OTC basis', async () => {
+it('uses the reported cost and fixed commission, ignoring unpaid proceeds and past payouts', async () => {
   rows = [{ ...base, flatFeeTotalUsd: '5000', positionFlatFeeUsd: 40, otcPerformance: { openCostUsd: '1000' },
     pendingSale: { netUsd: '75' }, payouts: [{ amount: '150' }] }];
   const state = await connect();
@@ -249,12 +254,12 @@ it('separates pending payments and deducts a fixed fee before profit commission 
   expect(evaluatePosition(p, state.instruments, state.quotes).investment).toMatchObject({
     invested: '1000', grossValue: '1600', fee: '40', profitFee: '112', netValue: '1448'
   });
-  expect(evaluatePortfolio(state).valueUsd).toBe('1548');
+  expect(evaluatePortfolio(state).valueUsd).toBe('1473');
   const response = await save({ ...state.accounts[0], source: 'manual' });
   expect(response.status).toBe(200);
   const manual = (await response.json()).state;
   const transferred = manual.positions.find((row: Position) => row.id === p.id);
-  expect(evaluatePortfolio(manual).valueUsd).toBe('1548');
+  expect(evaluatePortfolio(manual).valueUsd).toBe('1473');
   expect(transferred).toMatchObject({ entryPrice: '12.5', feeAmount: '40', profitFeePercent: '20' });
   for (const price of ['20', '12.75', '0.25']) {
     const quotes = [{ ...state.quotes.find((q: { instrumentId: string }) => q.instrumentId === p.instrumentId), price }];
@@ -293,14 +298,132 @@ it('restores a Romanson backup, keeps the last value on failed connection and re
   expect((await (await post({ action: 'refresh', accountId: current.id })).json()).refresh.errors[0].code).toBe('ownit_cooldown');
 });
 
-it('applies carry to the whole OTC opportunity, including lots on different chains', async () => {
-  rows = [{ ...base, otcPerformance: { openCostUsd: '1900' } }, { ...base, chainId: 56, allocationExact: '400' }];
+it('tracks remaining balances directly across a sale, without synthetic positions or merged rounds', async () => {
+  const initial = await connect();
+  const first = initial.positions.find((p: Position) => p.assetType === 'equity');
+  rows = [
+    { ...base, allocationExact: '400', transactions: undefined, otcPerformance: { openCostUsd: '420' } },
+    { ...base, chainId: 56, allocationExact: '200' },
+    { ...base, chainId: 10, allocationExact: '0', pendingSale: { netUsd: '75' } },
+    { ...base, chainId: 11, pending: true }
+  ];
+  const { state } = await refresh(initial.accounts[0].id);
+  expect(state.positions).toHaveLength(3);
+  const kept = state.positions.find((p: Position) => p.id === first.id);
+  expect(kept).toMatchObject({ closed: false, quantity: '39.6' });
+  expect(evaluatePosition(kept, state.instruments, state.quotes).investment?.invested).toBe('420');
+  expect(state.positions.find((p: Position) => p.assetType === 'cash').quantity).toBe('25');
+  expect(state.positions.filter((p: Position) => p.assetType === 'equity').map((p: Position) => p.quantity).sort()).toEqual(['19.8', '39.6']);
+  const original = new Decimal(evaluatePortfolio(state).valueUsd);
+  availableUsd += 75n;
+  const settled = await refresh(initial.accounts[0].id);
+  expect(evaluatePortfolio(settled.state).valueUsd).toBe(original.plus(75).toFixed());
+});
+
+it('does not write a partial daily snapshot or new quotes after a late invalid row', async () => {
+  const before = await connect();
+  await db.exec("update ownit_connections set attempted_at = now() - interval '2 hours'");
+  await realDatabase(db)('claim_quote_refresh', { p_source: 'fx' });
+  quotePrice = 24;
+  rows = [{ ...base, allocationExact: '400' }, { ...base, opportunityId: crypto.randomUUID(), slug: 'bad-round', otcPerformance: { openCostUsd: '0' } }];
+  const result = await server.cron();
+  expect(result).toMatchObject({ errors: [{ code: 'ownit_invalid_response' }] });
+  const after = (await read()).state;
+  expect(after.positions).toEqual(before.positions);
+  expect(after.quotes).toEqual(before.quotes);
+  expect(after.instruments).toEqual(before.instruments);
+  expect((await db.query("select value_usd::text as total from snapshots where data->>'reason' = 'daily'")).rows).toEqual([{ total: '1452.2' }]);
+});
+
+it('reports a missing quote even if an earlier price exists, then clears the warning on success', async () => {
+  const { accounts } = await connect();
+  await db.exec("update quotes set data=jsonb_set(data,'{fetchedAt}',to_jsonb(now()-interval '2 hours'))");
+  failure = 'missing';
+  const { state, refresh: report } = await refresh(accounts[0].id);
+  expect(report).toMatchObject({ status: 'partial', errors: [{ code: 'ownit_price_missing', symbol: base.marketTicker }] });
+  expect(state.quotes[0]).toMatchObject({ price: '20', stale: true });
+  expect(describeAccounts(state, evaluatePortfolio(state), { refresh: report, walletLimit: null, syncing: null })[0].status.tone).toBe('warning');
+  failure = undefined;
+  const fresh = await refresh(accounts[0].id);
+  expect(fresh.state.quotes[0].stale).toBe(false);
+  expect(fresh.refresh.errors).toEqual([]);
+});
+
+it('can sign in during a public quote outage and keeps that listing unvalued through Manual', async () => {
+  failure = 'outage';
+  const before = await connect();
+  expect(verified).toBe(1);
+  const response = await save({ ...before.accounts[0], source: 'manual' });
+  expect(response.status).toBe(200);
+  for (const state of [before, (await response.json()).state]) {
+    expect(evaluatePortfolio(state)).toMatchObject({ valueUsd: '25', quality: 'partial' });
+  }
+});
+
+it('retains unknown availability and cost without ROI through Manual until a price is entered', async () => {
+  rows = [{ ...base, opportunityId: crypto.randomUUID(), marketTicker: null, flatFeeTotalUsd: '5000', positionFlatFeeUsd: 40 }];
+  const before = await connect();
+  const response = await save({ ...before.accounts[0], source: 'manual' });
+  const after = await response.json();
+  for (const state of [before, after.state]) {
+    expect(evaluatePortfolio(state).items.find(item => item.assetType === 'private')?.availability).toBe('unknown');
+    const p = state.positions.find((p: Position) => p.assetType === 'private');
+    expect(evaluatePosition(p, [], []).investment).toBeUndefined();
+  }
+  const p = after.state.positions.find((p: Position) => p.assetType === 'private');
+  const edited = await post({ action: 'save_position', position: { ...p, manualTotalValue: '880' },
+    expectedVersion: after.version, idempotencyKey: crypto.randomUUID() });
+  const state = (await edited.json()).state;
+  const saved = state.positions.find((row: Position) => row.id === p.id);
+  expect(evaluatePortfolio(state).items.find(item => item.positionId === p.id)?.availability).toBe('unknown');
+  expect(evaluatePosition(saved, [], []).investment).toMatchObject({ fee: '40', profitFee: '8', profit: '32' });
+});
+
+it('uses dated HTML lock terms consistently after release and avoids inferring a date from conflicting terms', async () => {
+  terms = { descriptionHtml: '<p><strong>Lock-up:</strong> Full unlock</p>' };
   const state = await connect();
-  expect(state.positions).toHaveLength(2);
-  const p = state.positions.find((row: Position) => row.assetType === 'equity');
-  expect(evaluatePosition(p, state.instruments, state.quotes).investment).toMatchObject({
-    invested: '2300', grossValue: '2376', profitFee: '15.2', netValue: '2360.8'
-  });
+  const now = '2026-12-12T00:00:00Z';
+  const tools = portfolioTools({ portfolio: async () => ({ state, version: 1 }), call: async () => { throw Error('Unexpected mutation'); } }, 'read', () => now);
+  const dto = await tools.find(tool => tool.name === 'get_portfolio')!.run({});
+  expect(dto).toMatchObject({ positions: expect.arrayContaining([expect.objectContaining({ name: 'IPO', locked: false, unlockDate: '2026-01-15' })]) });
+  terms.keyTerms = [{ label: 'Lock-up', value: '7-day anti-flipping policy' }];
+  const next = (await refresh(state.accounts[0].id)).state;
+  const changed = next.positions.find((p: Position) => p.assetType === 'equity');
+  expect(changed.unlockAt).toBeNull();
+  expect(changed.withdrawalRestriction).toContain('7-day anti-flipping policy');
+  expect(evaluatePortfolio(next).items.find(item => item.name === 'IPO')?.availability).toBe('unknown');
+});
+
+it('waits for an announced listing date and rejects an incomplete confirmed listing', async () => {
+  listingDate = '2099-01-01';
+  const before = await connect();
+  expect(before.quotes).toHaveLength(0);
+  expect(before.positions.find((p: Position) => p.name === 'IPO')).toMatchObject({ assetType: 'private', manualTotalValue: '800' });
+  listingDate = '2026-01-15';
+  rows = [{ ...base, purchasePriceUsd: null }];
+  const invalid = await refresh(before.accounts[0].id);
+  expect(invalid.refresh.errors[0].code).toBe('ownit_invalid_response');
+  expect(invalid.state.positions).toEqual(before.positions);
+  listingDate = null;
+  rows = [base];
+  const listed = await refresh(before.accounts[0].id);
+  expect(listed.state.quotes).toHaveLength(1);
+});
+
+it('distinguishes a rejected email from a bad sign-in link', async () => {
+  failure = 'bad_email';
+  const response = await post({ action: 'send_ownit_link', accountId: account().id, email });
+  expect((await response.json()).error.code).toBe('ownit_email');
+});
+
+it('persists a verified session rotation even when the history read fails', async () => {
+  const { accounts } = await connect();
+  rotate = true;
+  failure = 'partial';
+  expect((await refresh(accounts[0].id)).refresh.errors[0].code).toBe('ownit_invalid_response');
+  failure = undefined;
+  await restart();
+  expect((await refresh(accounts[0].id)).refresh.errors).toEqual([]);
 });
 
 it('asks for reconnection after expiry, then clears the warning as soon as the new link succeeds', async () => {

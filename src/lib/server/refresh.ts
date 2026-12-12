@@ -9,8 +9,8 @@ import { NO_HISTORY, type Database } from './database.ts';
 import { refreshDeBankWallet } from './debank.ts';
 import { sourceProblem, withBudget } from './http.ts';
 import { fetchCryptoHistory, fetchCryptoPrices, fetchFx } from './prices.ts';
-import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
-import { fetchOwnItQuote, refreshOwnItAccount } from './ownit.ts';
+import { fetchStockHistory, fetchStockQuotes } from './stocks.ts';
+import { refreshOwnItAccount } from './ownit.ts';
 import type { ServerConfig, StoredPortfolio, SyncContext, SyncOutcome } from './types.ts';
 import { storeWalletPrices, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
 
@@ -111,24 +111,10 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         }
       } catch (error) { errors.push(sourceProblem('fx', error, 'fx_unavailable')); }
     })(), stocks.length > 0 && (async () => {
-      const stockTransport = withBudget(transport, 20_000);
-      for (let offset = 0; offset < stocks.length && !stockTransport.signal.aborted; offset += 4) {
-        await Promise.all(stocks.slice(offset, offset + 4).map(async instrument => {
-          try {
-            const fetched = instrument.provider === 'ownit' ? await fetchOwnItQuote(instrument, stockTransport)
-              : await fetchStock(instrument.providerId!, stockTransport);
-            // Older restores assigned a UUID to the listing. Keep its references and check the provider's identity
-            // against the held metadata at that ID before storing the provider's instrument and price.
-            fetched.instrument.id = fetched.quote.id = fetched.quote.instrumentId = instrument.id;
-            const result = stockQuoteForPortfolio(fetched, initial);
-            if (result.quote !== fetched.quote) return;
-            await rpc('store_quotes', { p_quotes: [result.quote], p_instruments: [result.instrument] });
-            changed = true;
-          } catch (error) {
-            errors.push(instrument.provider === 'ownit' ? sourceProblem('ownit', error, 'ownit_unavailable', { symbol: instrument.symbol })
-              : sourceProblem('equity', error, 'stock_unavailable', { symbol: instrument.symbol }));
-          }
-        }));
+      const { quotes, instruments } = await fetchStockQuotes(stocks, initial, transport, errors);
+      if (quotes.length) {
+        await rpc('store_quotes', { p_quotes: quotes, p_instruments: instruments });
+        changed = true;
       }
     })(), cryptoDue && cryptoHeld.length > 0 && (async () => {
       try { fetched.crypto = await fetchCryptoPrices(cryptoHeld, withBudget(transport, 20_000)); }

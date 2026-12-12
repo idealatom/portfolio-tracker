@@ -99,6 +99,7 @@ const stocks: Record<string, string> = {
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
+  if (problem.source === 'ownit' && problem.symbol) return `OwnIt could not update the price of ${problem.symbol}.`;
   const known = [debank, bitcoin, binance, ownit, prices].find(messages => problem.code in messages);
   if (known) return known[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;

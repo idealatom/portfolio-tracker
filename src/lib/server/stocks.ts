@@ -1,9 +1,11 @@
 import { currencies } from '../catalog.ts';
 import { Decimal } from '../domain/decimal.ts';
-import { newInstrument } from '../domain/records.ts';
+import { newInstrument, quoteIndex } from '../domain/records.ts';
 import type { Instrument, PortfolioData, Quote } from '../domain/types.ts';
-import { instrumentIdentity, yahooSymbolPattern } from '../domain/validation.ts';
-import { fetchJson, jsonObject, SourceError } from './http.ts';
+import { instrumentIdentity, isIsoDate, isOwnItListing, yahooSymbolPattern } from '../domain/validation.ts';
+import type { RefreshProblem } from '../shared/refresh-errors.ts';
+import { fetchJson, jsonObject, SourceError, sourceProblem, withBudget } from './http.ts';
+import { ownItOpportunities } from './ownit-session.ts';
 
 export interface StockSearchResult {
   symbol: string;
@@ -129,4 +131,47 @@ export function stockQuoteForPortfolio(fetched: Awaited<ReturnType<typeof fetchS
   const quote = current.quotes.reduce((latest, row) => row.instrumentId === fetched.instrument.id && row.currency === fetched.quote.currency
     && Date.parse(row.observedAt) > Date.parse(latest.observedAt) ? row : latest, fetched.quote);
   return { instrument: fetched.instrument, quote };
+}
+
+/** OwnIt publishes USD quotes per round, independently of the account session. */
+async function fetchOwnItQuote(instrument: Instrument, transport: typeof fetch) {
+  if (!isOwnItListing(instrument)) throw new SourceError('ownit_invalid_response');
+  const data = jsonObject(await fetchJson(transport, ownItOpportunities + '/' + instrument.providerId + '/market-quote', {
+    source: 'ownit', maxBytes: 512 * 1024, status: code => code === 404 ? 'ownit_price_missing' : undefined
+  }), 'ownit');
+  if (data.symbol !== instrument.symbol || typeof data.usdPrice !== 'number' || !Number.isFinite(data.usdPrice)
+      || data.usdPrice <= 0 || !isIsoDate(data.quotedAt)) throw new SourceError('ownit_invalid_response');
+  const quote: Quote = { id: instrument.id, instrumentId: instrument.id, price: new Decimal(data.usdPrice).toFixed(), currency: 'USD',
+    kind: 'delayed', observedAt: data.quotedAt, fetchedAt: new Date().toISOString(), dataDate: null, source: 'OwnIt', stale: false };
+  return { instrument, quote };
+}
+
+/** One batch policy for scheduled prices and newly synced holdings. A quote error belongs to its ticker. */
+export async function fetchStockQuotes(stocks: Instrument[], state: PortfolioData, transport: typeof fetch, errors: RefreshProblem[], accountId?: string) {
+  const request = withBudget(transport, 20_000);
+  const prices = quoteIndex(state.quotes);
+  const quotes: Quote[] = [], instruments: Instrument[] = [];
+  for (let offset = 0; offset < stocks.length && !request.signal.aborted; offset += 4) {
+    await Promise.all(stocks.slice(offset, offset + 4).map(async instrument => {
+      const saved = prices.market(instrument.id);
+      if (accountId && saved && Date.now() - Date.parse(saved.fetchedAt) < 60_000) return;
+      const ownIt = instrument.provider === 'ownit';
+      try {
+        const fetched = ownIt ? await fetchOwnItQuote(instrument, request) : await fetchStock(instrument.providerId!, request);
+        // Restores may assign UUIDs. Compare the provider identity at the saved ID before publishing a quote.
+        fetched.instrument.id = fetched.quote.id = fetched.quote.instrumentId = instrument.id;
+        const result = stockQuoteForPortfolio(fetched, state);
+        if (result.quote !== fetched.quote) return;
+        instruments.push(result.instrument);
+        quotes.push(result.quote);
+      } catch (error) {
+        if (!(error instanceof SourceError)) throw error;
+        const details = { symbol: instrument.symbol, accountId };
+        errors.push(ownIt ? sourceProblem('ownit', error, 'ownit_unavailable', details)
+          : sourceProblem('equity', error, 'stock_unavailable', details));
+        if (ownIt && saved && !saved.stale) quotes.push({ ...saved, stale: true });
+      }
+    }));
+  }
+  return { instruments, quotes };
 }

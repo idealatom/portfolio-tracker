@@ -66,9 +66,9 @@ The server signs in directly with OwnIt and reads the investment history and ava
 
 The upgrade removes stored Romanson credentials. Existing balances stay in the same account until the first successful OwnIt sync. Previous observations and snapshots keep their history. OwnIt positions start with their own IDs. A failed or incomplete portfolio read leaves the previous balances intact.
 
-- **Holdings.** OwnIt’s remaining allocation reflects refunds and sales. The share count reflects any purchase fee. The average entry price is the remaining cost divided by those shares, including after partial sales and OTC transfers. Available USD is counted once, separately from pending payouts.
+- **Holdings.** The tracker reads confirmed remaining allocations and available USD. It ignores pending orders and records payouts only when they reach the cash balance. Each holding uses its own share count after purchase fees and its reported remaining cost to calculate the average entry price. There is no trade ledger or combined return across different holdings.
 - **Company data.** The opportunity ID ties each round to its OwnIt logo and lock terms. Missing terms leave availability unknown.
-- **Prices.** The tracker checks positions when you connect, on demand and roughly hourly. Listed deals use OwnIt’s USD quote and market timestamp. Public quotes refresh independently of login. A listed position without a quote stays unvalued. Before listing, the tracker shows the allocated amount. Quote history starts when the tracker records the first price.
+- **Prices.** The tracker checks positions when you connect, on demand and roughly hourly. Listed deals use OwnIt’s USD quote and market timestamp. Public quotes refresh independently of login. A listed position without a quote stays unvalued, including when you switch to Manual. If a refresh fails, an earlier price is marked stale. Before listing, the tracker shows the allocated amount without a return. Switching to Manual keeps that valuation until you enter a price or change the total. Quote history starts when the tracker records the first price.
 
 ## DeBank amounts, market prices
 
@@ -88,7 +88,7 @@ Use **Private investments** for unlisted pre-IPO, venture and other private hold
 
 Held Yahoo stock/ETF quotes, OwnIt quotes, DefiLlama crypto prices and shared FX rates refresh once per clock hour, together, in the five-minute dispatcher's first run after hh:00. **Refresh prices** updates every held price older than a minute and loads any missing history at once; only the request time budget limits a run. DeBank wallets remain on a separate 24-hour automatic interval. Fetch time records a successful request; the actual market/source timestamp may be older when the market is closed or the source publishes daily rates.
 
-The general commission at exit is either a percentage of invested capital or a fixed amount in the entry currency. For a percentage, the profit commission applies to the positive gross gain. For a fixed amount, proceeds cover that amount first, up to the sale value. The profit commission applies to any gain left after that deduction.
+Select % or the entry currency next to **General commission**. Switching units clears the amount. A percentage applies to invested capital at exit. For a percentage, the profit commission applies to the positive gross gain. For a fixed amount, proceeds cover that amount first, up to the sale value. The profit commission applies to any gain left after that deduction.
 
 Manually added market positions without quotes use the recorded entry price. A failed refresh retains an existing quote. Missing required FX leaves the value unknown. Details show the invested amount, gross value, commissions, net proceeds and net profit/loss. The asset list shows ROI for positions with an entry price: net profit divided by invested capital, in the entry currency, after exit commissions. It excludes payouts and realized gains; missing inputs show an unavailable ROI.
 

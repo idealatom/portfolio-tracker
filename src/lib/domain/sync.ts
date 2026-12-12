@@ -2,12 +2,13 @@ import { Decimal } from './decimal.ts';
 import { newPosition, quoteIndex } from './records.ts';
 import { isSynced } from './sync-sources.ts';
 import type { Account, PortfolioData, Position } from './types.ts';
-import { evaluatePortfolio } from './valuation.ts';
+import { evaluatePortfolio, isObservedInvestment } from './valuation.ts';
 
 /** A synced position, now kept by hand from where its sync left it. */
 function handOver(position: Position, hasQuote: boolean): Position {
   const { sourceValueUsd, ...kept } = position;
-  const next: Position = { ...kept, source: 'manual', observationId: null, stale: false, version: position.version + 1 };
+  // A change of balance source supplies neither a new valuation nor new lock terms.
+  const next: Position = { ...kept, source: 'manual', observationId: isObservedInvestment(position) ? position.observationId : null, stale: false, version: position.version + 1 };
   // A token valued by its source while it had no market price keeps that value as a hand-entered total.
   if (position.valuationMode === 'market' && !hasQuote && sourceValueUsd !== undefined) {
     Object.assign(next, { valuationMode: 'manual_total', manualTotalValue: new Decimal(sourceValueUsd).abs().toFixed(), priceObservedAt: position.priceObservedAt ?? position.observedAt });

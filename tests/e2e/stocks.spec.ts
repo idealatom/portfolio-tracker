@@ -207,10 +207,18 @@ test('edits the fixed general commission without rounding the average entry pric
   await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
   await expect(dialog.getByLabel('Entry price per unit')).toHaveValue('10.1010101');
   await expect(dialog.getByLabel('General commission (%)')).toHaveCount(0);
+  const unit = dialog.getByLabel('General commission unit');
+  await expect(unit).toHaveValue('feeAmount');
+  await unit.selectOption('feePercent');
+  await expect(dialog.getByLabel('General commission (%)')).toHaveValue('');
+  await dialog.getByLabel('General commission (%)').fill('4');
+  await unit.selectOption('feeAmount');
+  await expect(dialog.getByLabel('General commission (USD)')).toHaveValue('');
   await dialog.getByLabel('General commission (USD)').fill('50');
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog).toBeHidden();
   const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  expect(saved.positions[0].feePercent).toBeUndefined();
   expect(saved.positions[0]).toMatchObject({ entryPrice, feeAmount: '50', profitFeePercent: '20' });
   expect(saved.snapshots.at(-1).valueUsd).toBe('6456');
 });

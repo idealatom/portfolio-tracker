@@ -2,7 +2,7 @@ import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/j
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, syncsByPosition, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, syncsByPosition, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, holdingAvailability, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -150,6 +150,7 @@ function applyJurisdiction(args: Record<string, unknown>, record: { jurisdiction
 
 function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
   const account = data.accounts.find(row => row.id === position.accountId);
+  const availability = item?.availability ?? holdingAvailability(position, now);
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
   return compact({
     id: position.id, accountId: position.accountId, account: account?.name ?? null, name: position.name, type: positionType(position),
@@ -157,7 +158,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     unitPrice: amount(position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null),
     totalValue: amount(position.manualTotalValue), valueUsd: position.closed ? '0.00' : money(item?.valueUsd), priceSource: item?.priceKind ?? null,
     priceObservedAt: item?.priceObservedAt ?? position.priceObservedAt, checkedAt: position.observedAt, stale: item?.stale ?? position.stale,
-    locked: item?.availability === 'unknown' ? null : position.locked ?? false, unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
+    locked: availability === 'unknown' ? null : availability === 'locked', unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
     ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, feeAmount: position.feeAmount, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: money(investment.invested), netValue: money(investment.netValue), profit: money(investment.profit), roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
@@ -332,7 +333,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   }
   if (locked === false) { next.locked = false; next.unlockAt = null; }
   else if (locked === true) next.locked = true;
-  else if (next.locked === undefined) next.locked = next.unlockAt !== null;
+  else if (next.locked === undefined && !existing) next.locked = next.unlockAt !== null;
 
   const note = optionalText(args, 'note', 4000);
   if (note !== undefined) next.note = note ?? '';

@@ -3,7 +3,8 @@ import { CookieJar } from 'tough-cookie';
 import { isUuid } from '../domain/index.ts';
 import { fetchJson, jsonObject, SourceError } from './http.ts';
 
-export const ownItApi = 'https://api.ownitmarkets.com';
+const ownItApi = 'https://api.ownitmarkets.com';
+export const ownItOpportunities = ownItApi + '/ui/opportunities';
 const origin = 'https://ownitmarkets.com';
 const statusPath = '/auth/user/status?bootstrap=1';
 const sendPath = '/auth/user/magic-link';
@@ -37,7 +38,11 @@ export class OwnItSession {
     return jsonObject(await fetchJson(receive, url, {
       source: 'ownit', ...(path.startsWith('/ui/') ? { maxBytes: 4 * 1024 * 1024, timeoutMs: 30_000 } : { maxBytes: 65536 }),
       init: { headers, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), cache: 'no-store' },
-      status: code => [400, 401, 403, 410, 422].includes(code) ? body ? 'ownit_link_invalid' : 'ownit_auth' : undefined
+      status: code => {
+        if (![400, 401, 403, 410, 422].includes(code)) return;
+        if (path === sendPath) return 'ownit_email';
+        return path === verifyPath ? 'ownit_link_invalid' : 'ownit_auth';
+      }
     }), 'ownit');
   }
 

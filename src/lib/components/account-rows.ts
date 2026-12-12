@@ -2,7 +2,7 @@ import { accountsWithSameName, checksumAddress, isSynced, syncsByPosition, SYNC_
 import type { Account, Observation, PortfolioData, PortfolioValuation, Position, ValuationGroup, ValuedItem } from '#lib/domain/types.ts';
 import { refreshProblemMessage, type RefreshProblem } from '#lib/shared/refresh-errors.ts';
 
-export type RefreshState = { status: string; startedAt?: string; errors?: RefreshProblem[]; accountErrors?: RefreshProblem[]; nextAvailableAt?: string } | null;
+export type RefreshState = { status: string; startedAt?: string; finishedAt?: string; errors?: RefreshProblem[]; accountErrors?: RefreshProblem[]; nextAvailableAt?: string } | null;
 export type Tone = 'ok' | 'neutral' | 'warning';
 
 /** Everything the accounts list and an account's card show about one account, worked out once so both say the same. */
@@ -51,6 +51,7 @@ const newest = (values: (string | null | undefined)[]) => values.filter((value):
 
 export function describeAccounts(data: PortfolioData, valuation: PortfolioValuation, options: { refresh: RefreshState; walletLimit: number | null; syncing: string | null; now?: number }): AccountRow[] {
   const { refresh, syncing, now = Date.now() } = options;
+  const staleQuotes = new Set(data.quotes.filter(q => q.stale && q.instrumentId).map(q => q.instrumentId));
   const values = new Map(groupValuation(valuation, 'account').map(group => [group.key, group]));
   const outsideSyncLimit = walletsOutsideSyncLimit(data.accounts, options.walletLimit);
   const rows = data.accounts.map((account): AccountRow => {
@@ -65,9 +66,9 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     const countsOnSync = syncsByPosition(account);
     const shownValue = account.archived || (countsOnSync && value?.missingCount) ? null : value?.valueUsd ?? (countsOnSync && account.totalObservedAt ? '0' : null);
 
-    // A successful sign-in is newer than the failed refresh that prompted it.
-    const signedInSince = account.source === 'ownit' && lastSync && refresh?.startedAt && Date.parse(lastSync.observedAt) >= Date.parse(refresh.startedAt);
-    const currentError = signedInSince ? undefined : refresh?.errors?.find(error => error.accountId === account.id);
+    // A balance observation from the same run must not hide its price errors.
+    const syncedSince = lastSync && refresh?.finishedAt && Date.parse(lastSync.observedAt) > Date.parse(refresh.finishedAt);
+    const currentError = syncedSince ? undefined : refresh?.errors?.find(error => error.accountId === account.id);
     const lastError = currentError ?? refresh?.accountErrors?.find(error => error.accountId === account.id);
     const sourceError = lastError?.code === 'wallet_limit' ? undefined : lastError;
     const withoutSlot = outsideSyncLimit.has(account.id);
@@ -96,9 +97,11 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     else if (withoutSlot) status = { label: 'No sync slot', tone: 'warning', hint: refreshProblemMessage({ source: 'debank', code: 'wallet_limit' }) };
     // A sync put off just now says so first; a problem from its last attempt still colours it.
     else if (putOff && syncs) status = { label: 'Sync deferred', tone: problem ? 'warning' : 'neutral', hint: problem ? refreshProblemMessage(problem) : 'Prices were refreshed less than a minute ago.' };
+    else if (problem?.symbol) status = { label: 'Quote unavailable', tone: 'warning', hint: refreshProblemMessage(problem) };
     else if (problem) status = { label: problemLabels[problem.code] ?? 'Sync failed', tone: 'warning', hint: refreshProblemMessage(problem) };
     else if (syncs && !lastSync) status = { label: 'Awaiting first sync', tone: 'warning' };
     else if (countsOnSync && value?.missingCount) status = { label: 'Price missing', tone: 'warning', hint: 'One or more positions have no current price.' };
+    else if (countsOnSync && positions.some(p => p.valuationMode === 'market' && staleQuotes.has(p.instrumentId))) status = { label: 'Stale price', tone: 'warning', hint: 'One or more positions use a previous quote.' };
     else if (unitemized) status = { label: 'Partial breakdown', tone: 'warning', hint: 'Part of the synced total is not broken down into positions.' };
     else if (unvalued) status = { label: `${unvalued} unvalued`, tone: 'warning', hint: `${unvalued === 1 ? 'One position has' : `${unvalued} positions have`} no value yet, so the account total leaves ${unvalued === 1 ? 'it' : 'them'} out.` };
     else if (overdue) status = { label: account.source === 'manual' ? 'Check balance' : 'Sync overdue', tone: 'warning', hint: account.source === 'manual' ? `Balance not confirmed for over ${privateOnly ? 3 : 1} month${privateOnly ? 's' : ''}.` : 'The last successful sync is more than two days old.' };
