@@ -109,7 +109,7 @@ export function normalizeFx(rate: string, direction: 'usd_per_currency' | 'curre
 
 export function compositionKey(items: ValuedItem[]): string {
   const composition = items.filter(item => item.includedInTotal)
-    .map(item => [item.key, item.accountId, item.instrumentKey, item.category, item.direction])
+    .map(item => [item.key, item.accountId, item.defi ? null : item.instrumentKey, item.category, item.direction])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return fingerprint(composition);
 }
@@ -243,6 +243,7 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       accountItems.push({
         ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
         positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: identity, name: position.name, assetType: position.assetType,
+        ...(position.kind === 'defi' ? { defi: true } : {}),
         category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType,
         assetClass: position.assetType === 'crypto' && isStablecoin(symbol, unitPriceUsd, pegUsd) ? 'cash' : typeClasses[position.assetType],
         kind: 'position', direction: position.direction,

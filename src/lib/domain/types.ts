@@ -148,6 +148,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   positionId: string | null;
   instrumentId: string | null;
   instrumentKey: string | null;
+  /** DeFi token prices have an instrument, but composition tracks the protocol position. */
+  defi?: boolean;
   name: string;
   assetType: AssetType;
   category: AssetType | 'deposits' | 'unallocated';

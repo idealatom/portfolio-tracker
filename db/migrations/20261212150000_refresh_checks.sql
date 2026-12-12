@@ -14,30 +14,34 @@ begin
   return result;
 end $$;
 
--- Before checks lived on the holding, the account status projected only one of
--- the last run's errors. Recover all of its price checks, never a superseded one.
-with last_issue as (
-  select distinct on (r.owner_id, issue->>'accountId')
-    r.owner_id, issue->>'accountId' as account_id, r.errors, coalesce(r.finished_at,r.started_at) as checked_at
+-- An intervening cooldown or network failure says nothing about an earlier
+-- token check. Only an unresolved DeBank-valued holding needs its flag back.
+with last_mismatch as (
+  select r.owner_id, issue->>'accountId' as account_id, issue->>'symbol' as symbol,
+    max(coalesce(r.finished_at,r.started_at)) as checked_at
   from refresh_runs r cross join lateral jsonb_array_elements(r.errors) issue
-  where issue->>'accountId' is not null
-  order by r.owner_id, issue->>'accountId', r.started_at desc, r.id desc
-), marked as (
+  where issue->>'code'='price_mismatch' and issue->>'accountId' is not null
+  group by r.owner_id, issue->>'accountId', issue->>'symbol'
+), repaired as (
   update positions p set version = p.version + 1,
-    data = p.data || jsonb_build_object('priceMismatch',true,'version',p.version + 1)
-  from last_issue r join accounts a on a.owner_id=r.owner_id and a.id::text=r.account_id
+    data = (case when p.data->>'valuationMode'='manual_total' then p.data || '{"priceMismatch":true}'::jsonb
+      else p.data - 'priceMismatch' end) || jsonb_build_object('version',p.version + 1)
+  from last_mismatch r join accounts a on a.owner_id=r.owner_id and a.id::text=r.account_id
     join schema_migrations m on m.filename='20261212140000_debank_price_checks.sql'
   where p.account_id=a.id and p.owner_id=a.owner_id and a.data @> '{"source":"debank","archived":false}'
-    and p.data @> '{"source":"debank","closed":false}' and not p.data ? 'priceMismatch'
-    and r.checked_at <= m.applied_at
-    and r.errors @> jsonb_build_array(jsonb_build_object('accountId',a.id,'code','price_mismatch','symbol',p.data->>'name'))
+    and p.data @> '{"source":"debank","closed":false}' and p.data->>'name'=r.symbol and r.checked_at <= m.applied_at
+    and ((p.data->>'valuationMode'='manual_total' and not p.data ? 'priceMismatch')
+      -- The previous migration could flag an already resolved token. A market
+      -- holding could not have a real flag before that migration. Never clear
+      -- one if the portfolio has been written by the new application since.
+      or (p.data @> '{"valuationMode":"market","priceMismatch":true}' and not exists (
+        select from portfolio_operations op where op.owner_id=p.owner_id and op.created_at>=m.applied_at
+      )))
     and not exists (select from observations o where o.account_id=a.id and o.owner_id=a.owner_id
       and o.data->>'source'='debank' and o.observed_at>r.checked_at)
-    and not exists (select from portfolio_operations op where op.owner_id=p.owner_id
-      and op.action in ('refresh','daily') and op.created_at>m.applied_at)
   returning p.owner_id
 )
-update profiles set version=version+1 where id in (select owner_id from marked);
+update profiles set version=version+1 where id in (select owner_id from repaired);
 
 -- Keep the reference to the latest non-price issue on each account. A poll
 -- then reads at most one run per account, regardless of the archive size.

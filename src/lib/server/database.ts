@@ -42,6 +42,7 @@ export async function migrate(session: SqlSession, directory: string): Promise<s
           or exists (select from pg_roles where rolname in ('anon', 'authenticated', 'service_role'))
           or exists (select from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r','p','f','v','m','S'))
           or exists (select from pg_proc where pronamespace = 'public'::regnamespace) as occupied`);
+      if (schema.ledger && !ledger.size) throw new Error('Found an empty migration ledger. This may be an interrupted setup. Verify who owns schema_migrations before removing it, or use a new empty database. No migrations applied.');
       if (existing.occupied || schema.ledger) throw new Error('Portfolio Tracker needs a dedicated empty database with no auth schema or legacy platform roles. No migrations applied.');
     }
     for (const filename of readdirSync(directory).filter(name => name.endsWith('.sql')).sort()) {

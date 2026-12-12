@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { HDKey } from '@scure/bip32';
 import {
-  evaluatePortfolio, exportPortfolioJson, newInstrument, newObservation, newPosition, parsePositionCsv,
+  compositionKey, createSnapshot, evaluatePortfolio, exportPortfolioJson, newInstrument, newObservation, newPosition, parsePositionCsv,
   positionsToCsv, previewImport, validateImport, validatePortfolio, type Account, type PortfolioData, type Position
 } from '#lib/domain/index.ts';
 import { applyMutation, RequestError } from '#lib/shared/operations.ts';
@@ -173,9 +173,19 @@ it.each(['standard', 'defi'] as const)('a %s token cannot inherit prices from an
   const token = (c: string, qty: string, value: string) => {
     const p = position({ name: 'ABC', assetType: 'crypto', quantity: qty, kind, protocol: kind === 'defi' ? 'Pool' : null, valuationMode: 'manual_total', manualTotalValue: value,
       chainId: '1', privateInstrument: newInstrument({ id: id(), assetType: 'crypto', name: 'ABC', symbol: 'ABC', chainId: '1', contractAddress: contract(c) }) });
-    return evaluatePortfolio(state([base], [p]), now).items[0];
+    const data = state([base], [p]);
+    const snapshot = createSnapshot(data, { id: id(), ownerId, reason: 'daily', timestamp: now, idempotencyKey: id() });
+    data.snapshots.push(snapshot);
+    const roundTrip = validateImport(JSON.parse(exportPortfolioJson(data, ownerId, now)));
+    expect(roundTrip.issues).toEqual([]);
+    return roundTrip.data!.snapshots[0].items[0];
   };
   const past = token('1','100','100'), current = token('2','1','200');
+  if (kind === 'defi') {
+    expect(current.instrumentKey).toContain(contract('2'));
+    const { defi: _flag, ...legacy } = current;
+    expect(compositionKey([current])).toBe(compositionKey([{ ...legacy, instrumentKey: null }]));
+  }
   const trend = positionTrends([{ timestamp: '2026-12-05T12:00:00Z', items: [past] }], [current], 7, Date.parse(now));
   expect(trend.get(current.positionId!)?.change).toBeNull();
   const previous = { ...current, currency: 'EUR', fxRate: '1.1', valueUsd: '220' };

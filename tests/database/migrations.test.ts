@@ -20,7 +20,7 @@ it('refuses a shared database before making any schema changes', async () => {
     await db.exec(`create table public.schema_migrations(filename text primary key, checksum text not null, applied_at timestamptz default now());
       alter table public.schema_migrations enable row level security;
       create policy marker on public.schema_migrations using (true)`);
-    await expect(run()).rejects.toThrow(/dedicated/i);
+    await expect(run()).rejects.toThrow(/empty migration ledger/i);
     expect((await db.query(`select relrowsecurity, exists(select from pg_policies where policyname='marker') as kept
       from pg_class where oid='public.schema_migrations'::regclass`)).rows).toEqual([{ relrowsecurity: true, kept: true }]);
     await db.exec('drop table public.schema_migrations');
@@ -29,7 +29,7 @@ it('refuses a shared database before making any schema changes', async () => {
   } finally { await db.close(); }
 });
 
-it('upgrades broken manual links and carries all current wallet alerts through an empty refresh', async () => {
+it.each([false, true])('upgrades links and keeps unresolved wallet checks after a cooldown (%s)', async cooldown => {
   const db = new PGlite();
   const previous = mkdtempSync(join(tmpdir(), 'portfolio-previous-'));
   const session = { query: db.query.bind(db) as SqlClient['query'], exec: (sql: string) => db.exec(sql) };
@@ -50,13 +50,19 @@ it('upgrades broken manual links and carries all current wallet alerts through a
     const observedAt = new Date(Date.now() - 120_000).toISOString();
     for (const row of [
       newPosition({ id: crypto.randomUUID(), ownerId: owner, name: 'Cash', accountId: manual, quantity: '5', observedAt, observationId: 'broken' }),
+      newPosition({ id: crypto.randomUUID(), ownerId: owner, name: 'DAI', accountId: wallet, observedAt,
+        assetType: 'crypto', source: 'debank', valuationMode: 'market', instrumentId: 'dai', sourceValueUsd: '100', quantity: '100' }),
       ...symbols.map(name => newPosition({ id: crypto.randomUUID(), ownerId: owner, name, accountId: wallet, observedAt,
         assetType: 'crypto', source: 'debank', valuationMode: 'manual_total', manualTotalValue: '100', quantity: '1' }))
     ]) await db.query('insert into positions(id,owner_id,account_id,version,data) values($1,$2,$3,1,$4)', [row.id, owner, row.accountId, JSON.stringify(row)]);
     const alerts = symbols.map(symbol => ({ accountId: wallet, symbol, code: 'price_mismatch', source: 'crypto' }));
-    const error = { accountId: wallet, source: 'debank', code: 'details_incomplete' };
-    await db.query("insert into refresh_runs(owner_id,trigger,status,errors,started_at,finished_at) values($1,'cron','partial',$2,now()-interval '1 minute',now())",
-      [owner, JSON.stringify([...alerts, error])]);
+    // DAI was subsequently confirmed and is already priced by the market.
+    const resolved = { ...alerts[0], symbol: 'DAI' };
+    await db.query("insert into refresh_runs(owner_id,trigger,status,errors,started_at,finished_at) values($1,'cron','partial',$2,now()-interval '7 minutes',now()-interval '6 minutes')",
+      [owner, JSON.stringify([resolved, ...alerts])]);
+    const error = { accountId: wallet, source: 'debank', code: 'frequency' };
+    if (cooldown) await db.query("insert into refresh_runs(owner_id,trigger,status,errors,started_at,finished_at) values($1,'cron','deferred',$2,now()-interval '1 minute',now())",
+      [owner, JSON.stringify([error])]);
 
     await migrate(session, migrations);
     const rpc = createDatabase(db);
@@ -65,9 +71,11 @@ it('upgrades broken manual links and carries all current wallet alerts through a
     expect(latest.positions.find(row => row.accountId === manual)).toMatchObject({ observationId: null, quantity: '5' });
     await db.query("insert into refresh_runs(owner_id,trigger,status) values($1,'cron','success')", [owner]);
     const status = await rpc<{ accountErrors: unknown[] }>('get_refresh_status', { p_owner_id: owner });
-    expect(status.accountErrors).toHaveLength(3);
-    expect(status.accountErrors).toEqual(expect.arrayContaining([...alerts, error]));
-    expect((await db.query('select id from refresh_runs where owner_id=$1', [owner])).rows).toHaveLength(2);
+    const expected = cooldown ? [...alerts, error] : alerts;
+    expect(status.accountErrors).toHaveLength(expected.length);
+    expect(status.accountErrors).toEqual(expect.arrayContaining(expected));
+    expect(latest.positions.find(row => row.name === 'DAI')?.priceMismatch).toBeUndefined();
+    expect((await db.query('select id from refresh_runs where owner_id=$1', [owner])).rows).toHaveLength(cooldown ? 3 : 2);
   } finally {
     await db.close();
     rmSync(previous, { recursive: true });
