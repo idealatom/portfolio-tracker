@@ -584,6 +584,26 @@ test('JSON backup restores into a separate empty browser session', async ({ page
   expect(await savedValues(fresh)).toContain(987.65);
 });
 
+test('a legacy backup previews and removes a moved holding’s obsolete balance link', async ({ page, context }) => {
+  await addAccount(page, 'Backup bank');
+  await addCash(page, 'Reserve', '987.65');
+  const state = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  state.positions[0].observationId = '55555555-5555-4555-8555-555555555555';
+  const backup = { schemaVersion: 1, exportedAt: new Date().toISOString(), ...state };
+  const fresh = await context.newPage();
+  await fresh.goto('/settings');
+  await fresh.getByLabel('JSON backup or CSV positions').setInputFiles({
+    name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup))
+  });
+  await fresh.getByRole('button', { name: 'Preview import', exact: true }).click();
+  await expect(fresh.getByText(/remove 1 outdated balance link/)).toBeVisible();
+  await fresh.getByLabel('I reviewed this preview and confirm importing this data into my portfolio.').check();
+  await fresh.getByRole('button', { name: 'Confirm import', exact: true }).click();
+  await expect(fresh.getByText('Import completed.', { exact: true })).toBeVisible();
+  expect(await fresh.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0].observationId)).toBeNull();
+  expect(await savedValues(fresh)).toContain(987.65);
+});
+
 test('replacing a file during preview requires previewing the newly selected file', async ({ page }) => {
   await page.goto('/settings');
   const picker = page.getByLabel('JSON backup or CSV positions');

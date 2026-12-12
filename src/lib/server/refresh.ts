@@ -151,7 +151,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     if (fetched.crypto) {
       const priced = await storeWalletPrices(state, fetched.crypto, { bump: true }, rpc);
       if (priced.changed) changed = true;
-      for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', ...mismatch, code: 'price_mismatch' });
+      for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', ...mismatch });
     }
     if (fetched.crypto || stocks.length || (trigger === 'manual' && !requested)) await backfillPrices(state, rpc, transport, deadline, errors);
     const observations: Observation[] = [];

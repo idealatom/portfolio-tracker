@@ -421,8 +421,10 @@ export const portfolio = new class {
       } else {
         let backup: unknown;
         try { backup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
-        const { issues, accounts, positions, snapshots, valid, canRestore }: ReturnType<typeof previewImport> & { canRestore: boolean } = (await this.request('preview_import', { backup })).preview;
-        pending = { format: 'json', backup, version, issues, counts: { accounts, positions, snapshots }, canConfirm: valid && canRestore, warning: canRestore ? undefined : 'A backup can only be restored into an empty portfolio. This one holds accounts or history.' };
+        const { issues, accounts, positions, snapshots, valid, canRestore, repairedLinks }: ReturnType<typeof previewImport> & { canRestore: boolean } = (await this.request('preview_import', { backup })).preview;
+        const warning = !canRestore ? 'A backup can only be restored into an empty portfolio. This one holds accounts or history.'
+          : repairedLinks ? `Restore will remove ${repairedLinks} outdated balance ${repairedLinks === 1 ? 'link' : 'links'} from moved manual holdings. Values and history stay unchanged.` : undefined;
+        pending = { format: 'json', backup, version, issues, counts: { accounts, positions, snapshots }, canConfirm: valid && canRestore, warning };
       }
       if (this.pendingImport === file) this.pendingImport = pending;
     });

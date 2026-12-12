@@ -160,11 +160,16 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
       await db.query('insert into observations(id,owner_id,account_id,observed_at,data) values($1,$2,$3,now(),$4)', [observationId, A, walletId, JSON.stringify({ id: observationId, ownerId: A, source: 'debank', totalValueUsd: '100' })]);
       expect((await readStatus(A)).accountErrors).toEqual([]);
       expect((await readStatus(B)).accountErrors).toHaveLength(1);
+      const mismatch = { ...position(), id: crypto.randomUUID(), accountId: walletId, name: 'ETH', assetType: 'crypto', source: 'debank',
+        valuationMode: 'manual_total', manualTotalValue: '100', priceMismatch: true };
+      await db.query('insert into positions(id,owner_id,account_id,version,data) values ($1,$2,$3,1,$4)', [mismatch.id, A, walletId, JSON.stringify(mismatch)]);
       await db.query("insert into refresh_runs(owner_id,trigger,status,started_at,finished_at,errors) values($1,'manual','partial',now()-interval '90 seconds',now()-interval '30 seconds',$2)",
         [A, JSON.stringify([{ source: 'crypto', accountId: walletId, code: 'price_mismatch' }])]);
       await db.query("update observations set observed_at = now()-interval '60 seconds' where id=$1", [observationId]);
       expect((await readStatus(A)).accountErrors).toMatchObject([{ code: 'price_mismatch' }]);
       await db.query('update observations set observed_at=now() where id=$1', [observationId]);
+      expect((await readStatus(A)).accountErrors).toMatchObject([{ code: 'price_mismatch', symbol: 'ETH', accountId: walletId }]);
+      await db.query("update positions set data = data - 'priceMismatch' where id=$1", [mismatch.id]);
       expect((await readStatus(A)).accountErrors).toEqual([]);
     } finally { await db.exec('rollback'); }
   });

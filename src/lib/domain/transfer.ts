@@ -2,7 +2,7 @@ import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { CURRENCY_FORMATS, Decimal, NUMBER_FORMATS } from './decimal.ts';
-import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
+import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isUuid, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
 import { newInstrument, newPosition } from './records.ts';
 import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
@@ -31,7 +31,7 @@ const schemas: Record<string, Record<string, string>> = {
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', jurisdiction: '~text', websiteUrl: '~?url',
-    sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
+    sourceValueUsd: '~decimal', priceMismatch: '~boolean', priceReminder: `~${PRICE_REMINDERS.join('|')}`
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
@@ -123,7 +123,7 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
 const roundingToleranceUsd = new Decimal('1e-30');
 const agrees = (sum: InstanceType<typeof Decimal>, total: string) => sum.minus(total).abs().lte(roundingToleranceUsd);
 
-export function validateImport(input: unknown): { data: PortfolioExport | null; issues: ValidationIssue[] } {
+export function validateImport(input: unknown): { data: PortfolioExport | null; issues: ValidationIssue[]; repairedLinks?: number } {
   const issues: ValidationIssue[] = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { data: null, issues: [{ path: '', message: 'Expected a portfolio export object.' }] };
   const source = input as Record<string, unknown>;
@@ -154,6 +154,17 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   });
   issues.push(...validatePortfolio(data));
   const observations = new Map(data.observations.map((row) => [row.id, row]));
+  // Older saves carried a manual account total's observation along when moving a holding.
+  // Repair only the obsolete pointer on the cleaned copy. Never guess a replacement observation.
+  const detailed = new Set(data.accounts.filter(account => account.source === 'manual' && account.valuationMode === 'detailed').map(account => account.id));
+  let repairedLinks = 0;
+  for (const position of data.positions) {
+    if (position.source !== 'manual' || !detailed.has(position.accountId) || !isUuid(position.observationId)) continue;
+    const old = observations.get(position.observationId);
+    if (old && (old.accountId === position.accountId || old.source !== 'manual' || old.positionId !== null || old.parserVersion !== 'manual-v1')) continue;
+    position.observationId = null;
+    repairedLinks++;
+  }
   for (const [field, rows] of Object.entries({ accounts: data.accounts, positions: data.positions })) {
     rows.forEach((row, index) => {
       const observation = row.observationId ? observations.get(row.observationId) : undefined;
@@ -187,12 +198,12 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       if (quality !== snapshot.quality) issues.push({ path: `snapshots.${index}.quality`, message: 'Historical quality does not agree with the items.' });
     }
   });
-  return { data: issues.length ? null : data, issues };
+  return { data: issues.length ? null : data, issues, repairedLinks: issues.length ? 0 : repairedLinks };
 }
 
 export function previewImport(input: unknown) {
-  const { data, issues } = validateImport(input);
-  return { valid: !!data, issues, accounts: data?.accounts.length ?? 0, positions: data?.positions.length ?? 0, snapshots: data?.snapshots.length ?? 0 };
+  const { data, issues, repairedLinks = 0 } = validateImport(input);
+  return { valid: !!data, issues, repairedLinks, accounts: data?.accounts.length ?? 0, positions: data?.positions.length ?? 0, snapshots: data?.snapshots.length ?? 0 };
 }
 
 export function exportPortfolioJson(data: PortfolioData, ownerId: string, exportedAt = new Date().toISOString()): string {

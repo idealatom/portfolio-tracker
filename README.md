@@ -65,7 +65,7 @@ The verified-instrument selector shows the instruments that the price sources ha
 A DeBank sync (daily, or **Sync DeBank**) records amounts only. To stop checking a wallet, switch its balance source to **Manual**: its holdings stay, now edited by hand, and tokens with a market price keep it. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly, and a sync fetches fresh prices for the wallet it reads.
 
 - **Shared instruments.** A priced token becomes the shared instrument `defillama:<chain id>:<contract | native>`. Native coins use DefiLlama's CoinGecko key (ETH on L2s as `coingecko:ethereum`, HYPE as `coingecko:hyperliquid`).
-- **Price checks.** When assigning a market price to a DeBank holding, the tracker keeps the DeBank value if DefiLlama has no price, confidence is below 0.9, or the two values differ by more than 20% on a holding worth at least $25. A mismatch appears on the wallet as `price mismatch`. Once a token uses market prices, hourly changes follow the market until the next wallet sync. Net DeFi positions without a token breakdown keep DeBank's value.
+- **Price checks.** When assigning a market price to a DeBank holding, the tracker keeps the DeBank value if DefiLlama has no price, confidence is below 0.9, or the two values differ by more than 20% on a holding worth at least $25. A mismatch appears on the wallet as `price mismatch`. Once a token uses market prices, the same mismatch check against a DeBank balance less than a day old warns without overriding the market price. A balance sync alone cannot clear a warning. The next successful price check can. Net DeFi positions without a token breakdown keep DeBank's value.
 - **Wallet total.** DeBank wallets are valued by the sum of their positions. A position missing from the latest sync is closed. What DeBank's total counts beyond its listed rows stays as the wallet remainder at DeBank's value until the next sync: **Other tokens** within the rounding tolerance, **Not itemized** (with a warning) beyond it.
 - **Availability.** Wallet tokens are available; DeFi rows that DeBank labels Locked or Vesting are locked without a date.
 - **Change column.** Every stored market quote (crypto and stocks) adds an hourly point to `price_history`. Each newly held instrument also loads its recent history once: DefiLlama tokens 30 days every four hours plus the last 7 days hourly, Yahoo tickers about a month of hourly bars. Market-priced positions compare against that history, a foreign-currency quote converted at today's rate so the change is the asset's own price move; other positions compare saved daily snapshots, using one price per asset. Points older than 35 days thin to one per day. The column loads its history with one `position_history` request, started alongside the portfolio and shared by every view for ten minutes: the daily detailed snapshots of the period with only the fields that price a holding (about 0.3 MB for 30 days instead of 2.7 MB), plus market prices.
@@ -123,6 +123,8 @@ Open the address in `APP_ORIGIN` (by default http://localhost:3000) and sign in 
 - `db`: PostgreSQL 17, with its data in the `portfolio-db` volume. Only the app connects to it.
 - `app`: the server. It serves the pages, the API and the MCP endpoint, applies new database migrations when it starts, and refreshes prices and wallets on a five-minute schedule.
 - `browser`: a headless Chrome that reads DeBank wallet pages. See [The browser for DeBank](#the-browser-for-debank).
+
+`GET /healthz` returns 204 when the app can query PostgreSQL and 503 when the database is unavailable or unconfigured.
 
 ### Reach it from your other devices
 
@@ -236,7 +238,7 @@ The endpoint speaks MCP over Streamable HTTP, statelessly, in both protocol eras
 
 A portfolio holds up to 200 open manual positions, 10 active Bitcoin wallets and 10 agent tokens. How many wallets sync with DeBank depends on the browser that reads it: see [The browser for DeBank](#the-browser-for-debank). Manual and archived wallets never count. Browser reads run one at a time. History grows with the database on your own disk, and **Settings → Server** shows its size.
 
-No import changes market quotes. JSON restore remaps record IDs and requires an empty target. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
+No import changes market quotes. JSON restore remaps record IDs and requires an empty target. If an older backup links a moved manual holding to a missing or previous account balance, the preview reports how many obsolete links the restore will remove. Amounts and history stay intact. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
 
 ## Code map
 

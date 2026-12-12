@@ -7,8 +7,6 @@
   import type { Account, Position } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import Modal from './Modal.svelte';
-  import AccountForm from './AccountForm.svelte';
-  import AssetForm from './AssetForm.svelte';
   import Assets from './Assets.svelte';
   import AssetDetails from './AssetDetails.svelte';
   import AssetIcon from './AssetIcon.svelte';
@@ -17,7 +15,6 @@
   import AccountDetails from './AccountDetails.svelte';
   import { describeAccounts } from './account-rows.ts';
   import Overview from './Overview.svelte';
-  import Settings from './Settings.svelte';
   import SignIn from './SignIn.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import AccountIcon from './AccountIcon.svelte';
@@ -168,7 +165,13 @@
               onarchive={(account) => run(() => archiveAccount(account))}
               ondelete={(account) => deletingAccount = account} />
           {:else}
-            <Settings />
+            {#await import('./Settings.svelte')}
+              <p class="muted" role="status">Loading…</p>
+            {:then { default: Settings }}
+              <Settings />
+            {:catch}
+              <p class="form-error" role="alert">Could not load settings. Reload the page and try again.</p>
+            {/await}
           {/if}
         {:else}
           <div class="empty-state"><h2>Your portfolio could not be loaded</h2><p>{portfolio.error || 'The server did not answer.'}</p><button class="button secondary" onclick={() => portfolio.load()}>Try again</button></div>
@@ -181,11 +184,27 @@
 {#if portfolio.data && portfolio.valuation}
   {#if modal === 'account'}
     <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={closeAccountForm}>
-      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, credentials) => done('save_account', { account, ...credentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}
+        {#await import('./AccountForm.svelte')}
+          <p class="muted" role="status">Loading…</p>
+        {:then { default: AccountForm }}
+          <AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, credentials) => done('save_account', { account, ...credentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />
+        {:catch}
+          <p class="form-error" role="alert">Could not load the form. Reload the page and try again.</p>
+        {/await}
+      {/snippet}
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
-      {#snippet children(close)}<AssetForm initialType={initialAssetType} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}
+        {#await import('./AssetForm.svelte')}
+          <p class="muted" role="status">Loading…</p>
+        {:then { default: AssetForm }}
+          <AssetForm initialType={initialAssetType} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />
+        {:catch}
+          <p class="form-error" role="alert">Could not load the form. Reload the page and try again.</p>
+        {/await}
+      {/snippet}
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}

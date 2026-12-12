@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { HDKey } from '@scure/bip32';
 import {
   evaluatePortfolio, exportPortfolioJson, newInstrument, newObservation, newPosition, parsePositionCsv,
-  positionsToCsv, validateImport, validatePortfolio, type Account, type PortfolioData, type Position
+  positionsToCsv, previewImport, validateImport, validatePortfolio, type Account, type PortfolioData, type Position
 } from '#lib/domain/index.ts';
 import { applyMutation, RequestError } from '#lib/shared/operations.ts';
 import { positionTrends } from '#lib/components/display.ts';
@@ -55,6 +55,20 @@ it('moving a manual holding to a detailed account keeps its JSON restorable', ()
   expect(issues(before)).toEqual([]);
   const next = applyMutation(before, 'save_position', { position: { ...p, accountId: base.id } }, ownerId, now).state;
   expect(issues(next)).toEqual([]);
+});
+
+it.each([true, false])('repairs a moved manual position in an old backup (old account present: %s)', present => {
+  const data = state(present ? [base, wallet] : [base], [position({ observationId: wallet.observationId })]);
+  if (present) data.observations.push(walletObservation);
+  const backup = JSON.parse(exportPortfolioJson(data, ownerId, now));
+  expect(previewImport(backup)).toMatchObject({ valid: true, repairedLinks: 1, positions: 1 });
+  const restored = validateImport(backup).data!;
+  expect(restored.positions[0].observationId).toBeNull();
+  expect(restored.observations).toEqual(data.observations);
+  expect(backup.positions[0].observationId).toBe(wallet.observationId);
+  expect(amount(restored)).toEqual(amount(data));
+  backup.accounts[0].observationId = wallet.observationId;
+  expect(previewImport(backup).valid).toBe(false);
 });
 
 it('closed historical rows do not prevent disconnecting Binance', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types.ts';
+import { newPosition } from '../../src/lib/domain/records.ts';
 import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import type { ServerConfig } from '../../src/lib/server/types.ts';
@@ -148,6 +149,13 @@ describe('DeBank amounts priced by the market', () => {
     expect(state.positions.find(position => position.name === 'ETH')).toMatchObject({ valuationMode: 'manual_total', manualTotalValue: '1000' });
     expect(state.positions.find(position => position.name === 'USDC')).toMatchObject({ valuationMode: 'market' });
 
+    const failedSync = harness({ ...saved, accounts: state.accounts, positions: state.positions });
+    await runRefresh(owner, 'manual', { accountId: wallet().id }, failedSync.rpc, config,
+      async input => String(input).includes('coins.llama.fi') ? llama({}) :
+        Response.json({ success: true, result: page('$2,065.00') }, { headers: { 'x-browser-ms-used': '1000' } }));
+    const next = failedSync.commit()!.p_state as PortfolioData;
+    expect(next.positions.find(position => position.name === 'ETH')?.priceMismatch).toBe(true);
+
     const down = harness(structuredClone(saved));
     const unavailable = await runRefresh(owner, 'manual', { accountId: wallet().id }, down.rpc, config, async (input) => String(input).startsWith('https://coins.llama.fi/')
       ? new Response('down', { status: 503 }) : Response.json({ success: true, result: page('$2,065.00') }, { headers: { 'x-browser-ms-used': '1000' } }));
@@ -202,7 +210,36 @@ describe('DeBank amounts priced by the market', () => {
     const mismatch = harness(saved, { [`crypto:${owner}`]: true });
     const hourly = await runRefresh(owner, 'cron', {}, mismatch.rpc, config, async () =>
       llama({ [`ethereum:${USDC}`]: { price: 3, symbol: 'USDC', timestamp: seconds(), confidence: 0.99 } }));
+    expect(mismatch.commit()?.p_state).toMatchObject({ positions: expect.arrayContaining([expect.objectContaining({ name: 'USDC', priceMismatch: true })]) });
     expect(hourly).toMatchObject({ status: 'partial', errors: [{ source: 'crypto', accountId: account.id, symbol: 'USDC', code: 'price_mismatch' }] });
+  });
+
+  it('flags a market move without replacing its price, and only clears the flag on a new, agreeing quote', async () => {
+    const state = empty();
+    state.accounts.push({ ...wallet(), valuationMode: 'detailed', stale: false });
+    const eth = cryptoInstrument({ chainId: '1', contractAddress: null, native: true, symbol: 'ETH' })!;
+    state.instruments.push(eth);
+    state.positions.push(newPosition({ id: crypto.randomUUID(), accountId: wallet().id, ownerId: owner, name: 'ETH',
+      instrumentId: eth.id, source: 'debank', assetType: 'crypto', valuationMode: 'market', quantity: '1',
+      sourceValueUsd: '100', observedAt: new Date().toISOString() }));
+    const check = async (price: number, age = 0) => {
+      const prices = await fetchCryptoPrices([eth], async () => llama({
+        'coingecko:ethereum': { price, timestamp: seconds() - age, confidence: 1, symbol: 'ETH' }
+      }));
+      return priceWalletHoldings(state, prices, { bump: true });
+    };
+    expect((await check(1000)).mismatches).toMatchObject([{ symbol: 'ETH', code: 'market_price_mismatch' }]);
+    expect(state.positions[0]).toMatchObject({ priceMismatch: true, valuationMode: 'market', sourceValueUsd: '100' });
+    expect(state.quotes[0].price).toBe('1000');
+    const version = state.positions[0].version;
+    priceWalletHoldings(state, new Map(), { bump: true });
+    await check(100, 3600);
+    expect(state.positions[0]).toMatchObject({ priceMismatch: true, version });
+    await check(120);
+    expect(state.positions[0].priceMismatch).toBeUndefined();
+    expect(state.positions[0].version).toBe(version + 1);
+    state.positions[0].observedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    expect((await check(1000)).mismatches).toHaveLength(0);
   });
 
   it('waits for the hourly slot before pricing again', async () => {

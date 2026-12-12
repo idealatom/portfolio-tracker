@@ -300,6 +300,8 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     const value = new Decimal(detail.value_usd);
     const identified = detail.chain_id && (detail.contract_address || detail.native);
     const position = newPosition({ id, ownerId, accountId: account.id, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool), version: index < 0 ? 1 : state.positions[index].version + 1, iconUrl: detail.icon_url, protocolIconUrl: detail.protocol_icon_url });
+    // A balance sync is not a successful price comparison. Preserve the last check for this stable row.
+    if (state.positions[index]?.priceMismatch) position.priceMismatch = true;
     if (identified) position.privateInstrument = newInstrument({ id: detail.source_id, assetType: 'crypto', name: detail.name, symbol: detail.symbol ?? '', provider: 'DeBank', providerId: detail.source_id, chainId: detail.chain_id, contractAddress: detail.contract_address, native: detail.native, iconUrl: detail.icon_url });
     if (index < 0) state.positions.push(position); else state.positions[index] = position;
   }
@@ -318,7 +320,7 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     catch (error) { errors.push(sourceProblem('crypto', error, 'crypto_unavailable')); }
   }
   const priced = await storeWalletPrices(state, prices, { accountId: account.id, bump: false }, rpc);
-  for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', accountId: account.id, symbol: mismatch.symbol, code: 'price_mismatch' });
+  for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', ...mismatch });
   // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
   if (result.reconciliation_warning) problem('details_incomplete');
   return { observation };
