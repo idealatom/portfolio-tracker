@@ -22,6 +22,10 @@ create unique index accounts_owner_ownit_id on public.accounts(owner_id,(data->>
 
 alter table public.positions
   add constraint positions_source_check check (data->>'source' in ('manual','debank','bitcoin','binance','ownit')),
+  add constraint positions_fee_amount_check check (
+    not data ? 'feeAmount' or (data ? 'entryPrice' and not data ? 'feePercent'
+      and data->>'feeAmount' is not null and public.valid_decimal(data->'feeAmount'))
+  ),
   add constraint positions_entry_price_check check (
     not data ? 'entryPrice' or coalesce(
       public.valid_decimal(data->'entryPrice') and (data->>'entryPrice')::numeric > 0

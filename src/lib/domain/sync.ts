@@ -6,14 +6,8 @@ import { evaluatePortfolio } from './valuation.ts';
 
 /** A synced position, now kept by hand from where its sync left it. */
 function handOver(position: Position, hasQuote: boolean): Position {
-  const { sourceValueUsd, ownitCostUsd, ownitFixedFeeUsd, ...kept } = position;
+  const { sourceValueUsd, ...kept } = position;
   const next: Position = { ...kept, source: 'manual', observationId: null, stale: false, version: position.version + 1 };
-  // Transfer the net share count and its actual cost to the editable position.
-  if (ownitCostUsd !== undefined && next.quantity && new Decimal(next.quantity).gt(0)) {
-    const cost = new Decimal(ownitCostUsd);
-    if (cost.gt(0)) next.entryPrice = cost.div(next.quantity).toFixed();
-    next.feePercent = ownitFixedFeeUsd && cost.gt(0) ? new Decimal(ownitFixedFeeUsd).times(100).div(cost).toFixed() : '0';
-  }
   // A token valued by its source while it had no market price keeps that value as a hand-entered total.
   if (position.valuationMode === 'market' && !hasQuote && sourceValueUsd !== undefined) {
     Object.assign(next, { valuationMode: 'manual_total', manualTotalValue: new Decimal(sourceValueUsd).abs().toFixed(), priceObservedAt: position.priceObservedAt ?? position.observedAt });

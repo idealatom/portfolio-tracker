@@ -94,14 +94,13 @@ export interface Position {
   locked?: boolean;
   entryPrice?: DecimalString;
   feePercent?: DecimalString;
+  /** Fixed commission in the position currency, deducted before calculating the profit fee. */
+  feeAmount?: DecimalString;
   profitFeePercent?: DecimalString;
   withdrawalRestriction: string;
   closed: boolean;
   version: number;
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
-  /** OwnIt reports the actual basis separately from shares after its allocation fee. */
-  ownitCostUsd?: DecimalString;
-  ownitFixedFeeUsd?: DecimalString;
   /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
   sourceValueUsd?: DecimalString;
 }

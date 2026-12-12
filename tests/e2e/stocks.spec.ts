@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openAssetFilters } from './filters';
+import { newPosition } from '../../src/lib/domain/records.ts';
 import type { Instrument, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 
 const ownerId = '00000000-0000-4000-8000-000000000001';
@@ -186,6 +187,32 @@ test('preserves the ticker after a failed replacement and clears optional exit c
   expect(saved.positions[0].feePercent).toBeUndefined();
   expect(saved.positions[0].profitFeePercent).toBeUndefined();
   expect(saved.snapshots.at(-1).valueUsd).toBe('1000');
+});
+
+test('edits the fixed general commission without rounding the average entry price', async ({ page }) => {
+  const entryPrice = '10.' + '10'.repeat(40);
+  await page.evaluate(position => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions = [position];
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  }, newPosition({
+    id: crypto.randomUUID(), ownerId, accountId, name: 'IPO shares', observedAt: new Date().toISOString(),
+    assetType: 'equity', instrumentId: 'yahoo:AAPL', valuationMode: 'market', quantity: '79.2', entryPrice,
+    feeAmount: '40', profitFeePercent: '20'
+  }));
+  await page.reload();
+  await page.getByText('IPO shares', { exact: true }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('$10.10', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Edit position', exact: true }).click();
+  await expect(dialog.getByLabel('Entry price per unit')).toHaveValue('10.1010101');
+  await expect(dialog.getByLabel('General commission (%)')).toHaveCount(0);
+  await dialog.getByLabel('General commission (USD)').fill('50');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  expect(saved.positions[0]).toMatchObject({ entryPrice, feeAmount: '50', profitFeePercent: '20' });
+  expect(saved.snapshots.at(-1).valueUsd).toBe('6456');
 });
 
 test('preserves entry currency when assigning a non-stock instrument', async ({ page }) => {

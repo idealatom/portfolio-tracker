@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, confirmationDays, Decimal, evaluatePosition, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, confirmationDays, Decimal, detailDecimal, evaluatePosition, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
   import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
   import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
@@ -47,7 +47,7 @@
   let selectedInstrument = $derived(data.instruments.find((item) => item.id === draft.instrumentId));
   let stock = $derived(assetCategory(draft.assetType) === 'equity');
   let automaticStock = $derived(stock && draft.valuationMode === 'market');
-  let showsPriceReminder = $derived(draft.source === 'manual' && pricedByHand(draft, quoteIndex(data.quotes)));
+  let showsPriceReminder = $derived(pricedByHand(draft, quoteIndex(data.quotes)));
   let knownCoin = $derived(popularCoins.find(item => item.id === coin));
   let coinOptions = $derived([
     ...instruments.filter(() => isCrypto).map(item => ({ value: `instrument:${item.id}`, label: `${item.name} · ${item.symbol} · ${chainById(item.chainId)?.name ?? item.provider ?? 'Verified'}`, instrument: item })),
@@ -57,8 +57,10 @@
   /** The name follows a selected ticker or coin; it can still be changed under More options. */
   let nameInMore = $derived(automaticStock && !!selectedInstrument || isCrypto && coin !== 'custom');
   let inlineAvailability = $derived(typeValue === 'deposits' || typeValue === 'private' || startedLocked);
-  let showsTerms = $derived(!cash || !!draft.entryPrice || !!draft.feePercent || !!draft.profitFeePercent);
-  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started.feePercent || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
+  const generalFee = started?.feeAmount !== undefined ? 'feeAmount' : 'feePercent';
+  let hasFees = $derived(!!(draft[generalFee] || draft.profitFeePercent));
+  let showsTerms = $derived(!cash || !!draft.entryPrice || hasFees);
+  let moreOpen = $state(!!started && (started.direction === 'liability' || !!started[generalFee] || !!started.profitFeePercent || !!started.note || !!started.withdrawalRestriction || !!started.priceReminder || !!started.entryPrice && !['equity', 'fund'].includes(started.assetType)));
   let stockResults = $state<StockSearchResult[]>([]);
   let searching = $state(false);
   let loadingQuote = $state(false);
@@ -70,7 +72,7 @@
     ...(selectedInstrument && !stockResults.some(item => item.symbol === selectedInstrument?.providerId) ? [{ value: selectedInstrument.providerId ?? selectedInstrument.symbol, label: `${selectedInstrument.symbol} · ${selectedInstrument.name} · ${selectedInstrument.exchange ?? selectedInstrument.currency}` }] : []),
     ...stockResults.map(item => ({ value: item.symbol, label: `${item.symbol} · ${item.name} · ${item.exchange ?? 'Exchange unavailable'}` }))
   ]);
-  let stockPrice = $derived(automaticStock && selectedInstrument ? evaluatePosition({ ...draft, entryPrice: undefined, feePercent: undefined, profitFeePercent: undefined, quantity: '1' }, data.instruments, data.quotes) : null);
+  let stockPrice = $derived(automaticStock && selectedInstrument ? evaluatePosition({ ...draft, entryPrice: undefined, quantity: '1' }, data.instruments, data.quotes) : null);
   let valuationModes = $derived((['manual_price', 'manual_total', ...(selectedInstrument?.provider && selectedInstrument?.providerId ? ['market'] as const : [])] as const));
   const modeNames = { manual_price: 'Price per unit', manual_total: 'Total value', market: 'Market price', fx: 'Exchange rate' };
   onDestroy(() => { clearTimeout(searchTimer); searchRequest++; quoteRequest++; });
@@ -201,6 +203,13 @@
 {#snippet nameField(optional: boolean)}
   <label>Asset name<input bind:value={draft.name} required={!optional} maxlength="160" placeholder={optional && !cash ? 'Optional' : cash ? draft.kind === 'bank_deposit' ? `Optional — e.g. 6-month ${draft.currency.toUpperCase()} deposit` : 'Optional — e.g. Checking account' : stock ? 'Company or holding name' : typeValue === 'private' ? 'Company, fund or deal name' : typeValue === 'defi' ? 'e.g. USDC lending' : 'Asset name'} /></label>
 {/snippet}
+{#snippet entryPriceField()}
+  {@const unlisted = automaticStock && !selectedInstrument}
+  <!-- Keep the original average at full precision until the owner edits it. -->
+  <label>Entry price per unit<DecimalInput
+    bind:value={() => draft.entryPrice && draft.entryPrice === started?.entryPrice ? detailDecimal(draft.entryPrice) : draft.entryPrice ?? '', value => draft.entryPrice = value || undefined}
+    required={unlisted || hasFees} placeholder={unlisted ? '0.00' : 'Optional'} /><small>In {draft.currency}</small></label>
+{/snippet}
 {#snippet availabilityControl()}
   <fieldset class="segmented-field">
     <legend>Availability</legend>
@@ -253,7 +262,7 @@
     {/if}
     <div class="form-grid">
       <label>Shares<DecimalInput bind:value={draft.quantity} required placeholder="0" class="amount-input" /></label>
-      <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!selectedInstrument || !!draft.feePercent || !!draft.profitFeePercent} placeholder={selectedInstrument ? 'Optional' : '0.00'} /><small>In {draft.currency}</small></label>
+      {@render entryPriceField()}
     </div>
   {:else if isCrypto}
     <SearchSelect label="Coin" value={coin} sort={false} required placeholder="Search coin, e.g. Bitcoin" options={coinOptions} onchange={selectCoin} />
@@ -309,18 +318,21 @@
       {#if nameInMore}{@render nameField(true)}{/if}
       {#if automaticStock || isCrypto}{@render currencySelect()}{/if}
       {#if !automaticStock || draft.direction === 'liability'}<label class="check-label"><input type="checkbox" checked={draft.direction === 'liability'} onchange={(event) => draft.direction = event.currentTarget.checked ? 'liability' : 'asset'} />This is a debt or liability<small>Enter the amount owed as a positive number.</small></label>{/if}
-      {#if showsTerms && (draft.direction === 'asset' || draft.entryPrice || draft.feePercent || draft.profitFeePercent)}
+      {#if showsTerms && (draft.direction === 'asset' || draft.entryPrice || hasFees)}
         <fieldset class="terms-group">
           <legend>{automaticStock ? 'Exit commissions' : 'Entry price & exit commissions'}</legend>
           {#if !automaticStock}
             <div class="form-grid">
-              <label>Entry price per unit<DecimalInput bind:value={() => draft.entryPrice ?? '', value => draft.entryPrice = value || undefined} required={!!draft.feePercent || !!draft.profitFeePercent} placeholder="Optional" /><small>In {draft.currency}</small></label>
+              {@render entryPriceField()}
               {#if draft.valuationMode === 'manual_total' && draft.entryPrice && !isCrypto}<label>Units held<DecimalInput bind:value={draft.quantity} required placeholder="0" /></label>{/if}
             </div>
           {/if}
           <div class="form-grid">
-            <label>General commission (%)<DecimalInput bind:value={() => draft.feePercent ?? '', value => draft.feePercent = value || undefined} placeholder="None" /><small>Of the invested amount, at exit.</small></label>
-            <label>Profit commission (%)<DecimalInput bind:value={() => draft.profitFeePercent ?? '', value => draft.profitFeePercent = value || undefined} placeholder="None" /><small>Of positive gains, before the general fee.</small></label>
+            <label>General commission ({generalFee === 'feeAmount' ? draft.currency : '%'})
+              <DecimalInput bind:value={() => draft[generalFee] ?? '', value => draft[generalFee] = value || undefined} placeholder="None" />
+              <small>{generalFee === 'feeAmount' ? 'Fixed amount deducted before profit commission.' : 'Of the invested amount, at exit.'}</small>
+            </label>
+            <label>Profit commission (%)<DecimalInput bind:value={() => draft.profitFeePercent ?? '', value => draft.profitFeePercent = value || undefined} placeholder="None" /><small>{draft.feeAmount ? 'Of positive gains after the fixed fee.' : 'Of positive gains, before the general fee.'}</small></label>
           </div>
         </fieldset>
       {/if}

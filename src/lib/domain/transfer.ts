@@ -4,6 +4,7 @@ import { isCurrencyCode } from '../catalog.ts';
 import { CURRENCY_FORMATS, Decimal, NUMBER_FORMATS } from './decimal.ts';
 import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isOwnItListing, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
+import { syncsByPosition } from './sync-sources.ts';
 import { newInstrument, newPosition } from './records.ts';
 import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
 import type { Instrument, PortfolioData, PortfolioExport, Position, ValidationIssue } from './types.ts';
@@ -31,7 +32,7 @@ const schemas: Record<string, Record<string, string>> = {
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', jurisdiction: '~text', websiteUrl: '~?url',
-    ownitCostUsd: '~decimal', ownitFixedFeeUsd: '~decimal', sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
+    feeAmount: '~decimal', sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
@@ -282,7 +283,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
   return { ...portfolio, quotes: [] };
 }
 
-export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction', 'jurisdiction', 'price_reminder'];
+export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction', 'jurisdiction', 'price_reminder', 'fee_amount'];
 export const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
 
 export function positionsToCsv(data: PortfolioData): string {
@@ -292,7 +293,7 @@ export function positionsToCsv(data: PortfolioData): string {
     return [account?.name, account?.kind, position.assetType, position.instrumentId, instrument?.symbol, instrument?.exchange,
       position.currency, position.quantity, position.valuationMode, position.manualUnitPrice, position.manualTotalValue,
       position.direction, instrument?.chainId ?? position.chainId, instrument?.contractAddress, position.protocol, position.observedAt, position.note,
-      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction, position.jurisdiction, position.priceReminder];
+      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction, position.jurisdiction, position.priceReminder, position.feeAmount];
   });
   return [csvColumns, ...rows].map((row) => row.map((value, index) => {
     let text = value ?? '';
@@ -346,7 +347,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const item = Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]]));
     const account = data.accounts.filter((candidate) => candidate.name === item.account_name && candidate.kind === item.account_kind && !candidate.archived);
     if (account.length !== 1) { issues.push({ path, message: 'Choose one existing, active account by name and kind.' }); return; }
-    if (account[0].source === 'bitcoin' || account[0].source === 'binance' || account[0].source === 'ownit') {
+    if (syncsByPosition(account[0])) {
       issues.push({ path, message: 'This account’s balances are updated by sync.' }); return;
     }
     let observedAt = item.observed_at;
@@ -392,6 +393,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
       ...(item.locked ? { locked: item.locked === 'true' } : {}),
       ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
       ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),
+      ...(item.fee_amount ? { feeAmount: item.fee_amount } : {}),
       ...(item.profit_fee_percent ? { profitFeePercent: item.profit_fee_percent } : {}),
       ...(item.price_reminder ? { priceReminder: item.price_reminder as Position['priceReminder'] } : {}),
       ...(privateInstrument ? { privateInstrument } : {})

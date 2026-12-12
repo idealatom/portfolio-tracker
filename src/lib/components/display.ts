@@ -1,4 +1,4 @@
-import { aggregatePrecision, Decimal, holdingAvailability, quoteIndex } from '#lib/domain/index.ts';
+import { aggregatePrecision, Decimal, holdingAvailability, syncsByPosition, quoteIndex, SYNC_SOURCES } from '#lib/domain/index.ts';
 import * as numbers from '#lib/domain/decimal.ts';
 import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 import type { DecimalString } from '#lib/domain/types.ts';
@@ -294,28 +294,30 @@ export function needsAttention(item: ValuedItem) {
   return item.includedInTotal && (item.valueUsd === null || item.stale);
 }
 
-/** Why an item needs attention, in plain words. */
 /** Whether a stale wallet holding priced by the market is stale because of its DeBank amount rather than its price. */
 function walletAmountStale(item: ValuedItem, position: Pick<Position, 'source'> | undefined, now: number) {
   return position?.source === 'debank' && item.source === 'market' && !!item.priceObservedAt && now - Date.parse(item.priceObservedAt) < 86_400_000;
 }
 
+/** Why an item needs attention, in plain words. */
 export function attentionReason(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
-  if (position?.source === 'ownit' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last OwnIt sync ${ago(item.observedAt)}`;
-  if (position?.source === 'binance' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Binance sync ${ago(item.observedAt)}`;
-  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
-  if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
-  if (item.staleFxOnly) return `Last exchange rate ${ago(item.fxObservedAt)}`;
-  if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
+  const subject = staleSubject(item, position, now);
+  if (subject === 'amount') {
+    if (position?.source === 'debank' && position.stale) return 'Not in the latest DeBank sync';
+    const provider = position && syncsByPosition(position) ? SYNC_SOURCES[position.source].provider : 'DeBank';
+    return `Last ${provider} sync ${ago(item.observedAt)}`;
+  }
+  if (subject === 'fx') return `Last exchange rate ${ago(item.fxObservedAt)}`;
+  if (subject === 'value') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
 }
 
 /** What made a stale value stale: a synced amount, an exchange rate, a market price, or a hand-entered value awaiting confirmation. */
 export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'fx' | 'price' | 'value' {
-  if ((position?.source === 'bitcoin' || position?.source === 'binance' || position?.source === 'ownit') && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
+  if (position && syncsByPosition(position) && now - Date.parse(item.observedAt ?? '') >= DAY) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   if (item.staleFxOnly) return 'fx';
   return item.source === 'manual' ? 'value' : 'price';

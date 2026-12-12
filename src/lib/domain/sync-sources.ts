@@ -33,3 +33,8 @@ export function syncSourceFor(kind: AccountKind): SyncSource | null {
 export function isSynced<T extends Pick<Account, 'source'>>(account: T): account is T & { source: SyncSource } {
   return Object.hasOwn(SYNC_SOURCES, account.source);
 }
+
+/** DeBank reports a wallet total separately. Other syncs derive the balance entirely from positions. */
+export function syncsByPosition<T extends Pick<Account, 'source'>>(item: T): item is T & { source: Exclude<SyncSource, 'debank'> } {
+  return isSynced(item) && item.source !== 'debank';
+}

@@ -7,6 +7,8 @@ import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
 import { ownItApi, OwnItSession } from './ownit-session.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 
+// Two guard digits keep shares × average price exact at the portfolio's working precision.
+const AveragePrice = Decimal.clone({ precision: Decimal.precision + 2 });
 const source = 'ownit';
 const publicApi = ownItApi + '/ui/opportunities';
 type Doc = Record<string, unknown>;
@@ -72,8 +74,9 @@ interface Holding {
   amount: string;
   iconUrl?: string;
   restriction?: string;
+  locked?: boolean;
   unlockAt?: string;
-  terms?: { entryPrice: string; quantity: string; feePercent: string; profitFeePercent: string; ownitCostUsd: string; ownitFixedFeeUsd?: string };
+  lot?: { shares: InstanceType<typeof Decimal>; cost: InstanceType<typeof Decimal>; fee: InstanceType<typeof Decimal>; profitFeePercent: string };
   listing?: Instrument;
 }
 
@@ -92,7 +95,7 @@ function lockTerms(content: Doc | undefined, listingDate: unknown) {
     }
   }
   const unlockAt = locks.size === 1 && locks.has('Full unlock') && isIsoDay(listingDate) ? listingDate + 'T00:00:00Z' : undefined;
-  return { restriction: [...locks].sort((a, b) => a.length - b.length)[0]?.slice(0, 300), unlockAt };
+  return { locked: unlockAt ? true : undefined, restriction: [...locks].sort((a, b) => a.length - b.length)[0]?.slice(0, 300), unlockAt };
 }
 
 function investments(rows: Doc[], deals: Map<string, Doc>) {
@@ -120,7 +123,7 @@ function investments(rows: Doc[], deals: Map<string, Doc>) {
     const name = opportunityName.trim();
     if (row.pendingSale) {
       const pending = amount(object(row.pendingSale).netUsd);
-      if (pending.gt(0)) balances.push({ key: key + ':pending', name: name + ' · Pending payout', amount: pending.toFixed(), iconUrl });
+      if (pending.gt(0)) balances.push({ key: key + ':pending', name: name + ' · Pending payout', amount: pending.toFixed(), locked: true, iconUrl });
     }
     if (allocation.isZero()) continue;
     const holding: Holding = { key, name, amount: allocation.toFixed(), iconUrl, ...lockTerms(content, deal?.listingDate) };
@@ -137,8 +140,7 @@ function investments(rows: Doc[], deals: Map<string, Doc>) {
       const shares = paid.div(entry).toDecimalPlaces(18, Decimal.ROUND_DOWN);
       check(shares.gt(0));
       const cost = row.otcPerformance ? amount(object(row.otcPerformance).openCostUsd) : allocation;
-      holding.terms = { entryPrice: entry.toFixed(), quantity: shares.toFixed(), feePercent, profitFeePercent,
-        ownitCostUsd: cost.toFixed(), ...(fixed !== undefined ? { ownitFixedFeeUsd: new Decimal(fixed).toFixed() } : {}) };
+      holding.lot = { shares, cost, fee: new Decimal(fixed ?? 0), profitFeePercent };
       if (marketTicker != null) {
         check(typeof marketTicker === 'string' && typeof slug === 'string' && (!deal || deal.slug === slug));
         const instrument = newInstrument({ id: 'ownit:' + slug, provider: source, providerId: slug, symbol: marketTicker,
@@ -149,18 +151,15 @@ function investments(rows: Doc[], deals: Map<string, Doc>) {
     }
     // For OTC transfers OwnIt charges carry on the combined proceeds and basis of the round.
     // Merge its priced lots after calculating each one's net shares at full precision.
-    if (otcDeals.has(id) && holding.listing && holding.terms) {
+    if (otcDeals.has(id) && holding.listing && holding.lot) {
       holding.key = 'ownit:' + id + ':otc';
       const previous = combined.get(id);
       if (previous) {
-        const a = previous.terms, b = holding.terms;
-        check(a && previous.listing?.id === holding.listing.id && a.entryPrice === b.entryPrice
-          && a.feePercent === b.feePercent && a.profitFeePercent === b.profitFeePercent);
-        a.quantity = amount(a.quantity).plus(b.quantity).toFixed();
-        a.ownitCostUsd = amount(a.ownitCostUsd).plus(b.ownitCostUsd).toFixed();
-        if (a.ownitFixedFeeUsd || b.ownitFixedFeeUsd) {
-          a.ownitFixedFeeUsd = new Decimal(a.ownitFixedFeeUsd ?? 0).plus(b.ownitFixedFeeUsd ?? 0).toFixed();
-        }
+        const a = previous.lot, b = holding.lot;
+        check(a && previous.listing?.id === holding.listing.id && a.profitFeePercent === b.profitFeePercent);
+        a.shares = a.shares.plus(b.shares);
+        a.cost = a.cost.plus(b.cost);
+        a.fee = a.fee.plus(b.fee);
         continue;
       }
       combined.set(id, holding);
@@ -168,6 +167,18 @@ function investments(rows: Doc[], deals: Map<string, Doc>) {
     balances.push(holding);
   }
   return balances;
+}
+
+/** Fold purchase fees and partial sales into the average cost per remaining share, once per round. */
+function investmentTerms({ lot, listing }: Holding) {
+  if (!lot) return {};
+  check(lot.cost.gt(0));
+  return {
+    quantity: lot.shares.toFixed(),
+    entryPrice: new AveragePrice(lot.cost).div(lot.shares).toFixed(),
+    ...(listing && lot.fee.gt(0) ? { feeAmount: lot.fee.toFixed() } : {}),
+    ...(listing && lot.profitFeePercent !== '0' ? { profitFeePercent: lot.profitFeePercent } : {})
+  };
 }
 
 async function balances(session: OwnItSession, transport: typeof fetch) {
@@ -178,7 +189,7 @@ async function balances(session: OwnItSession, transport: typeof fetch) {
   check(typeof units === 'string' && /^\d{1,80}$/.test(units));
   const result = investments(rows, deals);
   // This is the one available cash balance. Withdrawable funds and past payouts are not additional holdings.
-  if (new Decimal(units).gt(0)) result.push({ key: 'ownit:usd', name: 'OwnIt USD', amount: new Decimal(units).div('1e36').toFixed() });
+  if (new Decimal(units).gt(0)) result.push({ key: 'ownit:usd', name: 'OwnIt USD', locked: false, amount: new Decimal(units).div('1e36').toFixed() });
   return result;
 }
 
@@ -232,11 +243,12 @@ export async function syncOwnIt(session: OwnItSession, account: Account, state: 
     const next = newPosition({
       id: old?.id ?? crypto.randomUUID(), accountId, ownerId, name: holding.name, source, pool: holding.key,
       version: (old?.version ?? 0) + 1, observedAt: now, priceObservedAt: now, observationId: observation.id,
-      iconUrl: holding.iconUrl, locked: cash ? false : holding.unlockAt || holding.key.endsWith(':pending') ? true : undefined,
+      iconUrl: holding.iconUrl, locked: holding.locked,
       unlockAt: holding.unlockAt ?? null, withdrawalRestriction: holding.restriction ?? '',
+      ...investmentTerms(holding),
       ...(cash ? { assetType: 'cash', valuationMode: 'fx', quantity: holding.amount } :
-        holding.listing ? { assetType: 'equity', instrumentId: holding.listing.id, valuationMode: 'market', ...holding.terms } :
-          { assetType: 'private', valuationMode: 'manual_total', manualTotalValue: holding.amount, ...holding.terms })
+        holding.listing ? { assetType: 'equity', instrumentId: holding.listing.id, valuationMode: 'market' } :
+          { assetType: 'private', valuationMode: 'manual_total', manualTotalValue: holding.amount })
     });
     if (old) { state.positions[state.positions.indexOf(old)] = next; remaining.delete(old); }
     else state.positions.push(next);

@@ -41,7 +41,7 @@ export const yahooSymbolPattern = /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/;
 export function isOwnItListing(row: Instrument): boolean {
   return row.provider === 'ownit' && row.assetType === 'equity' && row.currency === 'USD'
     && row.quoteUnitFactor === '1' && !!row.exchange && !!row.providerId
-    && /^[a-z0-9][a-z0-9-]{0,159}$/.test(row.providerId) && /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/.test(row.symbol)
+    && /^[a-z0-9][a-z0-9-]{0,159}$/.test(row.providerId) && yahooSymbolPattern.test(row.symbol)
     && (row.id === 'ownit:' + row.providerId || isUuid(row.id));
 }
 
@@ -158,9 +158,10 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (!isDecimal(position[field]) || new Decimal(position[field]).gt(100)) add(field, 'Commission must be between 0 and 100 percent');
     if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
   }
-  if (position.ownitCostUsd !== undefined || position.ownitFixedFeeUsd !== undefined) {
-    if (position.source !== 'ownit' || !isDecimal(position.ownitCostUsd) || !position.entryPrice
-        || (position.ownitFixedFeeUsd !== undefined && !isDecimal(position.ownitFixedFeeUsd))) add('ownitCostUsd', 'Invalid OwnIt basis or fees');
+  if (position.feeAmount !== undefined) {
+    if (!isDecimal(position.feeAmount)) add('feeAmount', 'Fixed commission must be a nonnegative amount');
+    if (position.feePercent !== undefined) add('feeAmount', 'Use either an amount or a percentage for the general commission');
+    if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
   }
   if (position.sourceValueUsd !== undefined && (!isDecimal(position.sourceValueUsd) || position.source !== 'debank' || position.valuationMode !== 'market')) add('sourceValueUsd', 'A source value belongs to a market-priced wallet holding');
   if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');

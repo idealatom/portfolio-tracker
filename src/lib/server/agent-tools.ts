@@ -2,7 +2,7 @@ import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/j
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, syncsByPosition, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -157,8 +157,8 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     unitPrice: amount(position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null),
     totalValue: amount(position.manualTotalValue), valueUsd: position.closed ? '0.00' : money(item?.valueUsd), priceSource: item?.priceKind ?? null,
     priceObservedAt: item?.priceObservedAt ?? position.priceObservedAt, checkedAt: position.observedAt, stale: item?.stale ?? position.stale,
-    locked: position.locked ?? false, unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
-    ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
+    locked: item?.availability === 'unknown' ? null : position.locked ?? false, unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
+    ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, feeAmount: position.feeAmount, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: money(investment.invested), netValue: money(investment.netValue), profit: money(investment.profit), roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
@@ -169,7 +169,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
 
 function describeAccount(account: Account, data: PortfolioData, value: ValuationGroup | undefined) {
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
-  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'ownit') && value?.missingCount;
+  const unknownValue = syncsByPosition(account) && value?.missingCount;
   return compact({
     id: account.id, name: account.name, kind: account.kind, jurisdiction: account.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
@@ -219,7 +219,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (!next.accountId) fail('accountId is required to create a position.');
   const account = data.accounts.find(row => row.id === next.accountId && !row.archived);
   if (!account) fail('Choose an active account from get_portfolio.', 'INVALID_ACCOUNT', 422);
-  if (account!.source === 'binance' || account!.source === 'bitcoin' || account!.source === 'ownit') fail('This account’s positions come from balance sync.');
+  if (syncsByPosition(account!)) fail('This account’s positions come from balance sync.');
   if (account!.source !== 'manual') fail('This account is synced from DeBank. To add or edit its positions, first switch it to manual with save_account and sync: "manual".');
   next.ownerId = account!.ownerId;
 
@@ -300,7 +300,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (quantity !== undefined) next.quantity = quantity;
   if (unitPrice !== undefined) next.manualUnitPrice = unitPrice;
   if (totalValue !== undefined) next.manualTotalValue = totalValue;
-  for (const field of ['entryPrice', 'feePercent', 'profitFeePercent'] as const) {
+  for (const field of ['entryPrice', 'feePercent', 'feeAmount', 'profitFeePercent'] as const) {
     const value = decimal(args, field);
     if (value === null) delete next[field];
     else if (value !== undefined) next[field] = value;
@@ -623,6 +623,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         unlockDate: { type: ['string', 'null'], description: 'Unlock or maturity date, YYYY-MM-DD; null removes it.' },
         entryPrice: { type: ['string', 'number', 'null'], description: 'Average purchase price per unit in currency, to track profit; null removes it.' },
         feePercent: { type: ['string', 'number', 'null'], description: 'Management fee as a percent of the invested amount (needs entryPrice).' },
+        feeAmount: { type: ['string', 'number', 'null'], description: 'General commission as a fixed amount in the entry currency, deducted before the profit fee. Use instead of feePercent.' },
         profitFeePercent: { type: ['string', 'number', 'null'], description: 'Performance fee as a percent of profit (needs entryPrice).' },
         protocol: { type: ['string', 'null'], description: 'DeFi protocol name.' },
         note: { type: ['string', 'null'], maxLength: 4000 },

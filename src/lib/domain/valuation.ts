@@ -1,4 +1,5 @@
 import { Decimal } from './decimal.ts';
+import { syncsByPosition, SYNC_SOURCES } from './sync-sources.ts';
 import { instrumentIdentity } from './validation.ts';
 import { fingerprint, quoteIndex, type QuoteIndex } from './records.ts';
 import type { Account, AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, PriceReminder, Quote, ValuedItem, ValuationGroup } from './types.ts';
@@ -25,7 +26,8 @@ export function confirmationDays(assetType: AssetType, reminder?: PriceReminder)
 }
 
 /** Whether the owner's own figure prices a position: a hand-entered price or total, or the entry price of a holding without a market quote. */
-export function pricedByHand(position: Pick<Position, 'valuationMode' | 'instrumentId' | 'entryPrice'>, quotes: QuoteIndex): boolean {
+export function pricedByHand(position: Pick<Position, 'source' | 'valuationMode' | 'instrumentId' | 'entryPrice'>, quotes: QuoteIndex): boolean {
+  if (position.source !== 'manual') return false;
   return position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total'
     || (position.valuationMode === 'market' && position.entryPrice !== undefined && !quotes.market(position.instrumentId));
 }
@@ -118,11 +120,17 @@ export function isPositionLocked(position: Position, now = new Date().toISOStrin
   return !position.closed && (position.unlockAt !== null ? Date.parse(position.unlockAt) > Date.parse(now) : position.locked === true);
 }
 
-/** OwnIt does not publish lock terms for every opportunity. */
+/** Missing lock information on a synced investment leaves its availability unknown. */
 export function holdingAvailability(position: Position, now = new Date().toISOString()) {
   if (isPositionLocked(position, now)) return 'locked';
-  if (position.source === 'ownit' && !position.closed && position.locked === undefined && position.unlockAt === null) return 'unknown';
+  if (position.source !== 'manual' && (position.assetType === 'equity' || position.assetType === 'private')
+      && !position.closed && position.locked === undefined && position.unlockAt === null) return 'unknown';
   return 'available';
+}
+
+/** A synced private investment carried at cost has no independent price or return. */
+export function heldAtCost(position: Position) {
+  return position.source !== 'manual' && position.assetType === 'private' && position.valuationMode === 'manual_total';
 }
 
 /** Values one position. Callers valuing many positions pass a `quoteIndex` of the quotes, built once. */
@@ -133,7 +141,7 @@ export function evaluatePosition(position: Position, instruments: Instrument[], 
 
 function valuePosition(position: Position, instrument: Instrument | undefined, quotes: QuoteIndex, now: string) {
   const market = quotes.market(position.instrumentId);
-  const manualPrice = position.source !== 'ownit' && pricedByHand(position, quotes);
+  const manualPrice = pricedByHand(position, quotes);
   const entryFallback = manualPrice && position.valuationMode === 'market';
   // A DeBank holding keeps DeBank's value until its token has a market quote, or when the token has none.
   const debankValue = position.source === 'debank' && (position.valuationMode === 'manual_total' || (position.valuationMode === 'market' && !market));
@@ -151,36 +159,31 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   const localValue = value;
   if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
   if (value !== null && position.direction === 'liability') value = value.negated();
-  const ownitValue = position.source === 'ownit' && (position.valuationMode === 'manual_total' || position.valuationMode === 'manual_price');
+  const syncedValue = !manualPrice && (position.valuationMode === 'manual_total' || position.valuationMode === 'manual_price');
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
   const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const fxStale = (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
-    || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
+    || ((Number(position.feePercent) > 0 || Number(position.feeAmount) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
   const staleWithoutFx = position.stale
-    || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'ownit') && olderThan(position.observedAt, now, 1))
+    || (syncsByPosition(position) && olderThan(position.observedAt, now, 1))
     || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
-    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType, position.priceReminder) : 1));
+    || (debankValue && olderThan(priceObservedAt, now, 1))
+    || (manualPrice && olderThan(priceObservedAt, now, confirmationDays(position.assetType, position.priceReminder)));
   let investment;
-  if (position.entryPrice !== undefined) {
-    const invested = position.closed ? new Decimal(0) : position.ownitCostUsd !== undefined
-      ? new Decimal(position.ownitCostUsd) : new Decimal(position.quantity ?? '0').times(position.entryPrice);
+  if (position.entryPrice !== undefined && !heldAtCost(position)) {
+    const invested = new Decimal(position.closed ? '0' : position.quantity ?? '0').times(position.entryPrice);
     const grossValue = displayCurrency === currency ? localValue : value?.isZero() ? value : value !== null && displayRate !== null ? value.div(displayRate) : null;
-    // A percentage fee on OwnIt already reduced the shares. A fixed fee comes off proceeds before carry.
-    const ownit = position.ownitCostUsd !== undefined;
-    const fee = ownit ? new Decimal(position.closed || position.valuationMode !== 'market' ? 0 : position.ownitFixedFeeUsd ?? 0)
-      : invested.times(position.feePercent ?? '0').div(100);
-    const profitFee = !Number(position.profitFeePercent) || (ownit && position.valuationMode !== 'market')
-      ? new Decimal(0) : grossValue === null ? null
-        : Decimal.max(grossValue.minus(invested).minus(ownit ? fee : 0), 0).times(position.profitFeePercent!).div(100);
-    let netValue = grossValue !== null && profitFee !== null ? grossValue.minus(fee).minus(profitFee) : null;
+    // A fixed amount comes out of proceeds before the profit fee. A percentage is charged on invested capital.
+    const fixed = new Decimal(position.feeAmount ?? 0);
+    const fee = position.feeAmount === undefined ? invested.times(position.feePercent ?? 0).div(100)
+      : Decimal.max(0, Decimal.min(fixed, grossValue ?? fixed));
+    const profitFee = !Number(position.profitFeePercent) ? new Decimal(0) : grossValue === null ? null
+      : Decimal.max(grossValue.minus(fixed).minus(invested), 0).times(position.profitFeePercent!).div(100);
     const totalFee = profitFee === null ? null : fee.plus(profitFee);
+    const netValue = grossValue !== null && totalFee !== null ? grossValue.minus(totalFee) : null;
     if (totalFee === null) value = null;
     else if (!totalFee.isZero()) value = value !== null && displayRate !== null ? value.minus(totalFee.times(displayRate)) : null;
-    if (ownit && netValue?.isNegative()) {
-      netValue = new Decimal(0);
-      value = netValue;
-    }
     const profit = netValue?.minus(invested) ?? null;
     investment = { invested: invested.toFixed(), grossValue: grossValue?.toFixed() ?? null, fee: fee.toFixed(), profitFee: profitFee?.toFixed() ?? null, netValue: netValue?.toFixed() ?? null, profit: profit?.toFixed() ?? null, roiPercent: profit !== null && invested.gt(0) ? profit.div(invested).times(100).toFixed() : null };
   }
@@ -191,8 +194,8 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale: staleWithoutFx || fxStale,
     ...(fxStale && !staleWithoutFx ? { staleFxOnly: true } : {}),
-    priceKind: (debankValue || ownitValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
-    source: (debankValue ? 'debank' : manualPrice && !ownitValue ? 'manual' : 'market') as ValuedItem['source'],
+    priceKind: (debankValue || syncedValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
+    source: (debankValue ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,
   };
 }
@@ -273,10 +276,9 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     }
     const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, now) : null;
     if (remainder) accountItems.push(remainder);
-    const pendingSync = account.source === 'bitcoin' ? 'Bitcoin'
-      : account.totalObservedAt === null && account.source === 'binance' ? 'Binance'
-        : account.totalObservedAt === null && account.source === 'ownit' ? 'OwnIt' : null;
-    if (pendingSync && !accountItems.length) {
+    if (!accountItems.length && syncsByPosition(account)
+        && (account.source === 'bitcoin' || account.totalObservedAt === null)) {
+      const pendingSync = SYNC_SOURCES[account.source].provider;
       accountItems.push({ ...cryptoRemainder(account), name: `Awaiting ${pendingSync} sync`, direction: 'asset', availability: 'unknown',
         valueUsd: null, observedAt: null, priceObservedAt: null, priceKind: 'missing', source: 'market', stale: true });
     }

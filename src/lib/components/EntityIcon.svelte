@@ -18,7 +18,7 @@
     const nativeId = instrument?.native ? nativeTokens[instrument.chainId ?? ''] : undefined;
     const svg = logo ?? (instrument ? tokenIcons[nativeId ?? coinId ?? ''] : networkIcons[chainId ?? '']);
     const contractIcon = instrument?.chainId === '1' && /^0x[\da-f]{40}$/i.test(instrument.contractAddress ?? '') ? `https://tokens.1inch.io/${instrument.contractAddress!.toLowerCase()}.png` : null;
-    const stockIcon = instrument && provider !== 'ownit' && ['equity', 'fund'].includes(instrument.assetType) && instrument.symbol.trim() ? `${logoService}symbol/${encodeURIComponent(instrument.symbol.trim().toUpperCase())}.png` : null;
+    const stockIcon = instrument && (!providerId || providerId === instrument.symbol) && ['equity', 'fund'].includes(instrument.assetType) && instrument.symbol.trim() ? `${logoService}symbol/${encodeURIComponent(instrument.symbol.trim().toUpperCase())}.png` : null;
     return [...websiteIconUrls(website), safeIconUrl(url), safeIconUrl(instrument?.iconUrl), stockIcon, contractIcon, svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null].filter((source): source is string => !!source);
   });
   let source = $derived(sources.find((url) => !failed.includes(url)));

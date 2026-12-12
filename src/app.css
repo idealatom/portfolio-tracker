@@ -479,9 +479,9 @@ dialog .periods button{min-width:33px;padding-inline:6px}
 .entity-icon img{width:100%;height:100%;object-fit:contain}
 .entity-icon:has(img){background:var(--logo-bg)}
 .entity-icon.light-logo{background:#26343c}
-/* Two address characters sized to the circle they sit in, whatever its size, so they never touch its edge. */
+/* Keep both initials on one line in icons of any size. */
 .entity-icon.wallet-icon{color:#fff}
-.entity-icon.wallet-icon .icon-text{font-size:44cqi;font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.entity-icon .icon-text{white-space:nowrap;font-size:44cqi;font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .asset-icon>.entity-icon{width:100%;height:100%;flex:1;font-size:inherit}
 .asset-locations{display:flex;flex-wrap:wrap;gap:5px 10px;margin-top:5px}
 .asset-location{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}

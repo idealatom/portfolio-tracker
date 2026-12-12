@@ -1,7 +1,7 @@
 <script lang="ts">
   import { hint } from './hint';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { Decimal, evaluatePosition, quoteIndex } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, isSynced, quoteIndex, SYNC_SOURCES } from '#lib/domain/index.ts';
   import ActionIcon from './ActionIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import Modal from './Modal.svelte';
@@ -32,23 +32,22 @@
   let quote = $derived(position.valuationMode === 'market' && position.instrumentId ? quoteIndex(data.quotes).market(position.instrumentId) : undefined);
   let staleAbout = $derived(item?.stale ? staleSubject(item, position) : null);
   let missingFx = $derived(item?.valueUsd === null && (item.priceKind === 'fx' || item.priceKind === 'manual') && item.fxRate === null);
+  let provider = $derived(isSynced(position) ? SYNC_SOURCES[position.source].provider : null);
   let sourceLabel = $derived(position.source === 'binance' ? `Binance · ${position.pool}` : position.source === 'bitcoin' ? `Amount: Bitcoin sync · Price: ${quote?.source ?? 'awaiting market quote'}` : position.source === 'debank'
     ? item?.source === 'market' ? `Amount: DeBank sync · Price: ${quote?.source ?? 'market quote'}` : 'DeBank sync · value at the last sync'
-    : position.source === 'ownit' ? !account?.ownitId ? 'Previous sync · Connect OwnIt' : 'OwnIt sync'
+    : provider ? data.observations.some(o => o.id === position.observationId && o.source === position.source) ? `${provider} sync` : 'Previous sync'
     : item?.priceKind === 'fx' ? `Balance in ${position.currency}`
     : item?.priceKind === 'missing' ? 'Market quote unavailable'
     : item?.source === 'market' ? `Market quote · ${item.priceKind}` : 'Manual entry');
   let profitFeePercent = $derived(Number(position.profitFeePercent ?? 0));
-  let feePercent = $derived(Number(position.feePercent ?? 0));
-  let hasCommission = $derived(!!(feePercent || profitFeePercent || Number(position.ownitFixedFeeUsd)));
-  let allocationOnly = $derived(position.source === 'ownit' && position.valuationMode === 'manual_total');
-  let valueLabel = $derived(position.direction === 'liability' ? 'Liability' : allocationOnly
-    ? position.pool?.endsWith(':pending') ? 'Pending payout' : 'Allocated amount'
-    : hasCommission ? 'Value after exit commissions' : 'Current value');
+  let generalFee = $derived(Number(position.feeAmount ?? position.feePercent ?? 0));
+  let hasCommission = $derived(!!(generalFee || profitFeePercent));
+  let valueLabel = $derived(position.direction === 'liability' ? 'Liability' : hasCommission ? 'Value after exit commissions' : 'Current value');
   let modeLabel = $derived(position.source === 'debank'
     ? item?.source === 'market' ? `Market price · ${quote?.source ?? 'market quote'}` : position.valuationMode === 'market' ? 'DeBank value · no market price yet' : 'DeBank value at the last sync'
     : position.valuationMode === 'market' && investment && item?.source === 'manual' ? 'Entry price · not yet quoted'
-    : position.source === 'ownit' ? !account?.ownitId ? 'Previous sync' : position.valuationMode === 'market' ? 'OwnIt quote' : position.pool?.endsWith(':pending') ? 'OwnIt pending payout' : 'OwnIt allocation'
+    : quote ? `Market price · ${quote.source}`
+    : provider && position.valuationMode === 'manual_total' ? 'Total at last sync'
     : modeLabels[position.valuationMode]);
   let quantity = $derived(position.closed ? '0' : position.quantity);
   let unitPrice = $derived(item?.unitPrice ? new Decimal(item.unitPrice).times(item.quoteUnitFactor ?? '1').toFixed() : null);
@@ -71,7 +70,7 @@
         {#if account}
           <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} {@attach hint('Open account')} onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
         {/if}
-        {#if quantity !== null}<div><dt>{position.source === 'ownit' && position.assetType !== 'cash' ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
+        {#if quantity !== null}<div><dt>{provider && (position.assetType === 'equity' || position.assetType === 'private') ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
         {#if position.valuationMode === 'fx'}
           {#if position.currency !== 'USD'}<div><dt>USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={item.fxRate} />{:else}Not available{/if}</dd></div>{/if}
         {:else if unitPrice || position.valuationMode !== 'manual_total'}
@@ -79,7 +78,7 @@
         {:else}
           <div><dt>Valuation</dt><dd>{modeLabel}</dd></div>
         {/if}
-        {#if quote?.source === 'OwnIt'}<div><dt>OwnIt quote as of</dt><dd>{dateTime(quote.observedAt, data.settings)}</dd></div>{/if}
+        {#if position.entryPrice && !investment}<div><dt>Entry price</dt><dd><ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={position.entryPrice} /></dd></div>{/if}
         <div><dt>Availability</dt><dd><PositionAvailability {position} settings={data.settings} /></dd></div>
         <div><dt>Balance confirmed</dt><dd>{dateTime(position.observedAt, data.settings)}</dd></div>
         {#if position.withdrawalRestriction}<div class="wide"><dt>Withdrawal restrictions</dt><dd>{position.withdrawalRestriction}</dd></div>{/if}
@@ -99,8 +98,8 @@
     {:else if staleAbout === 'value'}
       <strong>Is this value still right?</strong>
       <p>Last confirmed {relativeTime(item.priceObservedAt ?? position.observedAt)} ({dateTime(item.priceObservedAt ?? position.observedAt, data.settings)}).</p>
-    {:else if staleAbout === 'amount' && (position.source === 'bitcoin' || position.source === 'binance' || position.source === 'ownit')}
-      <strong>{position.source === 'bitcoin' ? 'Bitcoin' : position.source === 'binance' ? 'Binance' : 'OwnIt'} balance is out of date</strong>
+    {:else if staleAbout === 'amount' && provider && position.source !== 'debank'}
+      <strong>{provider} balance is out of date</strong>
       <p>Last synced {dateTime(position.observedAt, data.settings)}.</p>
     {:else if staleAbout === 'amount'}
       <strong>{position.stale ? 'Not in the latest DeBank sync' : 'DeBank data is out of date'}</strong>
@@ -120,19 +119,12 @@
     <section class="asset-card" aria-labelledby="investment-heading">
       <h3 id="investment-heading">Investment</h3>
       <dl class="ledger">
-        {#if allocationOnly}
-          <div><dt>Entry price</dt><dd>{money(position.entryPrice)}</dd></div>
-          <div><dt>Invested</dt><dd>{money(investment.invested)}</dd></div>
-        {:else}
-          <div><dt>{hasCommission ? 'Value before commissions' : 'Current value'}</dt><dd><RollingNumber text={money(investment.grossValue)} value={investment.grossValue} /></dd></div>
-          {#if profitFeePercent}<div><dt>Profit commission <small>{formatQuantity(position.profitFeePercent!)}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
-          {#if position.ownitFixedFeeUsd}<div><dt>Fixed commission</dt><dd>{deduction(investment.fee)}</dd></div>
-          {:else if feePercent && position.ownitCostUsd}<div><dt>Allocation fee</dt><dd>{formatQuantity(position.feePercent!)}% included in shares</dd></div>
-          {:else if feePercent}<div><dt>General commission <small>{formatQuantity(position.feePercent!)}% of invested</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
-          {#if hasCommission}<div class="subtotal"><dt>Net proceeds</dt><dd><RollingNumber text={money(investment.netValue)} value={investment.netValue} /></dd></div>{/if}
-          <div><dt>Invested {#if quantity !== null && !position.ownitCostUsd}<small><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{:else}<small>{shortPrice(position.entryPrice, position.currency)} entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
-          <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}><span><RollingNumber text={`${profit?.gt(0) ? '+' : ''}${money(investment.profit)}`} value={investment.profit} /></span>{#if roi !== null}<span class="roi" {@attach hint('Net profit divided by invested capital, after exit commissions')}>{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>
-        {/if}
+        <div><dt>{hasCommission ? 'Value before commissions' : 'Current value'}</dt><dd><RollingNumber text={money(investment.grossValue)} value={investment.grossValue} /></dd></div>
+        {#if profitFeePercent}<div><dt>Profit commission <small>{formatQuantity(position.profitFeePercent!)}% of gain</small></dt><dd>{deduction(investment.profitFee)}</dd></div>{/if}
+        {#if generalFee}<div><dt>General commission <small>{position.feeAmount ? 'Fixed amount' : `${formatQuantity(position.feePercent!)}% of invested`}</small></dt><dd>{deduction(investment.fee)}</dd></div>{/if}
+        {#if hasCommission}<div class="subtotal"><dt>Net proceeds</dt><dd><RollingNumber text={money(investment.netValue)} value={investment.netValue} /></dd></div>{/if}
+        <div><dt>Invested {#if quantity !== null}<small><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} /> × <ExactNumber text={shortPrice(position.entryPrice, position.currency)} exact={new Decimal(position.entryPrice).toFixed()} /> entry price</small>{/if}</dt><dd>{deduction(investment.invested)}</dd></div>
+        <div class="total"><dt>Net profit / loss</dt><dd class:positive={profit?.gt(0)} class:negative={profit?.lt(0)}><span><RollingNumber text={`${profit?.gt(0) ? '+' : ''}${money(investment.profit)}`} value={investment.profit} /></span>{#if roi !== null}<span class="roi" {@attach hint('Net profit divided by invested capital, after exit commissions')}>{roi.gt(0) ? '+' : ''}{formatQuantity(roi.toFixed())}%</span>{/if}</dd></div>
       </dl>
     </section>
   {/if}

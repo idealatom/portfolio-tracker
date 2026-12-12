@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  import { aggregatePrecision, assetClassOfType, centsDecimal, Decimal, evaluatePosition, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
+  import { aggregatePrecision, assetClassOfType, centsDecimal, Decimal, evaluatePosition, heldAtCost, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { jurisdictionKey, jurisdictionName, jurisdictionOptions, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
@@ -110,13 +110,13 @@
   let allRows = $derived(data.positions.map((position) => {
     const instrument = instrumentOf(position);
     const value = itemsByPosition.get(position.id);
-    const allocationOnly = position.source === 'ownit' && position.valuationMode === 'manual_total';
-    const price = value && !allocationOnly ? unitPriceUsd(value)?.toFixed() ?? null : null;
+    const atCost = heldAtCost(position);
+    const price = value && !atCost ? unitPriceUsd(value)?.toFixed() ?? null : null;
     const name = positionName(position, instrument);
     const symbol = instrument?.symbol ?? (position.kind === 'defi' ? '' : position.currency);
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
     const account = accountsById.get(position.accountId);
-    const trend = position.closed || allocationOnly ? undefined : trends?.get(position.id);
+    const trend = position.closed || atCost ? undefined : trends?.get(position.id);
     const assetClass = classOf(position);
     const valueUsd = position.closed ? '0' : value?.valueUsd;
     // An outdated price or synced amount is marked beside that figure; a hand-entered value awaiting confirmation keeps its text.
@@ -126,10 +126,10 @@
       jurisdiction: jurisdictionKey(position, account),
       quantity: position.closed ? '0' : position.quantity, price, name, category, assetClass, account, trend,
       change: trend?.change?.percent ?? null,
-      investment: position.entryPrice !== undefined && !position.closed && !allocationOnly ? evaluatePosition(position, data.instruments, quotes).investment : undefined,
+      investment: position.entryPrice !== undefined && !position.closed ? evaluatePosition(position, data.instruments, quotes).investment : undefined,
       availability: positionAvailability(position, account, clock.now),
       subtitle: [symbol.trim().toLowerCase() === name.trim().toLowerCase() ? '' : symbol, position.kind === 'defi' || position.source === 'binance' ? position.pool : '', category === 'deposits' ? 'Deposit' : classLabels[assetClass]].filter(Boolean).join(' · '),
-      status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : staleAbout === 'value' ? staleLabel(value, position) : allocationOnly ? (position.pool?.endsWith(':pending') ? 'Pending' : 'Allocation') : '',
+      status: position.closed ? 'Closed' : value?.valueUsd == null ? 'Unvalued' : staleAbout === 'value' ? staleLabel(value, position) : '',
       stale: value && staleAbout && staleAbout !== 'value' ? { on: staleAbout === 'amount' ? 'quantity' as const : 'price' as const, label: staleLabel(value, position), reason: attentionReason(value, position) } : null,
       group: view.grouping === 'none' || compact ? null : groupFor(position),
       chainId: position.chainId ?? instrument?.chainId ?? null

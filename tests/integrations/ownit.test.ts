@@ -1,6 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { evaluatePortfolio, evaluatePosition, newPosition, validateImport } from '../../src/lib/domain/index.ts';
+import { Decimal, evaluatePortfolio, evaluatePosition, newPosition, validateImport } from '../../src/lib/domain/index.ts';
 import type { Account, Position } from '../../src/lib/domain/types.ts';
 import { describeAccounts } from '../../src/lib/components/account-rows.ts';
 import { createHandler } from '../../src/lib/server/api.ts';
@@ -121,7 +121,9 @@ it('connects by email, reads all pages, applies allocation fees once, separates 
   expect(reads).toBe(2);
   expect(state.positions).toHaveLength(2);
   const p = state.positions.find((row: Position) => row.assetType === 'equity');
-  expect(p).toMatchObject({ source: 'ownit', quantity: '79.2', entryPrice: '10', ownitCostUsd: '800', iconUrl: 'https://ownitmarkets.com' + icon,
+  expect(new Decimal(p.entryPrice).toFixed(2)).toBe('10.10');
+  expect(p.feePercent).toBeUndefined();
+  expect(p).toMatchObject({ source: 'ownit', quantity: '79.2', profitFeePercent: '20', iconUrl: 'https://ownitmarkets.com' + icon,
     unlockAt: '2026-01-15T00:00:00Z', instrumentId: 'ownit:test-ipo' });
   expect(evaluatePosition(p, state.instruments, state.quotes).investment).toMatchObject({
     invested: '800', grossValue: '1584', profitFee: '156.8', netValue: '1427.2'
@@ -191,7 +193,7 @@ it('disconnects and hands over the net shares without losing value or keeping th
   const manual = (await response.json()).state;
   expect(manual.accounts[0].ownitId).toBeUndefined();
   expect(manual.positions.every((p: Position) => p.source === 'manual')).toBe(true);
-  expect(Number(evaluatePortfolio(manual).valueUsd)).toBeCloseTo(Number(evaluatePortfolio(state).valueUsd), 8);
+  expect(evaluatePortfolio(manual).valueUsd).toBe(evaluatePortfolio(state).valueUsd);
   expect((await db.query('select * from ownit_connections')).rows).toHaveLength(0);
 });
 
@@ -220,6 +222,17 @@ it('separates rounds sharing a ticker and treats a private allocation as cost, n
   expect(state.positions.find((p: Position) => p.instrumentId === 'ownit:other-round').quantity).toBe('80');
 });
 
+it('keeps shares and average entry for an unpriced private investment without inventing returns', async () => {
+  rows = [{ ...base, marketTicker: null }];
+  const state = await connect();
+  const p = state.positions.find((row: Position) => row.assetType === 'private');
+  expect(p).toMatchObject({ quantity: '79.2', manualTotalValue: '800' });
+  expect(new Decimal(p.entryPrice).toFixed(2)).toBe('10.10');
+  expect(evaluatePosition(p, state.instruments, state.quotes)).toMatchObject({
+    valueUsd: '800', unitPrice: null, investment: undefined
+  });
+});
+
 it('does not present an unavailable quote as an entry-price valuation', async () => {
   failure = 'missing';
   const state = await connect();
@@ -237,6 +250,17 @@ it('separates pending payments and deducts a fixed fee before profit commission 
     invested: '1000', grossValue: '1600', fee: '40', profitFee: '112', netValue: '1448'
   });
   expect(evaluatePortfolio(state).valueUsd).toBe('1548');
+  const response = await save({ ...state.accounts[0], source: 'manual' });
+  expect(response.status).toBe(200);
+  const manual = (await response.json()).state;
+  const transferred = manual.positions.find((row: Position) => row.id === p.id);
+  expect(evaluatePortfolio(manual).valueUsd).toBe('1548');
+  expect(transferred).toMatchObject({ entryPrice: '12.5', feeAmount: '40', profitFeePercent: '20' });
+  for (const price of ['20', '12.75', '0.25']) {
+    const quotes = [{ ...state.quotes.find((q: { instrumentId: string }) => q.instrumentId === p.instrumentId), price }];
+    expect(evaluatePosition(transferred, manual.instruments, quotes).investment)
+      .toEqual(evaluatePosition(p, state.instruments, quotes).investment);
+  }
 });
 
 it('restores a Romanson backup, keeps the last value on failed connection and replaces it exactly once', async () => {

@@ -24,6 +24,30 @@ describe('position entry price and exit commissions', () => {
     expect(evaluatePosition(listed, [instrument], [quote(price)], now)).toMatchObject({ valueUsd: net, unitPrice: price, source: 'market', investment: { fee: '50', profitFee, netValue: net } });
   });
 
+  it.each([['16', '40', '112', '1448'], ['10.2', '40', '0', '980'], ['0.2', '20', '0', '0'], ['0', '0', '0', '0']])(
+    'takes a fixed commission from proceeds before charging on profit at %s', (price, fee, profitFee, net) => {
+      const fixed = { ...position, instrumentId: instrument.id, feePercent: undefined, feeAmount: '40' };
+      expect(evaluatePosition(fixed, [instrument], [quote(price)], now)).toMatchObject({
+        valueUsd: net, investment: { fee, profitFee, netValue: net }
+      });
+    }
+  );
+
+  it('preserves a fixed general commission through CSV and JSON and rejects conflicting terms', () => {
+    const fixed = { ...position, instrumentId: instrument.id, feePercent: undefined, feeAmount: '40' };
+    const data = state([fixed]);
+    const csv = parsePositionCsv(positionsToCsv(data), data);
+    const json = validateImport(JSON.parse(exportPortfolioJson(data, 'u', now)));
+    expect(csv.issues).toEqual([]);
+    for (const imported of [csv.positions[0], json.data?.positions[0]]) {
+      expect(imported).toMatchObject({ feeAmount: '40', profitFeePercent: '20' });
+      expect(imported?.feePercent).toBeUndefined();
+    }
+    for (const change of [{ feePercent: '4' }, { feeAmount: '-1' }, { entryPrice: undefined, profitFeePercent: undefined }]) {
+      expect(validatePosition({ ...fixed, ...change }, [instrument])).not.toHaveLength(0);
+    }
+  });
+
   it.each([['15', '35'], ['8', '-25'], ['10', '-5'], ['0', '-105']])('reports net ROI at a market price of %s without changing entry price', (price, roiPercent) => {
     const listed = { ...position, instrumentId: instrument.id };
     expect(evaluatePosition(listed, [instrument], [quote(price)], now).investment?.roiPercent).toBe(roiPercent);
