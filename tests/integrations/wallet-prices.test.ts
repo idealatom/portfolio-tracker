@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, Instrument, PortfolioData, Position, Quote } from '../../src/lib/domain/types.ts';
+import { exportPortfolioJson, remapImport, validateImport } from '../../src/lib/domain/transfer.ts';
+import { applyMutation } from '../../src/lib/shared/operations.ts';
 import { newPosition } from '../../src/lib/domain/records.ts';
 import { evaluatePortfolio } from '../../src/lib/domain/valuation.ts';
 import { runRefresh } from '../../src/lib/server/refresh.ts';
 import type { ServerConfig } from '../../src/lib/server/types.ts';
 import type { Database } from '../../src/lib/server/database.ts';
 import { cryptoInstrument, fetchCryptoHistory, fetchCryptoPrices, pricesAgree } from '../../src/lib/server/prices.ts';
-import { lockedByLabel, priceWalletHoldings, storeWalletPrices } from '../../src/lib/server/wallets.ts';
+import { lockedByLabel, priceWalletHoldings } from '../../src/lib/server/wallets.ts';
 import { PASSWORD } from './support.ts';
 import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 
@@ -41,7 +43,7 @@ function harness(saved: PortfolioData & { version: number }, claims: Record<stri
     if (name === 'claim_price_backfill') return backfill as T;
     return {} as T;
   };
-  return { rpc, writes, commit: () => writes.find(write => write.name === 'commit_portfolio')?.params };
+  return { rpc, writes, commit: () => writes.find(write => write.name === 'commit_portfolio' || write.name === 'commit_crypto_refresh')?.params };
 }
 
 describe('DefiLlama price adapter', () => {
@@ -108,6 +110,136 @@ describe('DefiLlama price adapter', () => {
 });
 
 describe('DeBank amounts priced by the market', () => {
+  async function sync(saved: ReturnType<typeof empty>, price?: number, html = page('$2,065.00')) {
+    const h = harness(saved);
+    await runRefresh(owner, 'manual', { accountId: saved.accounts[0].id }, h.rpc, config, async input =>
+      String(input).includes('coins.llama.fi') ? llama(price ? {
+        'coingecko:ethereum': { price, symbol: 'ETH', timestamp: seconds(), confidence: 1 }
+      } : {}) : Response.json({ success: true, result: html }, { headers: { 'x-browser-ms-used': '1000' } }));
+    const write = h.commit()!;
+    const state = write.p_state as Pick<PortfolioData, 'positions' | 'accounts'>;
+    const instruments = [...saved.instruments, ...(write.p_instruments as Instrument[] ?? [])];
+    return { ...saved, ...state, instruments, quotes: write.p_quotes as Quote[] ?? saved.quotes,
+      observations: [...saved.observations, ...write.p_observations as PortfolioData['observations']] };
+  }
+
+  it('refreshes a shared price and both checks exactly once, even on a full wallet sync', async () => {
+    const start = await sync({ ...empty(), accounts: [wallet()] }, 2000);
+    const second = { ...start.accounts[0], id: crypto.randomUUID(), address: '0x' + '2'.repeat(40) };
+    const eth = start.positions.find(row => row.name === 'ETH')!;
+    const check = { ...start.observations[0], id: crypto.randomUUID(), accountId: second.id };
+    start.accounts.push({ ...second, observationId: check.id });
+    start.observations.push(check);
+    start.positions.push({ ...eth, id: crypto.randomUUID(), accountId: second.id, observationId: check.id });
+    const updated = await sync(start, 3000);
+    const holdings = updated.positions.filter(row => row.name === 'ETH');
+    expect(holdings).toHaveLength(2);
+    for (const holding of holdings) expect(holding).toMatchObject({ valuationMode: 'market', priceMismatch: true, version: 2, sourceValueUsd: '1000' });
+    expect(evaluatePortfolio(updated).items.filter(item => item.name === 'ETH').map(item => item.valueUsd)).toEqual(['1500', '1500']);
+    const cleared = await sync(updated, 2000);
+    for (const holding of cleared.positions.filter(row => row.name === 'ETH')) {
+      expect(holding.priceMismatch).toBeUndefined();
+      expect(holding.version).toBe(3);
+    }
+  });
+
+  it('keeps the restored token and its warning through a balance-only refresh', async () => {
+    const start = await sync({ ...empty(), accounts: [wallet()] }, 3000);
+    const exported = JSON.parse(exportPortfolioJson(start, owner));
+    const restored = remapImport(validateImport(exported).data!, owner, () => crypto.randomUUID());
+    const before = restored.positions.find(row => row.name === 'ETH')!;
+    const updated = await sync({ ...restored, version: 1 });
+    expect(updated.positions.filter(row => row.name === 'ETH')).toMatchObject([{ id: before.id, closed: false, priceMismatch: true }]);
+    const verified = await sync(updated, 2000);
+    expect(verified.positions.find(row => row.id === before.id)?.priceMismatch).toBeUndefined();
+  });
+
+  it('keeps a DeFi check on its token as the protocol expands to multiple components', async () => {
+    const table = (side: string, value: number) =>
+      `<div><div class="table_header__test"><div>${side}</div><div>Balance</div><div>USD Value</div></div>
+      <div><div class="table_contentRow__test"><div>ETH</div><div>0.5 <a href="/token/eth/eth">ETH</a></div><div>$${value}</div></div></div></div>`;
+    const panel = (debt: boolean) => page('$2,055.00').replace(/<div class="Project_project__x">.*/, () =>
+      `<div class="Project_project__x"><div id="pool" class="ProjectTitle_projectTitle__x"><div class="ProjectTitle_name__x">Pool</div>
+        <div class="projectTitle-number">$${debt ? '50' : '100'}</div></div>${table('Supplied', 100)}${debt ? table('Borrowed', 50) : ''}</div></main>`);
+    const single = await sync({ ...empty(), accounts: [wallet()] }, 2000, panel(false));
+    const first = single.positions.find(row => row.protocol === 'Pool')!;
+    expect(first).toMatchObject({ priceMismatch: true, debankSourceId: 'protocol:pool' });
+    const expanded = await sync(single, undefined, panel(true));
+    expect(expanded.positions.find(row => row.id === first.id)).toMatchObject({ closed: false, priceMismatch: true, direction: 'asset' });
+    const debt = expanded.positions.find(row => row.direction === 'liability')!;
+    expect(debt.id).not.toBe(first.id);
+    expect(debt.priceMismatch).toBeUndefined();
+  });
+
+  it('never reclaims a manual transfer when its old wallet reconnects', async () => {
+    const start = await sync({ ...empty(), accounts: [wallet()] }, 3000);
+    const bank: Account = { ...wallet(), id: crypto.randomUUID(), name: 'Bank', kind: 'bank', address: null, source: 'manual', valuationMode: 'detailed' };
+    start.accounts.push(bank);
+    const now = new Date().toISOString();
+    const manual = applyMutation(start, 'save_account', { account: { ...start.accounts[0], source: 'manual' } }, owner, now).state;
+    const eth = manual.positions.find(row => row.name === 'ETH')!;
+    const moved = applyMutation(manual, 'save_position', { position: { ...eth, accountId: bank.id } }, owner, now).state;
+    const connected = applyMutation(moved, 'save_account', { account: { ...moved.accounts[0], source: 'debank' } }, owner, now, { walletLimit: null }).state;
+    const updated = await sync({ ...connected, version: 1 });
+    expect(updated.positions.find(row => row.id === eth.id)).toEqual(moved.positions.find(row => row.id === eth.id));
+    expect(updated.positions.find(row => row.id === eth.id)).toMatchObject({ accountId: bank.id, source: 'manual', manualTotalValue: '1000' });
+    expect(updated.positions.filter(row => row.name === 'ETH' && !row.closed)).toHaveLength(2);
+  });
+
+  it('does not clear a warning when the balance or quote is over an hour old, counting the source age', async () => {
+    const data = await sync({ ...empty(), accounts: [wallet()] }, 2000);
+    const eth = data.positions.find(row => row.name === 'ETH')!;
+    const check = data.observations[0];
+    const instrument = data.instruments[0];
+    const compare = (price: number, age = 0) => {
+      const quote = { ...data.quotes[0], fetchedAt: new Date().toISOString(), observedAt: new Date(Date.now() - age).toISOString(), price: String(price) };
+      data.quotes = [];
+      return priceWalletHoldings(data, new Map([[instrument.id, { quote, symbol: 'ETH' }]]));
+    };
+    check.fetchedAt = new Date(Date.now() - 58 * 60_000).toISOString();
+    check.sourceAge = '4 mins ago';
+    expect(compare(3500).mismatches).toEqual([]);
+    eth.priceMismatch = true;
+    compare(2000);
+    expect(eth.priceMismatch).toBe(true);
+    check.sourceAge = 'just now';
+    compare(2000, 61 * 60_000);
+    expect(eth.priceMismatch).toBe(true);
+    compare(2000);
+    expect(eth.priceMismatch).toBeUndefined();
+  });
+
+  it('respects the precision of a residual holding without clearing a real mismatch', async () => {
+    const start = await sync({ ...empty(), accounts: [wallet()] }, 3000);
+    const dust = page('$1,066.00').replace('0.5</div>', '0.0005</div>');
+    const html = dust.replace(/(0\.0005<\/div><div class="db-table-cell">)\$1,000\.00/, (_, prefix) => prefix + '$1');
+    const updated = await sync(start, 1400, html);
+    const eth = updated.positions.find(row => row.name === 'ETH')!;
+    expect(eth.debankRoundingUsd).toBe('0.5');
+    expect(eth.priceMismatch).toBeUndefined();
+    expect(eth.valuationMode).toBe('market');
+    expect(pricesAgree('1', '0.49', true, '0.5')).toBe(false);
+  });
+
+  it('reports invalid restored metadata while still pricing the valid asset', async () => {
+    const saved = empty();
+    const eth = { ...cryptoInstrument({ chainId: '1', contractAddress: null, native: true, symbol: 'ETH' })!, id: crypto.randomUUID() };
+    const bad = { ...eth, id: crypto.randomUUID(), providerId: 'coingecko:obsolete', symbol: 'OLD' };
+    saved.instruments.push(eth, bad);
+    saved.accounts.push({ ...wallet(), valuationMode: 'detailed' });
+    for (const token of saved.instruments) saved.positions.push(newPosition({ id: crypto.randomUUID(), ownerId: owner, accountId: wallet().id, name: token.symbol,
+      source: 'debank', assetType: 'crypto', observedAt: new Date().toISOString(), quantity: '1', valuationMode: 'market', instrumentId: token.id }));
+    const h = harness(saved, { [`crypto:${owner}`]: true });
+    const requested: string[] = [];
+    const result = await runRefresh(owner, 'cron', {}, h.rpc, config, async input => {
+      requested.push(String(input));
+      return llama({ 'coingecko:ethereum': { price: 2000, symbol: 'ETH', timestamp: seconds(), confidence: 1 } });
+    });
+    expect(result).toMatchObject({ status: 'partial', errors: [{ code: 'crypto_identity_changed', symbol: 'OLD' }] });
+    expect(requested.join()).not.toContain('obsolete');
+    expect(h.commit()!.p_quotes).toMatchObject([{ instrumentId: eth.id }]);
+  });
+
   it('values synced tokens by amount and market price, keeps DeBank values for the rest and adds up to the wallet total', async () => {
     const saved = empty();
     saved.accounts.push(wallet());
@@ -116,10 +248,10 @@ describe('DeBank amounts priced by the market', () => {
       ? llama({ [`ethereum:${USDC}`]: { price: 0.9999, symbol: 'USDC', timestamp: seconds(), confidence: 0.99 }, 'coingecko:ethereum': { price: 1950, symbol: 'ETH', timestamp: seconds(), confidence: 0.99 } })
       : Response.json({ success: true, result: page('$2,065.00') }, { headers: { 'x-browser-ms-used': '1000' } }));
     expect(result).toMatchObject({ status: 'complete', errors: [] });
-    const stored = writes.find(write => write.name === 'store_quotes')!;
+    const stored = writes.find(write => write.name === 'commit_crypto_refresh')!;
     expect((stored.params.p_instruments as Instrument[]).map(instrument => instrument.id).sort()).toEqual([`defillama:1:${USDC}`, 'defillama:1:native']);
     expect((stored.params.p_quotes as Quote[]).map(quote => quote.price).sort()).toEqual(['0.9999', '1950']);
-    expect(writes.findIndex(write => write.name === 'store_quotes')).toBeLessThan(writes.findIndex(write => write.name === 'commit_portfolio'));
+    expect(writes.some(write => write.name === 'store_quotes')).toBe(false);
     const state = commit()!.p_state as PortfolioData;
     expect(state.accounts[0]).toMatchObject({ valuationMode: 'detailed', totalValueUsd: '2065' });
     const byName = (name: string) => state.positions.find(position => position.name === name)!;
@@ -169,9 +301,7 @@ describe('DeBank amounts priced by the market', () => {
     const eth = { ...cryptoInstrument({ chainId: '1', contractAddress: null, native: true, symbol: 'ETH' })!, id: crypto.randomUUID() };
     saved.instruments.push(eth);
     const prices = await fetchCryptoPrices([eth], async () => llama({ 'coingecko:ethereum': { price: 2000, symbol: 'ETH', timestamp: seconds(), confidence: 1 } }));
-    const { rpc, writes } = harness(saved);
-    await storeWalletPrices(saved, prices, { bump: true }, rpc);
-    expect(writes.find(write => write.name === 'store_quotes')?.params.p_instruments).toEqual([eth]);
+    expect(priceWalletHoldings(saved, prices).instruments).toEqual([eth]);
   });
 
   it('prices wallet holdings hourly, moves DeBank-valued tokens to the market and loads their history once', async () => {
@@ -198,7 +328,7 @@ describe('DeBank amounts priced by the market', () => {
     expect(result).toMatchObject({ status: 'complete' });
     expect(urls.every(url => url.startsWith('https://coins.llama.fi/'))).toBe(true);
     expect(writes.some(write => write.name === 'reserve_browser_attempt')).toBe(false);
-    const stored = writes.find(write => write.name === 'store_quotes')!.params;
+    const stored = writes.find(write => write.name === 'commit_crypto_refresh')!.params;
     expect((stored.p_instruments as Instrument[]).map(instrument => instrument.id)).toEqual([`defillama:1:${USDC}`]);
     expect((stored.p_quotes as Quote[]).map(quote => quote.id).sort()).toEqual([`defillama:1:${USDC}`, 'defillama:1:native']);
     expect(writes.find(write => write.name === 'store_price_history')?.params).toMatchObject({ p_completed: [eth.id], p_points: [{ instrumentId: eth.id, price: '1800' }] });
@@ -226,13 +356,13 @@ describe('DeBank amounts priced by the market', () => {
       const prices = await fetchCryptoPrices([eth], async () => llama({
         'coingecko:ethereum': { price, timestamp: seconds() - age, confidence: 1, symbol: 'ETH' }
       }));
-      return priceWalletHoldings(state, prices, { bump: true });
+      return priceWalletHoldings(state, prices);
     };
     expect((await check(1000)).mismatches).toMatchObject([{ symbol: 'ETH', code: 'market_price_mismatch' }]);
     expect(state.positions[0]).toMatchObject({ priceMismatch: true, valuationMode: 'market', sourceValueUsd: '100' });
     expect(state.quotes[0].price).toBe('1000');
     const version = state.positions[0].version;
-    priceWalletHoldings(state, new Map(), { bump: true });
+    priceWalletHoldings(state, new Map());
     await check(100, 3600);
     expect(state.positions[0]).toMatchObject({ priceMismatch: true, version });
     // A smaller balance is exempt from new warnings, but it cannot mask a known bad token match.
@@ -265,11 +395,11 @@ describe('DeBank amounts priced by the market', () => {
       privateInstrument: { id: symbol, assetType: 'crypto', name: symbol, symbol, currency: 'USD', quoteUnitFactor: '1', provider: 'DeBank', providerId: symbol, exchange: null, isin: null, chainId: '1', contractAddress: contract, native: false, iconUrl: null } });
     state.positions.push(token('USDC', USDC, '100', 'liability'), token('FAKE', UNKNOWN, '100'));
     const quote = (contract: string, price: string): [string, { quote: Quote; symbol: string }] => [`defillama:1:${contract}`, { symbol: 'X', quote: { id: `defillama:1:${contract}`, instrumentId: `defillama:1:${contract}`, currency: 'USD', price, kind: 'delayed', source: 'DefiLlama', observedAt: new Date().toISOString(), fetchedAt: new Date().toISOString(), dataDate: null, stale: false } }];
-    const result = priceWalletHoldings(state, new Map([quote(USDC, '1.001'), quote(UNKNOWN, '3')]), { bump: true });
+    const result = priceWalletHoldings(state, new Map([quote(USDC, '1.001'), quote(UNKNOWN, '3')]));
     expect(result).toMatchObject({ converted: 1, mismatches: [{ symbol: 'FAKE' }] });
     expect(state.positions[0]).toMatchObject({ direction: 'liability', valuationMode: 'market', sourceValueUsd: '100', version: 2, kind: 'defi' });
     expect(state.instruments.map(instrument => instrument.id)).toEqual([`defillama:1:${USDC}`]);
     expect(evaluatePortfolio(state).items.find(item => item.positionId === state.positions[0].id)?.valueUsd).toBe('-100.1');
-    expect(priceWalletHoldings(state, new Map(), { bump: true }).converted).toBe(0);
+    expect(priceWalletHoldings(state, new Map()).converted).toBe(0);
   });
 });

@@ -106,11 +106,12 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         Object.assign(account, { totalValueUsd: connected?.totalValueUsd ?? null, totalObservedAt: connected?.totalObservedAt ?? null,
           observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
       }
-      if (account.source === 'manual' && account.totalValueUsd !== null && (account.totalValueUsd !== previous?.totalValueUsd || account.totalObservedAt !== previous?.totalObservedAt || !previous?.observationId)) {
+      // Only a balance observation recorded here can provide a link. Ignore IDs supplied by a client.
+      if (account.source === 'manual') account.observationId = previous?.source === 'manual' ? previous.observationId : null;
+      if (account.source === 'manual' && account.totalValueUsd !== null && (account.totalValueUsd !== previous?.totalValueUsd || account.totalObservedAt !== previous?.totalObservedAt || !account.observationId)) {
         if (!account.totalObservedAt || Date.parse(account.totalObservedAt) > Date.parse(now)) throw new RequestError('INVALID_DATA', 'A valid observation date in the past is required.', 422);
         account.observationId = recordTotal(account.id, account.totalObservedAt, account.totalValueUsd).id;
-      // The same source keeps the account's last observation; a new source starts from its own.
-      } else if (previous && account.source === previous.source && account.source !== 'binance') account.observationId = previous.observationId;
+      }
       if (index >= 0) {
         if (previous!.valuationMode !== account.valuationMode || previous!.source !== account.source) reason = 'mode_change';
         state.accounts[index] = account;

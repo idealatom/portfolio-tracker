@@ -40,12 +40,10 @@ export async function migrate(session: SqlSession, directory: string): Promise<s
       const { rows: [existing] } = await session.query<{ occupied: boolean }>(`
         select to_regnamespace('auth') is not null
           or exists (select from pg_roles where rolname in ('anon', 'authenticated', 'service_role'))
-          or exists (select from pg_class where relnamespace = 'public'::regnamespace and relname <> 'schema_migrations'
-                     and relkind in ('r','p','f','v','m','S'))
+          or exists (select from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r','p','f','v','m','S'))
           or exists (select from pg_proc where pronamespace = 'public'::regnamespace) as occupied`);
-      if (existing.occupied || ledger.size) throw new Error('Portfolio Tracker needs a dedicated empty database with no auth schema or legacy platform roles. No migrations applied.');
+      if (existing.occupied || schema.ledger) throw new Error('Portfolio Tracker needs a dedicated empty database with no auth schema or legacy platform roles. No migrations applied.');
     }
-    if (!schema.ledger) await session.exec('create table public.schema_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())');
     for (const filename of readdirSync(directory).filter(name => name.endsWith('.sql')).sort()) {
       const script = readFileSync(join(directory, filename), 'utf8');
       const checksum = createHash('sha256').update(script).digest('hex');
@@ -56,6 +54,8 @@ export async function migrate(session: SqlSession, directory: string): Promise<s
       const statements = script.replace(/^\s*begin;\s*$/im, '').replace(/^\s*commit;\s*$/im, '');
       await session.exec('begin');
       try {
+        // A failed first migration must not leave an unidentifiable empty ledger behind.
+        if (!schema.ledger && !applied.length) await session.exec('create table public.schema_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())');
         await session.exec(statements);
         await session.query('insert into public.schema_migrations(filename, checksum) values($1, $2)', [filename, checksum]);
         await session.exec('commit');

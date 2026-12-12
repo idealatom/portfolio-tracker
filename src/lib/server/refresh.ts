@@ -12,7 +12,7 @@ import { fetchCryptoHistory, fetchCryptoPrices, fetchFx, HISTORY_COINS_PER_REQUE
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
 import { refreshRomansonAccount } from './romanson.ts';
 import type { ServerConfig, StoredPortfolio, SyncContext, SyncOutcome } from './types.ts';
-import { storeWalletPrices, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
+import { priceWalletHoldings, verifiedTokens, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
 
 /** Time a scheduled invocation may spend before its 70-second HTTP budget runs out. */
 const INVOCATION_BUDGET_MS = 62_000;
@@ -25,7 +25,7 @@ const syncers: Record<SyncSource, (account: Account, context: SyncContext) => Pr
 /** Loads about a month of price history for newly held tokens and tickers, so their change column starts complete. */
 async function backfillPrices(state: StoredPortfolio, rpc: Database, transport: typeof fetch, deadline: number, errors: RefreshProblem[]) {
   const heldIds = new Set(state.positions.filter(position => !position.closed && position.valuationMode === 'market' && position.instrumentId).map(position => position.instrumentId!));
-  const candidates = state.instruments.filter(instrument => heldIds.has(instrument.id) && (instrument.provider === 'defillama' || isYahooListing(instrument)));
+  const candidates = verifiedTokens(state.instruments.filter(instrument => heldIds.has(instrument.id) && (instrument.provider === 'defillama' || isYahooListing(instrument))), errors);
   if (!candidates.length || deadline - Date.now() < 10_000) return;
   try {
     const limited = withBudget(transport, Math.min(15_000, deadline - Date.now()));
@@ -99,8 +99,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const stocks = options.accountId || browserTurn ? [] : initial.instruments.filter(instrument => held.has(instrument.id) && isYahooListing(instrument) && quoteDue(instrument.id))
       .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0));
     // Held DefiLlama tokens and DeBank-valued wallet tokens that may now have a market price, in one hourly request.
-    const cryptoHeld = options.accountId || browserTurn ? [] : [...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
-      ...walletPriceCandidates(initial)].map(instrument => [instrument.id, instrument])).values()];
+    const cryptoHeld = options.accountId || browserTurn ? [] : verifiedTokens([...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
+      ...walletPriceCandidates(initial)].map(instrument => [instrument.id, instrument])).values()], errors);
     const binanceDue = options.accountId || browserTurn ? [] : initial.instruments.filter(instrument =>
       held.has(instrument.id) && instrument.provider === 'binance' && quoteDue(instrument.id));
     const cryptoDue = (cryptoHeld.length > 0 || binanceDue.length > 0) && (trigger === 'manual'
@@ -148,18 +148,17 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const state = changed || options.dailyDue || fetched.crypto || syncDue
       ? await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, p_mode: 'latest' })
       : initial;
-    if (fetched.crypto) {
-      const priced = await storeWalletPrices(state, fetched.crypto, { bump: true }, rpc);
-      if (priced.changed) changed = true;
-      for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', ...mismatch });
-    }
-    if (fetched.crypto || stocks.length || (trigger === 'manual' && !requested)) await backfillPrices(state, rpc, transport, deadline, errors);
     const observations: Observation[] = [];
+    let syncedWallet: string | undefined;
     if (account && syncDue) {
       if (!options.accountId) cursor = (walletIndex + 1) * 2;
       const sync = isSynced(account) ? syncers[account.source] : undefined;
       const outcome = sync ? await sync(account, { state, rpc, config, transport, errors, lease, outsideSyncLimit, deadline, requested: !!options.accountId, manual: trigger === 'manual' }) : {};
       if (!sync) errors.push({ source: 'debank', accountId: account.id, code: 'manual_confirmation_required' });
+      if (outcome.crypto) {
+        fetched.crypto = outcome.crypto;
+        syncedWallet = account.id;
+      }
       if (outcome.observation) {
         observations.push(outcome.observation);
         changed = true;
@@ -171,13 +170,19 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         if (!options.accountId && outcome.deferred.keepTurn && !accounts.some(row => row.source === 'binance' || row.source === 'romanson')) cursor = walletIndex * 2;
       }
     }
+    const priced = fetched.crypto && priceWalletHoldings(state, fetched.crypto, syncedWallet);
+    if (priced?.changed) changed = true;
     if (changed || options.dailyDue) {
       const now = new Date().toISOString();
       const key = options.dailyDue ? `daily:${ownerId}:${now.slice(0, 10)}` : `refresh:${lease.runId}`;
       const snapshot = createSnapshot(state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: options.dailyDue ? 'daily' : 'refresh', idempotencyKey: key, previous: state.snapshots.at(-1), detailed: Boolean(options.dailyDue) });
       if (!changed) snapshot.carryOnly = true;
-      await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: state.version, p_idempotency_key: key, p_state: { accounts: state.accounts, positions: state.positions }, p_snapshot: snapshot, p_action: options.dailyDue ? 'daily' : 'refresh', p_observations: observations });
+      const commit = { p_owner_id: ownerId, p_expected_version: state.version, p_idempotency_key: key, p_state: { accounts: state.accounts, positions: state.positions }, p_snapshot: snapshot, p_action: options.dailyDue ? 'daily' : 'refresh', p_observations: observations };
+      if (priced?.quotes.length) await rpc('commit_crypto_refresh', { ...commit, p_quotes: priced.quotes, p_instruments: priced.instruments });
+      else await rpc('commit_portfolio', commit);
     }
+    for (const mismatch of priced?.mismatches ?? []) errors.push({ source: 'crypto', ...mismatch });
+    if ((!syncedWallet && fetched.crypto) || stocks.length || (trigger === 'manual' && !requested)) await backfillPrices(state, rpc, transport, deadline, errors);
     const status = deferred ? 'deferred' : errors.length ? 'partial' : 'success';
     await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: status, p_errors: described(errors), p_cursor: cursor });
     return { status: status === 'success' ? 'complete' : status, runId: lease.runId, errors: described(errors), nextAvailableAt };

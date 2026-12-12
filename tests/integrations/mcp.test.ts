@@ -229,13 +229,27 @@ describe('portfolio tools', () => {
     expect((await h.tool('archive_account', { id: bankId, restore: true })).data).toMatchObject({ archived: false });
   });
 
+  it('rejects an unversioned deletion and one approved before the account changed', async () => {
+    const h = harness();
+    const { data } = await h.tool('get_portfolio', {});
+    expect((await h.tool('delete_account', { id: bankId })).text).toMatch(/expectedVersion/);
+    h.stored().positions.push({ ...cash(), id: crypto.randomUUID() });
+    h.stored().version++;
+    const stale = await h.tool('delete_account', { id: bankId, expectedVersion: data.version });
+    expect(stale.result.isError).toBe(true);
+    expect(stale.text).toMatch(/confirm.*again/i);
+    expect(h.calls).not.toContain('delete_account');
+    expect(h.stored().positions).toHaveLength(2);
+  });
+
   it('deletes an account with its positions for good', async () => {
     const h = harness();
-    const { data } = await h.tool('delete_account', { id: bankId });
+    const review = await h.tool('get_portfolio', {});
+    const { data } = await h.tool('delete_account', { id: bankId, expectedVersion: review.data.version });
     expect(data).toMatchObject({ accountId: bankId, name: 'Savings bank', deleted: true, positionsDeleted: 1, portfolioValueUsd: '0.00' });
     expect(h.stored()).toMatchObject({ accounts: [], positions: [], version: 4 });
     expect(h.calls).toContain('delete_account');
-    const again = await h.tool('delete_account', { id: bankId });
+    const again = await h.tool('delete_account', { id: bankId, expectedVersion: 4 });
     expect(again.result.isError).toBe(true);
     expect(again.text).toMatch(/not found/i);
   });
@@ -277,6 +291,15 @@ describe('portfolio tools', () => {
     expect(history.data).toMatchObject({ snapshots: 1, end: { valueUsd: '2200.00' } });
     const csv = await h.tool('export_portfolio', { format: 'csv' });
     expect(csv.data.content).toContain('Savings bank');
+  });
+
+  it('excludes unscaled private securities from automatic CSV selection', async () => {
+    const h = harness();
+    const csv = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note\nSavings bank,bank,equity,,ABC,LSE,USD,100,manual_price,200,,asset,,,,2026-10-01T00:00:00Z,';
+    const preview = await h.tool('import_positions_csv', { csv });
+    expect(preview.data.rows[0].priceScaleWarning).toContain('20000 USD');
+    expect((await h.tool('import_positions_csv', { csv, confirm: true })).result.isError).toBe(true);
+    expect(h.stored().version).toBe(3);
   });
 
   it('previews a CSV import before adding rows', async () => {
@@ -358,7 +381,7 @@ describe('isolation between owners', () => {
       ['save_position', { id: victimPosition, quantity: '1', ...smuggled }], ['save_position', { accountId: victimAccount, type: 'cash', quantity: '1' }],
       ['close_position', { id: victimPosition }], ['confirm_positions', { ids: [victimPosition] }],
       ['save_account', { id: victimAccount, name: 'Taken' }], ['archive_account', { id: victimAccount }], ['archive_account', { id: victimAccount, restore: true }],
-      ['delete_account', { id: victimAccount }], ['refresh_prices', { accountId: victimAccount }],
+      ['delete_account', { id: victimAccount, expectedVersion: 3 }], ['refresh_prices', { accountId: victimAccount }],
       ['import_positions_csv', { csv: 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note\nVictim private bank,bank,cash,,,,EUR,5,fx,,,asset,,,,2026-11-01T00:00:00Z,', confirm: true }]
     ];
     for (const [name, args] of calls) {

@@ -643,6 +643,19 @@ test('replacing a file during preview requires previewing the newly selected fil
   await expect(page.getByRole('heading', { name: 'Import preview' })).toHaveCount(0);
 });
 
+test('a legacy CSV requires selecting rows with unknown price units', async ({ page }, testInfo) => {
+  await addAccount(page);
+  await page.goto('/settings');
+  const csv = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note\nEveryday bank,bank,equity,,ABC,LSE,GBP,100,manual_price,200,,asset,,,,2026-10-01T00:00:00Z,';
+  await page.getByLabel('JSON backup or CSV positions').setInputFiles({ name: 'old.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.getByRole('button', { name: 'Preview import', exact: true }).click();
+  const warning = page.getByText(/Price scale missing.*20000 GBP/);
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Import ABC', exact: true })).not.toBeChecked();
+  await warning.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: testInfo.outputPath('csv-scale.png') });
+});
+
 test('CSV duplicate preview requires selecting rows and appends only selected positions', async ({ page }, testInfo) => {
   await addAccount(page);
   await addCash(page, 'Cash for CSV', '50');

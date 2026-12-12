@@ -1,6 +1,7 @@
 import type { Observation, PortfolioData } from '../domain/types.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { Database } from './database.ts';
+import type { FetchedPrices } from './wallets.ts';
 import type { PageRenderer } from './renderer.ts';
 
 export interface ServerConfig {
@@ -34,4 +35,4 @@ export interface SyncContext {
 }
 
 /** What a sync did: the observation it recorded, or that it was put off and whether the wallet keeps its turn. */
-export type SyncOutcome = { observation?: Observation; deferred?: { nextAvailableAt?: string; keepTurn: boolean } };
+export type SyncOutcome = { observation?: Observation; crypto?: FetchedPrices; deferred?: { nextAvailableAt?: string; keepTurn: boolean } };

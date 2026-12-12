@@ -97,6 +97,7 @@ const stocks: Record<string, string> = {
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
+  if (problem.code === 'crypto_identity_changed') return `The saved token ${problem.symbol || 'identity'} no longer matches its price source. Check the network and contract.`;
   if (problem.code === 'price_mismatch' || problem.code === 'market_price_mismatch') {
     const check = `The market value of ${problem.symbol || 'a token'} differed from DeBank by more than 20% at the last check.`;
     return problem.code === 'price_mismatch' ? `${check} This holding keeps its DeBank value until a new check agrees.`

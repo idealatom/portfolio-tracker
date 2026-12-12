@@ -82,7 +82,7 @@ const duplicateRecords: [string, string, string][] = [
 const failureReference = () => crypto.randomUUID().slice(0, 8);
 /** Agent wording for errors whose app message tells a person to reload or use a screen. */
 const agentMessages: Record<string, string> = {
-  VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.'
+  VERSION_CONFLICT: 'The portfolio changed. Call get_portfolio for the latest state and confirm any destructive action again before retrying.'
 };
 
 /**

@@ -62,6 +62,28 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(points.rows[0].count).toBe(1);
   });
 
+  it('commits crypto quotes and checks together and ignores a replayed quote', async () => {
+    const rpc = createDatabase(db);
+    const owner = crypto.randomUUID();
+    await db.query('insert into profiles(id) values($1)', [owner]);
+    const id = 'defillama:consensus';
+    const instrument = { id, assetType: 'crypto', name: 'ETH', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1',
+      provider: 'defillama', providerId: 'coingecko:ethereum', chainId: '1', native: true };
+    const at = new Date().toISOString();
+    const refresh = (version: number, price: string, key = 'atomic') => rpc('commit_crypto_refresh', {
+      p_owner_id: owner, p_expected_version: version, p_idempotency_key: key, p_state: { accounts: [], positions: [] },
+      p_snapshot: null, p_action: 'refresh', p_observations: [], p_instruments: [instrument],
+      p_quotes: [{ id, kind: 'delayed', instrumentId: id, currency: 'USD', source: 'DefiLlama', price, stale: false, observedAt: at, fetchedAt: at }]
+    });
+    const quotes = () => db.query('select price::text from quotes where id=$1', [id]).then(result => result.rows);
+    await expect(refresh(1, '150')).rejects.toThrow('VERSION_CONFLICT');
+    expect(await quotes()).toEqual([]);
+    await expect(refresh(0, 'invalid')).rejects.toThrow();
+    await expect(refresh(0, '100')).resolves.toMatchObject({ replayed: false });
+    await expect(refresh(0, '200')).resolves.toMatchObject({ replayed: true });
+    expect(await quotes()).toEqual([{ price: '100' }]);
+  });
+
   it('projects only linked and latest observations while keeping the full archive and chart separate', async () => {
     await db.exec('begin');
     try {

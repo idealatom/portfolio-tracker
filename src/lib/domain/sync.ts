@@ -6,7 +6,7 @@ import { evaluatePortfolio } from './valuation.ts';
 
 /** A synced position, now kept by hand from where its sync left it. */
 function handOver(position: Position, hasQuote: boolean): Position {
-  const { sourceValueUsd, priceMismatch: _mismatch, ...kept } = position;
+  const { sourceValueUsd, priceMismatch: _mismatch, debankSourceId: _row, debankRoundingUsd: _precision, ...kept } = position;
   const next: Position = { ...kept, source: 'manual', observationId: null, stale: false, version: position.version + 1 };
   // A token valued by its source while it had no market price keeps that value as a hand-entered total.
   if (position.valuationMode === 'market' && !hasQuote && sourceValueUsd !== undefined) {

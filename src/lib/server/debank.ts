@@ -1,7 +1,7 @@
 import { Decimal } from '../domain/decimal.ts';
 import { canSyncWallet } from '../domain/accounts.ts';
 import { newInstrument, newObservation, newPosition } from '../domain/records.ts';
-import type { Account } from '../domain/types.ts';
+import type { Account, Position } from '../domain/types.ts';
 import { debankObservationStale, debankSourceAgeMs, reconciliationTolerance } from '../domain/valuation.ts';
 import { parse, type HTMLElement } from 'node-html-parser';
 import { chains } from '../catalog.ts';
@@ -11,7 +11,7 @@ import { sourceProblem, withBudget } from './http.ts';
 import { fetchCryptoPrices } from './prices.ts';
 import type { PageRenderer } from './renderer.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
-import { lockedByLabel, storeWalletPrices, walletInstrument, type FetchedPrices } from './wallets.ts';
+import { lockedByLabel, verifiedTokens, walletInstrument, type FetchedPrices } from './wallets.ts';
 
 const DEBANK_PARSER_VERSION = 'debank-dom-v5';
 
@@ -291,19 +291,66 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
   state.observations.push(observation);
   // Positions are valued by amount and market price; the DeBank total stays as the reference the remainder is measured against.
   Object.assign(current, { valuationMode: 'detailed', totalValueUsd: result.total_usd, totalObservedAt: result.source_updated_at, observationId: observation.id, detailComplete: result.detail_complete, stale, version: current.version + 1 });
+  // A holding belongs to this wallet and this sync source. Its UUID can change on
+  // restore or stay with a manual holding after a transfer. Neither is a provider key.
+  const rows = new Map<string, number>();
+  const instruments = new Map(state.instruments.map(item => [item.id, item]));
+  const legacyIds = new Map<string, string>();
+  const protocols = new Map<string, string | null>();
+  for (const detail of result.positions) {
+    legacyIds.set(stableUuid(`${ownerId}:${account.id}:${detail.source_id}`), detail.source_id);
+    if (!detail.protocol) continue;
+    const protocol = detail.source_id.split(':')[1];
+    const previous = protocols.get(detail.protocol);
+    protocols.set(detail.protocol, previous === undefined || previous === protocol ? protocol : null);
+  }
+  function rowKey(position: Position) {
+    const token = position.privateInstrument ?? instruments.get(position.instrumentId!);
+    const source = position.debankSourceId ?? position.privateInstrument?.providerId ?? legacyIds.get(position.id);
+    if (!token) return source;
+    // A single protocol component and that component in a multi-token panel are the same holding.
+    const protocol = position.protocol ? source?.split(':')[1] ?? protocols.get(position.protocol) : null;
+    if (position.protocol && !protocol) return;
+    return JSON.stringify([protocol, position.direction, token.chainId, token.native ? 'native' : token.contractAddress?.toLowerCase()]);
+  }
+  for (const [index, position] of state.positions.entries()) {
+    if (position.ownerId !== ownerId || position.accountId !== account.id || position.source !== 'debank') continue;
+    const key = rowKey(position);
+    if (key && (!rows.has(key) || !position.closed)) rows.set(key, index);
+  }
   const ids = new Set<string>();
   for (const detail of result.positions) {
-    // The same row of the same wallet keeps its position, and with it its history, from one sync to the next.
-    const id = stableUuid(`${ownerId}:${account.id}:${detail.source_id}`);
-    ids.add(id);
-    const index = state.positions.findIndex((position) => position.id === id);
     const value = new Decimal(detail.value_usd);
     const identified = detail.chain_id && (detail.contract_address || detail.native);
-    const position = newPosition({ id, ownerId, accountId: account.id, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position', assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset', quantity: detail.quantity, valuationMode: 'manual_total', manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id, protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at, observationId: observation.id, source: 'debank', stale, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool), version: index < 0 ? 1 : state.positions[index].version + 1, iconUrl: detail.icon_url, protocolIconUrl: detail.protocol_icon_url });
-    // A balance sync is not a successful price comparison. Preserve the last check for this stable row.
-    if (state.positions[index]?.priceMismatch) position.priceMismatch = true;
+    const position = newPosition({
+      id: crypto.randomUUID(), ownerId, accountId: account.id, name: identified || detail.protocol ? detail.name : 'Unidentified crypto position',
+      assetType: 'crypto', kind: identified && !detail.protocol ? 'standard' : 'defi', direction: value.isNegative() ? 'liability' : 'asset',
+      quantity: detail.quantity, valuationMode: 'manual_total', manualTotalValue: value.abs().toFixed(), chainId: detail.chain_id,
+      protocol: detail.protocol, pool: detail.pool ?? null, observedAt: observation.observedAt, priceObservedAt: result.source_updated_at,
+      observationId: observation.id, source: 'debank', stale, locked: Boolean(detail.protocol) && lockedByLabel(detail.pool),
+      iconUrl: detail.icon_url, protocolIconUrl: detail.protocol_icon_url, debankSourceId: detail.source_id, debankRoundingUsd: detail.rounding_error_usd
+    });
     if (identified) position.privateInstrument = newInstrument({ id: detail.source_id, assetType: 'crypto', name: detail.name, symbol: detail.symbol ?? '', provider: 'DeBank', providerId: detail.source_id, chainId: detail.chain_id, contractAddress: detail.contract_address, native: detail.native, iconUrl: detail.icon_url });
-    if (index < 0) state.positions.push(position); else state.positions[index] = position;
+    const key = rowKey(position)!;
+    const index = rows.get(key);
+    if (index === undefined) state.positions.push(position);
+    else {
+      const previous = state.positions[index];
+      position.id = previous.id;
+      position.version = previous.version + 1;
+      if (previous.priceMismatch) position.priceMismatch = true;
+      // A fresh balance updates the quantity and reference value, not a verified token's pricing mode.
+      if (previous.valuationMode === 'market' && previous.instrumentId && position.privateInstrument && position.quantity !== null) {
+        position.valuationMode = 'market';
+        position.sourceValueUsd = value.abs().toFixed();
+        position.manualTotalValue = null;
+        position.instrumentId = previous.instrumentId;
+        delete position.privateInstrument;
+      }
+      state.positions[index] = position;
+      rows.delete(key);
+    }
+    ids.add(position.id);
   }
   for (const position of state.positions) {
     if (position.accountId !== account.id || position.source !== 'debank' || ids.has(position.id)) continue;
@@ -316,12 +363,10 @@ export async function refreshDeBankWallet(account: Account, context: SyncContext
     .flatMap(position => { const instrument = walletInstrument(position, state.instruments); return instrument?.provider === 'defillama' ? [[instrument.id, instrument] as const] : []; })).values()];
   let prices: FetchedPrices = new Map();
   if (tokens.length && remaining > 3_000) {
-    try { prices = await fetchCryptoPrices(tokens, withBudget(transport, Math.min(15_000, remaining))); }
+    try { prices = await fetchCryptoPrices(verifiedTokens(tokens, errors), withBudget(transport, Math.min(15_000, remaining))); }
     catch (error) { errors.push(sourceProblem('crypto', error, 'crypto_unavailable')); }
   }
-  const priced = await storeWalletPrices(state, prices, { accountId: account.id, bump: false }, rpc);
-  for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', ...mismatch });
   // Rounding and folded dust are expected; only a breakdown that misses the total is worth reporting.
   if (result.reconciliation_warning) problem('details_incomplete');
-  return { observation };
+  return { observation, crypto: prices };
 }

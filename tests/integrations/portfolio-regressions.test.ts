@@ -37,6 +37,11 @@ it('preserves the price scale of a private stock in CSV', () => {
   const read = parsePositionCsv(positionsToCsv(before), state());
   expect(read.issues).toEqual([]);
   expect(amount(state([base], read.positions))).toBe('200');
+  expect(read.scaleWarnings).toEqual({});
+  const legacy = positionsToCsv(before).split('\r\n').map(line => line.split(',').slice(0, -5).join(',')).join('\n');
+  const preview = parsePositionCsv(legacy, state());
+  expect(preview.issues).toEqual([]);
+  expect(preview.scaleWarnings[preview.positions[0].id]).toContain('20000 USD');
 });
 
 it('refuses manual CSV rows for a synced DeBank wallet', () => {
@@ -69,6 +74,23 @@ it.each([true, false])('repairs a moved manual position in an old backup (old ac
   expect(amount(restored)).toEqual(amount(data));
   backup.accounts[0].observationId = wallet.observationId;
   expect(previewImport(backup).valid).toBe(false);
+});
+
+it('repairs a stale link after the new account switched to sync and closed its manual rows', () => {
+  const other = { ...wallet, id: id(), address: '0x' + '2'.repeat(40), source: 'debank' as const, observationId: null, totalValueUsd: null };
+  const data = state([wallet, other], [position({ accountId: other.id, observationId: wallet.observationId, closed: true })]);
+  data.observations.push(walletObservation);
+  const backup = JSON.parse(exportPortfolioJson(data, ownerId, now));
+  expect(previewImport(backup)).toMatchObject({ valid: true, repairedLinks: 1 });
+  backup.positions[0].closed = false;
+  expect(validateImport(backup).issues).toContainEqual(expect.objectContaining({ message: expect.stringContaining('DeBank') }));
+});
+
+it('binds manual observations to server records only', () => {
+  const saved = applyMutation(state([]), 'save_account', { account: { ...base, observationId: 'unknown' } }, ownerId, now).state;
+  expect(saved.accounts[0].observationId).toBeNull();
+  const next = applyMutation(saved, 'save_account', { account: { ...saved.accounts[0], observationId: id() } }, ownerId, now).state;
+  expect(next.accounts[0].observationId).toBeNull();
 });
 
 it('closed historical rows do not prevent disconnecting Binance', () => {
@@ -146,16 +168,18 @@ it('MCP reports availability after the lock expires', async () => {
   expect(await tools.find(t => t.name === 'get_portfolio')!.run({})).toMatchObject({ positions: [{ locked: false }] });
 });
 
-it('a new token cannot inherit prices from an unrelated contract with the same name', () => {
+it.each(['standard', 'defi'] as const)('a %s token cannot inherit prices from an unrelated contract or currency', kind => {
   const contract = (c: string) => '0x' + c.repeat(40);
   const token = (c: string, qty: string, value: string) => {
-    const p = position({ name: 'ABC', assetType: 'crypto', quantity: qty, valuationMode: 'manual_total', manualTotalValue: value,
+    const p = position({ name: 'ABC', assetType: 'crypto', quantity: qty, kind, protocol: kind === 'defi' ? 'Pool' : null, valuationMode: 'manual_total', manualTotalValue: value,
       chainId: '1', privateInstrument: newInstrument({ id: id(), assetType: 'crypto', name: 'ABC', symbol: 'ABC', chainId: '1', contractAddress: contract(c) }) });
     return evaluatePortfolio(state([base], [p]), now).items[0];
   };
   const past = token('1','100','100'), current = token('2','1','200');
   const trend = positionTrends([{ timestamp: '2026-12-05T12:00:00Z', items: [past] }], [current], 7, Date.parse(now));
   expect(trend.get(current.positionId!)?.change).toBeNull();
+  const previous = { ...current, currency: 'EUR', fxRate: '1.1', valueUsd: '220' };
+  expect(positionTrends([{ timestamp: '2026-12-05T12:00:00Z', items: [previous] }], [current], 7, Date.parse(now)).get(current.positionId!)?.change).toBeNull();
 });
 
 it('changing the currency of a position starts a new price series', () => {
@@ -181,7 +205,7 @@ it('stops an MCP deletion if another device adds a holding to that account', asy
       return live;
     }
   }, 'write', () => now);
-  const deletion = tools.find(t => t.name === 'delete_account')!.run({ id: base.id });
+  const deletion = tools.find(t => t.name === 'delete_account')!.run({ id: base.id, expectedVersion: 1 });
   await expect(deletion).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
   expect(live.state.positions).toHaveLength(1);
 });

@@ -137,22 +137,24 @@ test('group totals keep holdings hidden below $1', async ({ page }) => {
   await expect(heading).toHaveText(total);
 });
 
-test('a new wallet sync problem does not hide outstanding token price checks', async ({ page }) => {
+for (const afterPoll of [false, true]) test(`wallet sync problems and token price checks are visible ${afterPoll ? 'after an empty poll' : 'immediately'}`, async ({ page }, testInfo) => {
   await page.goto('/accounts');
-  await page.evaluate(() => {
+  await page.evaluate(afterPoll => {
     const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
     const accountId = saved.state.accounts[0].id;
-    saved.refresh = { status: 'partial', errors: [{ source: 'debank', accountId, code: 'details_incomplete' }],
+    const problem = { source: 'debank', accountId, code: 'details_incomplete' };
+    saved.refresh = { status: afterPoll ? 'success' : 'partial', errors: afterPoll ? [] : [problem],
       accountErrors: [{ source: 'crypto', accountId, code: 'market_price_mismatch', symbol: 'ETH' },
-        { source: 'crypto', accountId, code: 'price_mismatch', symbol: 'USDC' }] };
+        { source: 'crypto', accountId, code: 'price_mismatch', symbol: 'USDC' }, problem] };
     sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
-  });
+  }, afterPoll);
   await page.reload();
   await page.getByRole('button', { name: 'Wallet', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet' });
   await expect(card.locator('.status-badge')).toHaveText('Partial breakdown');
   await expect(card.getByText(/ETH.*market price is still used/)).toBeVisible();
   await expect(card.getByText(/USDC.*keeps its DeBank value/)).toBeVisible();
+  if (afterPoll) await page.screenshot({ path: testInfo.outputPath('wallet-checks.png') });
 });
 
 test('DeBank sync explains a cooldown, preserves its retry time after reload and acknowledges a click', async ({ page }) => {

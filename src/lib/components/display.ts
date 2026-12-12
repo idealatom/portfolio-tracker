@@ -154,12 +154,12 @@ export function unitPriceUsd(item: Pick<TrendItem, 'unitPrice' | 'quoteUnitFacto
 
 /** Older token snapshots may have only a chain and name. Never join two known instruments on this label. */
 function tokenLabel(item: TrendItem) {
-  return item.assetType === 'crypto' && item.chainId ? `token:${item.chainId}:${item.name.trim().toLowerCase()}` : null;
+  return item.assetType === 'crypto' && item.chainId ? `token:${item.chainId}:${item.currency}:${item.name.trim().toLowerCase()}` : null;
 }
 
 function assetKey(item: TrendItem) {
   if (item.assetType === 'cash') return `cash:${item.currency}`;
-  return item.instrumentKey ? `instrument:${item.instrumentKey}` : tokenLabel(item);
+  return item.instrumentKey ? `instrument:${item.assetType}:${item.currency}:${item.instrumentKey}` : tokenLabel(item);
 }
 
 /** Market price points per instrument as the server sends them, oldest first: [unix seconds, price]. */

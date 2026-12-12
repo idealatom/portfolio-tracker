@@ -31,7 +31,7 @@ const schemas: Record<string, Record<string, string>> = {
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', jurisdiction: '~text', websiteUrl: '~?url',
-    sourceValueUsd: '~decimal', priceMismatch: '~boolean', priceReminder: `~${PRICE_REMINDERS.join('|')}`
+    sourceValueUsd: '~decimal', debankSourceId: '~id', debankRoundingUsd: '~decimal', priceMismatch: '~boolean', priceReminder: `~${PRICE_REMINDERS.join('|')}`
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
@@ -154,14 +154,11 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   });
   issues.push(...validatePortfolio(data));
   const observations = new Map(data.observations.map((row) => [row.id, row]));
-  // Older saves carried a manual account total's observation along when moving a holding.
+  // A manual holding can retain its former account's observation, even after it closes.
   // Repair only the obsolete pointer on the cleaned copy. Never guess a replacement observation.
-  const detailed = new Set(data.accounts.filter(account => account.source === 'manual' && account.valuationMode === 'detailed').map(account => account.id));
   let repairedLinks = 0;
   for (const position of data.positions) {
-    if (position.source !== 'manual' || !detailed.has(position.accountId) || !isUuid(position.observationId)) continue;
-    const old = observations.get(position.observationId);
-    if (old && (old.accountId === position.accountId || old.source !== 'manual' || old.positionId !== null || old.parserVersion !== 'manual-v1')) continue;
+    if (position.source !== 'manual' || !isUuid(position.observationId) || observations.get(position.observationId)?.accountId === position.accountId) continue;
     position.observationId = null;
     repairedLinks++;
   }
@@ -311,10 +308,11 @@ export function positionsToCsv(data: PortfolioData): string {
   }).join(',')).join('\r\n');
 }
 
-export function parsePositionCsv(text: string, data: PortfolioData, timezone?: string): { positions: Position[]; issues: ValidationIssue[]; duplicates: string[] } {
+export function parsePositionCsv(text: string, data: PortfolioData, timezone?: string): { positions: Position[]; issues: ValidationIssue[]; duplicates: string[]; scaleWarnings: Record<string, string> } {
   const issues: ValidationIssue[] = [];
   const positions: Position[] = [];
   const duplicates: string[] = [];
+  const scaleWarnings: Record<string, string> = {};
   const rows: string[][] = [];
   let row: string[] = [], cell = '', quoted = false, endedQuote = false;
   const input = text.replace(/^\uFEFF/, '');
@@ -342,11 +340,11 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
   for (const field of csvColumns) if (!optionalCsvColumns.includes(field) && !columns.includes(field)) issues.push({ path: 'header', message: `Missing column: ${field}.` });
   for (const field of columns) if (!csvColumns.includes(field)) issues.push({ path: 'header', message: `Unknown column: ${field}.` });
   if (new Set(columns).size !== columns.length) issues.push({ path: 'header', message: 'Duplicate CSV columns.' });
-  if (issues.length) return { positions, issues, duplicates };
+  if (issues.length) return { positions, issues, duplicates, scaleWarnings };
   let formatter: Intl.DateTimeFormat | undefined;
   if (timezone) {
     try { formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); }
-    catch { return { positions, issues: [{ path: 'timezone', message: 'Invalid timezone.' }], duplicates }; }
+    catch { return { positions, issues: [{ path: 'timezone', message: 'Invalid timezone.' }], duplicates, scaleWarnings }; }
   }
   rows.forEach((values, index) => {
     const path = `rows.${index + 2}`;
@@ -410,8 +408,12 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     });
     issues.push(...validatePosition(position, data.instruments).map((issue) => ({ ...issue, path: `${path}.${issue.path}` })));
     if (issues.length !== start) return;
+    if (privateInstrument && ['equity', 'fund'].includes(item.asset_type) && !item.quote_unit_factor && position.valuationMode === 'manual_price') {
+      const total = new Decimal(item.quantity).times(item.unit_price).toFixed();
+      scaleWarnings[position.id] = `Price scale missing. At ×1, ${position.name} totals ${total} ${item.currency}. Check the unit before selecting this row or add quote_unit_factor to the CSV.`;
+    }
     if ([...data.positions, ...positions].some((existing) => !existing.closed && existing.accountId === position.accountId && existing.instrumentId === position.instrumentId && existing.assetType === position.assetType && existing.currency === position.currency && existing.direction === position.direction && existing.protocol === position.protocol && existing.chainId === position.chainId && existing.privateInstrument?.contractAddress?.toLowerCase() === position.privateInstrument?.contractAddress?.toLowerCase())) duplicates.push(position.id);
     positions.push(position);
   });
-  return { positions, issues, duplicates };
+  return { positions, issues, duplicates, scaleWarnings };
 }

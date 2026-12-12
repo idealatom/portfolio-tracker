@@ -101,6 +101,9 @@ export interface Position {
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
   /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
   sourceValueUsd?: DecimalString;
+  /** Source row and rounding precision survive promotion to market prices and JSON restore. */
+  debankSourceId?: string;
+  debankRoundingUsd?: DecimalString;
   /** Cleared only by a successful comparison for this DeBank holding. */
   priceMismatch?: boolean;
 }

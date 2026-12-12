@@ -345,7 +345,7 @@ describe('bounded portfolio export', () => {
     expect(csv).toContain('account_name');
     const preview = await call({ action: 'preview_csv', csv });
     expect(preview.status).toBe(200);
-    expect(await preview.json()).toEqual({ preview: { positions: [], issues: [], duplicates: [] } });
+    expect(await preview.json()).toEqual({ preview: { positions: [], issues: [], duplicates: [], scaleWarnings: {} } });
     expect(writes).toHaveLength(0);
   });
 
