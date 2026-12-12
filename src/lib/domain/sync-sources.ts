@@ -20,7 +20,7 @@ export const SYNC_SOURCES = {
   debank: { kind: 'evm', provider: 'DeBank', reads: 'Reads the public DeBank portfolio of this address.' },
   bitcoin: { kind: 'bitcoin', provider: 'Bitcoin', reads: 'Scans the key’s receive and change addresses for confirmed BTC through a public explorer, which sees those addresses.' },
   binance: { kind: 'exchange', provider: 'Binance', reads: 'Reads Spot, Funding and Simple Earn balances with a read-only API key.' },
-  romanson: { kind: 'a2dao', provider: 'Romanson', reads: 'Reads your active A2DAO / OwnIt positions and their USD values from Romanson Invest.' }
+  ownit: { kind: 'a2dao', provider: 'OwnIt', reads: 'Reads open investments, quotes and the available USD balance directly from OwnIt.' }
 } as const satisfies Record<SyncSource, SyncSourceInfo>;
 
 export const SYNC_SOURCE_IDS = Object.keys(SYNC_SOURCES) as SyncSource[];

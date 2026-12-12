@@ -13,7 +13,7 @@
   import WebsiteIconField from './WebsiteIconField.svelte';
   import DecimalInput from './DecimalInput.svelte';
   import CopyButton from './CopyButton.svelte';
-  type Credentials = { binanceCredentials?: { apiKey: string; secret: string }; romansonCredentials?: { login: string; password: string } };
+  type Credentials = { binanceCredentials?: { apiKey: string; secret: string }; ownitCredentials?: { requestId: string; link: string } };
   let { account, initialKind = 'bank', data, ownerId, busy, offline = false, onsave, oncancel, dirty = $bindable(false) }: { account?: Account; initialKind?: Account['kind']; data: PortfolioData; ownerId: string; busy: boolean; offline?: boolean; onsave: (account: Account, credentials: Credentials) => Promise<void>; oncancel: () => void; dirty?: boolean } = $props();
   const initial = untrack(() => ({ account, ownerId, kind: initialKind }));
   let draft = $state<Account>(initial.account ? { ...initial.account } : { id: crypto.randomUUID(), ownerId: initial.ownerId, name: '', kind: initial.kind, address: null, valuationMode: 'detailed', source: 'manual', totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: false, archived: false, version: 0 });
@@ -31,25 +31,36 @@
   });
   let apiKey = $state('');
   let apiSecret = $state('');
-  let login = $state(initial.account?.romansonLogin ?? '');
-  let password = $state('');
-  let romansonConnected = $derived(!!account?.romansonLogin && account.source === 'romanson');
+  let email = $state('');
+  let link = $state('');
+  let requestId = $state('');
+  let sending = $state(false);
+  let emailInput = $state<HTMLInputElement>();
+  let ownitConnected = $derived(!!account?.ownitId && account.source === 'ownit');
+  async function sendLink() {
+    if (!emailInput?.reportValidity() || !email.trim() || sending) return;
+    sending = true;
+    requestId = link = '';
+    try { requestId = await portfolio.sendOwnItLink(draft.id, email.trim()); }
+    catch (cause) { toasts.error(cause instanceof Error ? cause.message : 'Try again.', { title: 'Could not send link' }); }
+    finally { sending = false; }
+  }
   function chooseKind(value: string) {
     if (value === draft.kind) return;
-    const source = value === 'bitcoin' ? 'bitcoin' : value === 'a2dao' && !portfolio.demo ? 'romanson' : 'manual';
+    const source = value === 'bitcoin' ? 'bitcoin' : value === 'a2dao' && !portfolio.demo ? 'ownit' : 'manual';
     Object.assign(draft, { kind: value as Account['kind'], address: null, source, valuationMode: 'detailed', totalValueUsd: null });
-    apiKey = apiSecret = login = password = '';
+    apiKey = apiSecret = email = requestId = link = '';
   }
   let sync = $derived(syncSourceFor(draft.kind));
-  let syncOffered = $derived(!((sync === 'binance' || sync === 'romanson') && portfolio.demo));
+  let syncOffered = $derived(!((sync === 'binance' || sync === 'ownit') && portfolio.demo));
   /** Every account with a sync chooses its balance source the same way: by hand, or from that sync. */
   function chooseSource(value: string) {
     draft.source = value as Account['source'];
     // A sync values the account by what it finds.
     if (value !== 'manual') Object.assign(draft, { valuationMode: 'detailed', totalValueUsd: null });
     else {
-      apiKey = apiSecret = password = '';
-      delete draft.romansonLogin;
+      apiKey = apiSecret = email = requestId = link = '';
+      delete draft.ownitId;
     }
   }
   /** A metered renderer syncs a limited number of DeBank wallets; a new one past the limit stays manual. */
@@ -61,11 +72,11 @@
   const fixedKey = (what: string) => `The ${what} can’t be changed: the wallet’s balances and history belong to it. To track another one, add a new account and archive this one.`;
   let checkedOn = $state(localDay(initial.account?.totalObservedAt));
   const namePlaceholders: Record<Account['kind'], string> = { bank: 'e.g. Wio Bank', broker: 'e.g. Interactive Brokers', exchange: 'e.g. Binance', evm: 'e.g. Main wallet', bitcoin: 'e.g. Bitcoin savings', a2dao: 'e.g. OwnIt IPOs', other: 'e.g. AngelList' };
-  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret, login, password]));
+  const initialFields = untrack(() => JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret, email, link]));
   // A new account counts as a draft once something is typed into it; picking its type alone is not worth asking about.
   $effect(() => {
-    dirty = initial.account ? JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret, login, password]) !== initialFields
-      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || login || password || draft.jurisdiction || draft.websiteUrl || draft.totalValueUsd);
+    dirty = initial.account ? JSON.stringify([draft, checkedOn, bitcoinXpub, bitcoinScanMode, apiKey, apiSecret, email, link]) !== initialFields
+      : !!(draft.name.trim() || draft.address || bitcoinXpub.trim() || apiKey || apiSecret || email || link || draft.jurisdiction || draft.websiteUrl || draft.totalValueUsd);
   });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
@@ -90,6 +101,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (draft.source === 'ownit' && (!ownitConnected || email) && !requestId) { await sendLink(); return; }
     const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
     if (next.kind === 'bitcoin' && !initial.account) {
       next.bitcoinXpub = bitcoinXpub.trim();
@@ -100,9 +112,13 @@
     if (issues.length) { saveError(issues.map((issue) => issue.message).join(' ')); return; }
     const credentials = {
       binanceCredentials: next.source === 'binance' && (apiKey || apiSecret) ? { apiKey: apiKey.trim(), secret: apiSecret.trim() } : undefined,
-      romansonCredentials: next.source === 'romanson' && (!romansonConnected || password) ? { login: login.trim(), password } : undefined
+      ownitCredentials: next.source === 'ownit' && requestId ? { requestId, link: link.trim() } : undefined
     };
-    try { await onsave(next, credentials); } catch (cause) { saveError(cause instanceof Error ? cause.message : 'Try again.'); }
+    try { await onsave(next, credentials); }
+    catch (cause) {
+      if (credentials.ownitCredentials) requestId = link = '';
+      saveError(cause instanceof Error ? cause.message : 'Try again.');
+    }
   }
 </script>
 
@@ -116,7 +132,7 @@
 {/snippet}
 
 <form onsubmit={submit} oninvalidcapture={englishValidation} oninput={englishValidation} class="form-stack">
-  {@render choice('account-kind', 'Account type', Object.entries(accountLabels), draft.kind, chooseKind, !!account)}
+  {@render choice('account-kind', 'Account type', Object.entries(accountLabels), draft.kind, chooseKind, !!account || sending)}
   <label>Account name<input bind:value={draft.name} maxlength="120" required placeholder={namePlaceholders[draft.kind]} autocomplete="off" /></label>
   {#if matchingNames.length}
     <p class="notice warning" role="status">Possible duplicate: {matchingNames.map(item => `“${item.name}”${item.archived ? ' (archived)' : ''}`).join(', ')}. You can keep separate accounts with the same name.</p>
@@ -154,21 +170,33 @@
     {/if}
   {/if}
   {#if sync}
-    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [sync, `${SYNC_SOURCES[sync].provider} sync`, !syncOffered]], draft.source, chooseSource)}
+    {@render choice('account-source', 'Balance source', [['manual', 'Manual'], [sync, `${SYNC_SOURCES[sync].provider} sync`, !syncOffered]], draft.source, chooseSource, sending)}
     {#if !syncOffered}
       <small class="source-note">{sync === 'binance'
         ? 'Binance sync connects on your own server, where you enter a read-only API key. The demo keeps exchanges manual.'
-        : 'Romanson sync is available on your own server.'}</small>
+        : 'OwnIt sync is available on your own server.'}</small>
     {/if}
     {#if draft.source === 'binance' && !portfolio.demo}
       <label>Binance API key<input type="password" bind:value={apiKey} required={account?.source !== 'binance' || !!apiSecret} maxlength="256" autocomplete="new-password" /></label>
       <label>Binance API secret<input type="password" bind:value={apiSecret} required={account?.source !== 'binance' || !!apiKey} maxlength="256" autocomplete="new-password" /></label>
     {/if}
-    {#if draft.source === 'romanson' && !portfolio.demo}
-      <label>Romanson login<input bind:value={login} required readonly={romansonConnected} maxlength="128" autocomplete="off" spellcheck="false" /></label>
-      <label>Romanson password<input type="password" bind:value={password} required={!romansonConnected} maxlength="256" autocomplete="new-password" />
-        {#if romansonConnected}<small>Enter the password again to reconnect.</small>{/if}
-      </label>
+    {#if draft.source === 'ownit' && !portfolio.demo}
+      <div class="ownit-signin">
+        <label>OwnIt email
+          <input type="email" bind:this={emailInput} bind:value={email} required={!ownitConnected} readonly={!!requestId || sending}
+            placeholder="you@example.com" maxlength="254" autocomplete="email" spellcheck="false" />
+        </label>
+        {#if requestId}
+          <label>Magic link
+            <input type="password" required bind:value={link} placeholder="Paste the link from your email" autocomplete="off" spellcheck="false" maxlength="4096" />
+            <small role="status">Email sent. Copy the sign-in link without opening it, then paste it here.</small>
+          </label>
+          <button class="button secondary" type="button" disabled={busy} onclick={() => requestId = link = ''}>Change email or resend</button>
+        {:else}
+          <button class="button secondary" type="button" disabled={sending || busy || offline || !email.trim()} onclick={sendLink}>{sending ? 'Sending…' : 'Send magic link'}</button>
+          <small>{ownitConnected ? 'Use the same OwnIt account to reconnect. Leave blank to keep the current connection.' : 'Your server stores an encrypted OwnIt session. Reconnect here when it expires.'}</small>
+        {/if}
+      </div>
     {/if}
     {#if draft.source !== 'manual'}
       <small class="source-note" class:form-error={noDeBankSlot}>{noDeBankSlot ? 'All DeBank sync slots on this server are in use. Add this wallet as Manual, or switch another wallet to Manual first.'
@@ -189,10 +217,13 @@
     <div class="notice warning"><strong>{sourceChange ? 'Confirm balance source change' : 'Confirm valuation change'}</strong>{#if sourceChange}<p>{sourceChange}</p>{/if}<p>Portfolio before: {estimateMoney(current.valueUsd, current)}<br />Portfolio after: {estimateMoney(proposed?.valueUsd ?? null, proposed ?? undefined)}</p><label class="check-label"><input type="checkbox" bind:checked={confirmed} />I understand that this changes which values are included.</label></div>
   {/if}
   {#if offline}<p class="notice warning" role="status">You’re offline. Reconnect before saving.</p>{/if}
-  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || offline || !!matchingAddress || noDeBankSlot || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
+  <div class="form-actions"><button type="button" class="button secondary" onclick={oncancel}>Cancel</button><button class="button primary" disabled={busy || sending || (draft.source === 'ownit' && (!ownitConnected || !!email) && !(requestId && link.trim())) || offline || !!matchingAddress || noDeBankSlot || (changingMode && !confirmed)}>{busy ? 'Saving…' : account ? 'Save account' : 'Add account'}</button></div>
 </form>
 
 <style>
+  .ownit-signin { display: grid; gap: 12px; padding: 16px; background: var(--surface-subtle); border: 1px solid var(--control-line); border-radius: var(--radius); }
+  .ownit-signin .button { justify-self: start; }
+  .ownit-signin small { color: var(--muted); font-size: 12px; line-height: 1.45; }
   /* Laid out like the form's labelled fields, with the value shown rather than editable. */
   .fixed-field { display: grid; gap: 7px; }
   .fixed-field > span { color: var(--label); font-size: 13px; font-weight: 550; }

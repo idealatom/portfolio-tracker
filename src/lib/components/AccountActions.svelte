@@ -22,9 +22,9 @@
 
 <div class="account-actions">
   <div class="buttons">
-    {#if row.syncs}<button class="button secondary small" disabled={syncBlocked} onclick={() => onsync(account)}><ActionIcon name="sync" />{syncLabel}</button>
+    {#if row.syncs && !row.connectLabel}<button class="button secondary small" disabled={syncBlocked} onclick={() => onsync(account)}><ActionIcon name="sync" />{syncLabel}</button>
     {:else if confirmable}<button class="button secondary small" disabled={busy} onclick={confirm}><ActionIcon name="confirm" />Confirm value manually</button>{/if}
-    <button class="button secondary small" onclick={() => onedit(account)}><ActionIcon name="edit" />Edit</button>
+    <button class="button secondary small" onclick={() => onedit(account)}><ActionIcon name="edit" />{row.connectLabel ?? 'Edit'}</button>
     <span class="divider" aria-hidden="true"></span>
     <button class="icon-button"disabled={busy} aria-label={account.archived ? 'Restore' : 'Archive'} {@attach hint(account.archived ? 'Restore to the portfolio' : 'Archive: take out of the portfolio, keep the history')} onclick={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} size={18} /></button>
     <button class="icon-button danger" aria-label="Delete" {@attach hint('Delete for good')} onclick={() => ondelete(account)}><ActionIcon name="delete" size={18} /></button>
@@ -33,9 +33,9 @@
     <DropdownMenu.Trigger class="icon-button account-menu" aria-label="Account actions" {@attach hint('Actions')}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg></DropdownMenu.Trigger>
     <!-- No portal: the open modal dialog makes the rest of the page inert, so the menu stays inside it. -->
     <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
-      {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={syncBlocked} onSelect={() => onsync(account)}><ActionIcon name="sync" />{syncLabel}</DropdownMenu.Item>
+      {#if row.syncs && !row.connectLabel}<DropdownMenu.Item class="row-menu-item" disabled={syncBlocked} onSelect={() => onsync(account)}><ActionIcon name="sync" />{syncLabel}</DropdownMenu.Item>
       {:else if confirmable}<DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={confirm}><ActionIcon name="confirm" />Confirm value manually</DropdownMenu.Item>{/if}
-      <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />Edit</DropdownMenu.Item>
+      <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />{row.connectLabel ?? 'Edit'}</DropdownMenu.Item>
       <DropdownMenu.Separator class="row-menu-separator" />
       <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
       <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>

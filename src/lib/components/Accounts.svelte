@@ -99,7 +99,7 @@
     const next = `${window.location.pathname}${query ? `?${query}` : ''}`;
     if (next !== `${window.location.pathname}${window.location.search}`) replaceState(next, page.state);
   });
-  const sourceLabel = (account: Account) => account.source === 'debank' ? ' · DeBank' : account.source === 'binance' ? ' · Binance' : account.source === 'romanson' ? ' · Romanson' : '';
+  const sourceLabel = (account: Account) => account.source === 'debank' ? ' · DeBank' : account.source === 'binance' ? ' · Binance' : '';
   /** A click anywhere on a row opens the account, except on its own controls. */
   function openRow(event: MouseEvent, account: Account) {
     if (!(event.target as HTMLElement).closest('button, a')) onselect(account);
@@ -128,8 +128,8 @@
     <DropdownMenu.Portal>
       <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
-        <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />Edit</DropdownMenu.Item>
-        {#if row.syncs}<DropdownMenu.Item class="row-menu-item" disabled={busy || syncing !== null || row.withoutSlot} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
+        <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />{row.connectLabel ?? 'Edit'}</DropdownMenu.Item>
+        {#if row.syncs && !row.connectLabel}<DropdownMenu.Item class="row-menu-item" disabled={busy || syncing !== null || row.withoutSlot} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
         <DropdownMenu.Separator class="row-menu-separator" />
         <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>

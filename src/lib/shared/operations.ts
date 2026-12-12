@@ -73,9 +73,9 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         Object.assign(account, { binanceUid: connected?.binanceUid, totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
           observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
       }
-      if (account.source === 'romanson') {
-        const connected = previous?.source === 'romanson' ? previous : undefined;
-        Object.assign(account, { romansonLogin: connected?.romansonLogin, valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
+      if (account.source === 'ownit') {
+        const connected = previous?.source === 'ownit' ? previous : undefined;
+        Object.assign(account, { ownitId: connected?.ownitId, valuationMode: 'detailed', totalValueUsd: null, totalObservedAt: connected?.totalObservedAt ?? null,
           observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
       }
       const gainsSync = canSyncWallet(account) && !(previous && canSyncWallet(previous));

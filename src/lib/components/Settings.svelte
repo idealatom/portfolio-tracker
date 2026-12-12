@@ -36,7 +36,7 @@
   let renderer = $derived(portfolio.systemStatus?.renderer as { name: 'chrome' | 'cloudflare'; dailyLimitSeconds: number | null } | null | undefined);
   let quotes = $derived(portfolio.data?.quotes ?? []);
   let quoteProviders = $derived(new Set(quotes.filter(quote => quote.kind !== 'fx').map(quote => portfolio.data?.instruments.find(instrument => instrument.id === quote.instrumentId)?.provider)));
-  let stockQuotes = $derived(quoteProviders.has('yahoo'));
+  let stockSources = $derived([quoteProviders.has('yahoo') && 'Yahoo Finance', quoteProviders.has('ownit') && 'OwnIt'].filter(Boolean).join(' · '));
   let cryptoQuotes = $derived(quoteProviders.has('defillama'));
   let debankWallets = $derived(portfolio.data?.accounts.filter(account => account.source === 'debank' && !account.archived) ?? []);
   let syncEnabled = $derived(debankWallets.filter(canSyncWallet).length);
@@ -44,7 +44,7 @@
   let walletSyncStatus = $derived([syncEnabled ? `${syncEnabled} syncing` : '', syncManual ? `${syncManual} kept by hand` : ''].filter(Boolean).join(' · ') || 'Not used');
   let sources = $derived([
     { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh' },
-    { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly · Yahoo Finance' : 'Manual prices' },
+    { name: 'Stock prices', ready: !!stockSources, status: stockSources ? `Hourly · ${stockSources}` : 'Manual prices' },
     { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly · DefiLlama' : 'Not used' },
     { name: 'DeBank wallets', ready: syncEnabled > 0, status: walletSyncStatus }
   ]);

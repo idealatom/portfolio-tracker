@@ -2,7 +2,7 @@ import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { CURRENCY_FORMATS, Decimal, NUMBER_FORMATS } from './decimal.ts';
-import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
+import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isOwnItListing, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
 import { newInstrument, newPosition } from './records.ts';
 import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
@@ -16,7 +16,7 @@ const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', romansonLogin: '~id',
+    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', ownitId: '~id',
     detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', jurisdiction: '~text', websiteUrl: '~?url'
   },
   instruments: {
@@ -31,14 +31,14 @@ const schemas: Record<string, Record<string, string>> = {
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', jurisdiction: '~text', websiteUrl: '~?url',
-    sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
+    ownitCostUsd: '~decimal', ownitFixedFeeUsd: '~decimal', sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
     source: 'id', observedAt: 'date', fetchedAt: 'date', dataDate: '?day', stale: 'boolean'
   },
   observations: {
-    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: balanceSources, observedAt: 'date',
+    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: balanceSources + '|romanson', observedAt: 'date',
     fetchedAt: 'date', sourceAge: '?text', parserVersion: 'id', totalValueUsd: '?signed', detailComplete: 'boolean',
     bitcoinFormats: '~bitcoinFormats', ...precisionFields
   },
@@ -73,7 +73,8 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
   const source = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const [field, descriptor] of Object.entries(schemas[schema])) {
-    const current = source[field];
+    // Before the switch, these accounts and positions used Romanson. Keep observations as recorded.
+    const current = field === 'source' && (schema === 'accounts' || schema === 'positions') && source[field] === 'romanson' ? 'ownit' : source[field];
     if (descriptor.startsWith('~') && current === undefined) continue;
     const rule = descriptor.replace(/^~/, '');
     result[field] = current;
@@ -99,6 +100,7 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     }
     if (!valid) issues.push({ path: `${path}.${field}`, message: `Invalid ${field}.` });
   }
+  if (schema === 'accounts' && source.source === 'romanson') result.stale = true;
   if (schema === 'positions') {
     if (source.privateInstrument !== undefined) result.privateInstrument = cleanRecord(source.privateInstrument, 'instruments', `${path}.privateInstrument`, issues);
     if (source.breakdown !== undefined) result.breakdown = cleanRecord(source.breakdown, 'breakdown', `${path}.breakdown`, issues);
@@ -150,6 +152,7 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
     });
   }
   data.instruments.forEach((row, index) => {
+    if (row.provider === 'ownit' && !isOwnItListing(row)) issues.push({ path: `instruments.${index}`, message: 'Invalid OwnIt listing.' });
     if (row.provider === 'yahoo' && !isYahooListing(row)) issues.push({ path: `instruments.${index}`, message: 'The Yahoo listing must identify the same stock or fund ticker.' });
   });
   issues.push(...validatePortfolio(data));
@@ -343,7 +346,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const item = Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]]));
     const account = data.accounts.filter((candidate) => candidate.name === item.account_name && candidate.kind === item.account_kind && !candidate.archived);
     if (account.length !== 1) { issues.push({ path, message: 'Choose one existing, active account by name and kind.' }); return; }
-    if (account[0].source === 'bitcoin' || account[0].source === 'binance' || account[0].source === 'romanson') {
+    if (account[0].source === 'bitcoin' || account[0].source === 'binance' || account[0].source === 'ownit') {
       issues.push({ path, message: 'This account’s balances are updated by sync.' }); return;
     }
     let observedAt = item.observed_at;

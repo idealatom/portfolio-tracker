@@ -169,7 +169,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
 
 function describeAccount(account: Account, data: PortfolioData, value: ValuationGroup | undefined) {
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
-  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'romanson') && value?.missingCount;
+  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'ownit') && value?.missingCount;
   return compact({
     id: account.id, name: account.name, kind: account.kind, jurisdiction: account.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
@@ -219,7 +219,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (!next.accountId) fail('accountId is required to create a position.');
   const account = data.accounts.find(row => row.id === next.accountId && !row.archived);
   if (!account) fail('Choose an active account from get_portfolio.', 'INVALID_ACCOUNT', 422);
-  if (account!.source === 'binance' || account!.source === 'bitcoin' || account!.source === 'romanson') fail('This account’s positions come from balance sync.');
+  if (account!.source === 'binance' || account!.source === 'bitcoin' || account!.source === 'ownit') fail('This account’s positions come from balance sync.');
   if (account!.source !== 'manual') fail('This account is synced from DeBank. To add or edit its positions, first switch it to manual with save_account and sync: "manual".');
   next.ownerId = account!.ownerId;
 
@@ -396,7 +396,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const sync = choice(args, 'sync', ['manual', ...SYNC_SOURCE_IDS] as const);
   if (sync && sync !== 'manual' && SYNC_SOURCES[sync].kind !== next.kind) fail(`${SYNC_SOURCES[sync].provider} sync keeps ${SYNC_SOURCES[sync].kind} accounts only.`);
   if (sync === 'binance' && next.source !== 'binance') fail('Turn Binance sync on in the app, where it takes the read-only API key.');
-  if (sync === 'romanson' && next.source !== 'romanson') fail('Turn Romanson sync on in the app, where it takes the Romanson login and password.');
+  if (sync === 'ownit' && next.source !== 'ownit') fail('Turn OwnIt sync on in the app, where you sign in by email.');
   if (sync) next.source = sync;
   if (next.kind === 'bitcoin') {
     if (!existing && !bitcoinXpub) fail('A Bitcoin wallet needs a mainnet account public key.');
@@ -546,7 +546,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized" for self-custody; null clears it. Unset, EVM and Bitcoin wallets count as decentralized and other accounts as unspecified.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
-        sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and Romanson sync are configured in the web app.' },
+        sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and OwnIt sync are configured in the web app.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }
       } },

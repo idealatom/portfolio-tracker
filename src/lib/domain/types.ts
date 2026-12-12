@@ -8,7 +8,7 @@ export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] 
 export const PRICE_REMINDERS = ['weekly', 'monthly', 'quarterly', 'yearly', 'never'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
-export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'romanson'] as const;
+export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'ownit'] as const;
 type BalanceSource = typeof BALANCE_SOURCES[number];
 export type AssetType = typeof ASSET_TYPES[number];
 export type AssetClass = typeof ASSET_CLASSES[number];
@@ -29,7 +29,7 @@ export interface Account {
   bitcoinXpub?: string;
   bitcoinScanMode?: BitcoinScanMode;
   binanceUid?: string;
-  romansonLogin?: string;
+  ownitId?: string;
   valuationMode: 'detailed' | 'account_total';
   source: BalanceSource;
   totalValueUsd: DecimalString | null;
@@ -99,6 +99,9 @@ export interface Position {
   closed: boolean;
   version: number;
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
+  /** OwnIt reports the actual basis separately from shares after its allocation fee. */
+  ownitCostUsd?: DecimalString;
+  ownitFixedFeeUsd?: DecimalString;
   /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
   sourceValueUsd?: DecimalString;
 }
@@ -122,7 +125,7 @@ export interface Observation {
   ownerId: string;
   accountId: string;
   positionId: string | null;
-  source: BalanceSource;
+  source: BalanceSource | 'romanson';
   observedAt: string;
   fetchedAt: string;
   sourceAge: string | null;

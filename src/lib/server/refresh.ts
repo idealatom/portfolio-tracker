@@ -1,5 +1,5 @@
 import { currencies } from '../catalog.ts';
-import { createSnapshot, Decimal, isSynced, isYahooListing, walletsOutsideSyncLimit, type SyncSource } from '../domain/index.ts';
+import { createSnapshot, Decimal, isSynced, isOwnItListing, isYahooListing, walletsOutsideSyncLimit, type SyncSource } from '../domain/index.ts';
 import type { Account, Observation } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage, type RefreshProblem } from '../shared/refresh-errors.ts';
@@ -10,7 +10,7 @@ import { refreshDeBankWallet } from './debank.ts';
 import { sourceProblem, withBudget } from './http.ts';
 import { fetchCryptoHistory, fetchCryptoPrices, fetchFx } from './prices.ts';
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
-import { refreshRomansonAccount } from './romanson.ts';
+import { fetchOwnItQuote, refreshOwnItAccount } from './ownit.ts';
 import type { ServerConfig, StoredPortfolio, SyncContext, SyncOutcome } from './types.ts';
 import { storeWalletPrices, walletPriceCandidates, type FetchedPrices } from './wallets.ts';
 
@@ -19,7 +19,7 @@ const INVOCATION_BUDGET_MS = 62_000;
 
 /** How each sync reads its service; every source in the registry has one. Manual accounts are confirmed by hand. */
 const syncers: Record<SyncSource, (account: Account, context: SyncContext) => Promise<SyncOutcome>> = {
-  binance: refreshBinanceAccount, bitcoin: refreshBitcoinWallet, debank: refreshDeBankWallet, romanson: refreshRomansonAccount
+  binance: refreshBinanceAccount, bitcoin: refreshBitcoinWallet, debank: refreshDeBankWallet, ownit: refreshOwnItAccount
 };
 
 /** Loads about a month of price history for newly held tokens and tickers, so their change column starts complete. */
@@ -88,7 +88,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
     const hourStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     const quoteDue = (id: string) => trigger === 'manual' ? Date.now() - (fetchedAt.get(id) ?? 0) >= 60_000 : (fetchedAt.get(id) ?? 0) < hourStart;
     // Every held ticker in one run, oldest first; only the request budget below limits it.
-    const stocks = options.accountId || browserTurn ? [] : initial.instruments.filter(instrument => held.has(instrument.id) && isYahooListing(instrument) && quoteDue(instrument.id))
+    const stocks = options.accountId || browserTurn ? [] : initial.instruments.filter(instrument => held.has(instrument.id) && (isYahooListing(instrument) || isOwnItListing(instrument)) && quoteDue(instrument.id))
       .sort((left, right) => (fetchedAt.get(left.id) ?? 0) - (fetchedAt.get(right.id) ?? 0));
     // Held DefiLlama tokens and DeBank-valued wallet tokens that may now have a market price, in one hourly request.
     const cryptoHeld = options.accountId || browserTurn ? [] : [...new Map([...initial.instruments.filter(instrument => held.has(instrument.id) && instrument.provider === 'defillama'),
@@ -115,7 +115,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       for (let offset = 0; offset < stocks.length && !stockTransport.signal.aborted; offset += 4) {
         await Promise.all(stocks.slice(offset, offset + 4).map(async instrument => {
           try {
-            const fetched = await fetchStock(instrument.providerId!, stockTransport);
+            const fetched = instrument.provider === 'ownit' ? await fetchOwnItQuote(instrument, stockTransport)
+              : await fetchStock(instrument.providerId!, stockTransport);
             // Older restores assigned a UUID to the listing. Keep its references and check the provider's identity
             // against the held metadata at that ID before storing the provider's instrument and price.
             fetched.instrument.id = fetched.quote.id = fetched.quote.instrumentId = instrument.id;
@@ -124,7 +125,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
             await rpc('store_quotes', { p_quotes: [result.quote], p_instruments: [result.instrument] });
             changed = true;
           } catch (error) {
-            errors.push(sourceProblem('equity', error, 'stock_unavailable', { symbol: instrument.symbol }));
+            errors.push(instrument.provider === 'ownit' ? sourceProblem('ownit', error, 'ownit_unavailable', { symbol: instrument.symbol })
+              : sourceProblem('equity', error, 'stock_unavailable', { symbol: instrument.symbol }));
           }
         }));
       }
@@ -153,7 +155,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
         deferred = true;
         nextAvailableAt = outcome.deferred.nextAvailableAt;
         // Keep the deferred wallet queued unless that would block a sync that does not need its browser slot.
-        if (!options.accountId && outcome.deferred.keepTurn && !accounts.some(row => row.source === 'binance' || row.source === 'romanson')) cursor = walletIndex * 2;
+        if (!options.accountId && outcome.deferred.keepTurn && !accounts.some(row => row.source === 'binance' || row.source === 'ownit')) cursor = walletIndex * 2;
       }
     }
     if (changed || options.dailyDue) {

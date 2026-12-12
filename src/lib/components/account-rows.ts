@@ -2,7 +2,7 @@ import { accountsWithSameName, checksumAddress, isSynced, SYNC_SOURCES, Decimal,
 import type { Account, Observation, PortfolioData, PortfolioValuation, Position, ValuationGroup, ValuedItem } from '#lib/domain/types.ts';
 import { refreshProblemMessage, type RefreshProblem } from '#lib/shared/refresh-errors.ts';
 
-export type RefreshState = { status: string; errors?: RefreshProblem[]; accountErrors?: RefreshProblem[]; nextAvailableAt?: string } | null;
+export type RefreshState = { status: string; startedAt?: string; errors?: RefreshProblem[]; accountErrors?: RefreshProblem[]; nextAvailableAt?: string } | null;
 export type Tone = 'ok' | 'neutral' | 'warning';
 
 /** Everything the accounts list and an account's card show about one account, worked out once so both say the same. */
@@ -19,6 +19,7 @@ export interface AccountRow {
   updated: string | undefined;
   /** Whether a source checks this account's balances on its own. */
   syncs: boolean;
+  connectLabel: string | null;
   provider: string | null;
   /** A DeBank wallet beyond the server's sync slots. */
   withoutSlot: boolean;
@@ -43,8 +44,8 @@ export interface AccountRow {
 
 const DAY = 86_400_000;
 /** Codes that only say the attempt waits its turn; the balance is as fresh as the last sync says. */
-const waits = new Set(['frequency', 'quota_deferred', 'daily_budget', 'executor_busy', 'provider_rate_limited', 'binance_cooldown', 'binance_rate_limited', 'romanson_cooldown', 'romanson_rate_limited']);
-const problemLabels: Record<string, string> = { price_mismatch: 'Price mismatch', details_incomplete: 'Partial breakdown', romanson_price_missing: 'Price missing' };
+const waits = new Set(['frequency', 'quota_deferred', 'daily_budget', 'executor_busy', 'provider_rate_limited', 'binance_cooldown', 'binance_rate_limited', 'ownit_cooldown', 'ownit_rate_limited']);
+const problemLabels: Record<string, string> = { price_mismatch: 'Price mismatch', details_incomplete: 'Partial breakdown', ownit_price_missing: 'Price missing', ownit_auth: 'Reconnect OwnIt', ownit_not_configured: 'Connect OwnIt' };
 
 const newest = (values: (string | null | undefined)[]) => values.filter((value): value is string => !!value).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
@@ -61,10 +62,12 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     // A wallet with nothing left in it was still observed at its last sync.
     const updated = account.valuationMode === 'account_total' ? observations.find(item => item.source === account.source && !item.positionId)?.observedAt ?? account.totalObservedAt ?? undefined
       : newest(positions.map(position => position.observedAt)) ?? lastSync?.observedAt;
-    const countsOnSync = account.source === 'bitcoin' || account.source === 'binance' || account.source === 'romanson';
+    const countsOnSync = account.source === 'bitcoin' || account.source === 'binance' || account.source === 'ownit';
     const shownValue = account.archived || (countsOnSync && value?.missingCount) ? null : value?.valueUsd ?? (countsOnSync && account.totalObservedAt ? '0' : null);
 
-    const currentError = refresh?.errors?.find(error => error.accountId === account.id);
+    // A successful sign-in is newer than the failed refresh that prompted it.
+    const signedInSince = account.source === 'ownit' && lastSync && refresh?.startedAt && Date.parse(lastSync.observedAt) >= Date.parse(refresh.startedAt);
+    const currentError = signedInSince ? undefined : refresh?.errors?.find(error => error.accountId === account.id);
     const lastError = currentError ?? refresh?.accountErrors?.find(error => error.accountId === account.id);
     const sourceError = lastError?.code === 'wallet_limit' ? undefined : lastError;
     const withoutSlot = outsideSyncLimit.has(account.id);
@@ -72,6 +75,9 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     const putOff = !withoutSlot && refresh?.status === 'deferred' && ((!!currentError && currentError.code !== 'wallet_limit') || !refresh.errors?.length);
     const syncs = isSynced(account) && !account.archived;
     const problem = syncs && sourceError && !waits.has(sourceError.code) ? sourceError : undefined;
+    const connectLabel = syncs && account.source === 'ownit'
+      ? !account.ownitId ? 'Connect OwnIt' : ['ownit_auth', 'ownit_not_configured'].includes(problem?.code ?? '') ? 'Reconnect OwnIt' : null
+      : null;
     const waiting = syncs && sourceError && waits.has(sourceError.code) ? sourceError : undefined;
     const retryAfter = withoutSlot ? null : putOff && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter;
     const provider = isSynced(account) ? SYNC_SOURCES[account.source].provider : null;
@@ -86,17 +92,19 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     let status: AccountRow['status'];
     if (account.archived) status = { label: 'Archived', tone: 'neutral' };
     else if (syncing === account.id) status = { label: 'Syncing…', tone: 'neutral' };
+    else if (connectLabel) status = { label: connectLabel, tone: 'warning', hint: problem ? refreshProblemMessage(problem) : 'Sign in by email to start syncing. Your previous positions are still counted.' };
     else if (withoutSlot) status = { label: 'No sync slot', tone: 'warning', hint: refreshProblemMessage({ source: 'debank', code: 'wallet_limit' }) };
     // A sync put off just now says so first; a problem from its last attempt still colours it.
     else if (putOff && syncs) status = { label: 'Sync deferred', tone: problem ? 'warning' : 'neutral', hint: problem ? refreshProblemMessage(problem) : 'Prices were refreshed less than a minute ago.' };
     else if (problem) status = { label: problemLabels[problem.code] ?? 'Sync failed', tone: 'warning', hint: refreshProblemMessage(problem) };
+    else if (account.source === 'ownit' && value?.missingCount) status = { label: 'Price missing', tone: 'warning', hint: 'OwnIt has no quote for one or more listed positions.' };
     else if (syncs && !lastSync) status = { label: 'Awaiting first sync', tone: 'warning' };
     else if (unitemized) status = { label: 'Partial breakdown', tone: 'warning', hint: 'Part of the synced total is not broken down into positions.' };
     else if (unvalued) status = { label: `${unvalued} unvalued`, tone: 'warning', hint: `${unvalued === 1 ? 'One position has' : `${unvalued} positions have`} no value yet, so the account total leaves ${unvalued === 1 ? 'it' : 'them'} out.` };
     else if (overdue) status = { label: account.source === 'manual' ? 'Check balance' : 'Sync overdue', tone: 'warning', hint: account.source === 'manual' ? `Balance not confirmed for over ${privateOnly ? 3 : 1} month${privateOnly ? 's' : ''}.` : 'The last successful sync is more than two days old.' };
     else status = syncs ? { label: 'Last sync successful', tone: 'ok' } : { label: '', tone: 'neutral' };
     const tone: Tone = status.tone === 'warning' ? 'warning' : syncs ? 'ok' : 'neutral';
-    return { account, value, shownValue, share: null, positions, lastSync, updated, syncs, provider, withoutSlot, problem, waiting, putOff: putOff && syncs, retryAfter, unitemized, sameNames: accountsWithSameName(account, data.accounts), overdue, status, tone };
+    return { account, value, shownValue, share: null, positions, lastSync, updated, syncs, connectLabel, provider, withoutSlot, problem, waiting, putOff: putOff && syncs, retryAfter, unitemized, sameNames: accountsWithSameName(account, data.accounts), overdue, status, tone };
   });
   // Shares compare the positive balances of current accounts, so a debt neither counts nor gets a share.
   const total = rows.reduce((sum, row) => row.shownValue === null ? sum : sum.plus(Decimal.max(0, row.shownValue)), new Decimal(0));

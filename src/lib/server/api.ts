@@ -10,7 +10,8 @@ import { randomHex, sha256Hex } from './hash.ts';
 import { readBoundedText, SourceError } from './http.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 import { runRefresh } from './refresh.ts';
-import { applyRomansonBalances, fetchRomansonBalances, parseRomansonCredentials, sealRomansonPassword } from './romanson.ts';
+import { syncOwnIt } from './ownit.ts';
+import { ownItSignIns } from './ownit-session.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
 import type { ServerConfig, StoredPortfolio } from './types.ts';
 
@@ -52,9 +53,9 @@ const sourceFailure = (error: SourceError): [number, string] => {
     const status = error.code === 'binance_rate_limited' ? 429 : ['binance_auth', 'binance_read_only_required'].includes(error.code) ? 422 : 503;
     return [status, refreshProblemMessage({ source: 'binance', code: error.code })];
   }
-  if (error.code.startsWith('romanson_')) {
-    const status = error.code === 'romanson_auth' ? 422 : error.code === 'romanson_rate_limited' ? 429 : 503;
-    return [status, refreshProblemMessage({ source: 'romanson', code: error.code })];
+  if (error.code.startsWith('ownit_')) {
+    const status = ['ownit_auth', 'ownit_email', 'ownit_link_invalid', 'ownit_link_expired', 'ownit_unlinked'].includes(error.code) ? 422 : error.code === 'ownit_rate_limited' ? 429 : 503;
+    return [status, refreshProblemMessage({ source: 'ownit', code: error.code })];
   }
   return stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'];
 };
@@ -76,7 +77,7 @@ const duplicateRecords: [string, string, string][] = [
   ['normalized_address', 'ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.'],
   ['accounts_owner_bitcoin_xpub', 'ADDRESS_EXISTS', 'This Bitcoin wallet is already tracked. Restore or delete it if archived.'],
   ['accounts_owner_binance_uid', 'BINANCE_ALREADY_CONNECTED', 'This Binance account is already connected in this portfolio, possibly in an archived account.'],
-  ['accounts_owner_romanson_login', 'ROMANSON_ALREADY_CONNECTED', 'This Romanson login is already connected. Check active and archived accounts.']
+  ['accounts_owner_ownit_id', 'OWNIT_ALREADY_CONNECTED', 'This OwnIt login is already connected. Check active and archived accounts.']
 ];
 /** A short code that ties an error the user reports to its entry in the server's log. */
 const failureReference = () => crypto.randomUUID().slice(0, 8);
@@ -135,6 +136,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     try { return await database<T>(name, params); }
     catch (error) { throw databaseFailure(error, name); }
   };
+  const ownIt = ownItSignIns(transport);
   /** Whether wallets sync with DeBank on this server, and how many may. */
   const debank = config.renderer ? { walletLimit: config.renderer.walletLimit } : null;
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
@@ -191,7 +193,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       if (action === 'delete_account') return rpc('delete_account', { ...args(), p_account_id: input.id });
       if (action === 'save_account') {
         const incoming = input.account as Account;
-        if (['apiKey', 'secret', 'binanceCredentials', 'password', 'romansonCredentials'].some(field => Object.hasOwn(incoming, field))) {
+        if (['apiKey', 'secret', 'binanceCredentials', 'password', 'romansonLogin', 'romansonCredentials', 'ownitCredentials', 'email', 'requestId', 'link', 'cookie', 'session'].some(field => Object.hasOwn(incoming, field))) {
           throw new RequestError('INVALID_DATA', 'Provide sign-in details separately from account details.', 422);
         }
         const account = next.state.accounts.find(row => row.id === incoming.id)!;
@@ -208,22 +210,19 @@ export function createHandler(config: ServerConfig, database: Database, transpor
         if (account.source === 'binance' && !current.accounts.some(row => row.id === account.id && row.source === 'binance')) {
           throw new RequestError('INVALID_DATA', 'Enter the read-only Binance API key and secret to enable sync.', 422);
         }
-        if (input.romansonCredentials !== undefined) {
-          const credentials = parseRomansonCredentials(input.romansonCredentials);
-          if (account.source !== 'romanson' || !credentials) throw new RequestError('INVALID_DATA', 'Enter the Romanson login and password to enable sync.', 422);
-          const result = await fetchRomansonBalances(credentials, transport);
-          if (account.romansonLogin && account.romansonLogin !== result.login) {
-            throw new RequestError('ROMANSON_ACCOUNT_MISMATCH', 'This login belongs to a different Romanson account. Add a separate account to connect it.', 409);
+        if (input.ownitCredentials !== undefined) {
+          if (account.source !== 'ownit') throw new RequestError('INVALID_DATA', 'Select OwnIt sync first.', 422);
+          const { session, id } = await ownIt.finish(ownerId, account.id, input.ownitCredentials);
+          if (account.ownitId && account.ownitId !== id) {
+            throw new RequestError('OWNIT_ACCOUNT_MISMATCH', 'This sign-in belongs to another OwnIt account. Add a separate account to connect it.', 409);
           }
-          account.romansonLogin = result.login;
-          const checkedAt = new Date().toISOString();
-          // A save reports only whether it connected; the account's syncs report price problems with their tickers.
-          const observation = await applyRomansonBalances(next.state, account, result.balances, checkedAt, rpc, transport, []);
-          return rpc('save_romanson_account', { ...args(checkedAt), p_account_id: account.id,
-            p_observations: [observation], p_encrypted_password: sealRomansonPassword(credentials.password, config.password, account.id) });
+          account.ownitId = id;
+          const observation = await syncOwnIt(session, account, next.state, rpc, transport);
+          return rpc('save_ownit_account', { ...args(observation.observedAt), p_account_id: account.id,
+            p_observations: [observation], p_encrypted_session: session.seal(config.password, account.id) });
         }
-        if (account.source === 'romanson' && !current.accounts.some(row => row.id === account.id && row.source === 'romanson')) {
-          throw new RequestError('INVALID_DATA', 'Enter the Romanson login and password to enable sync.', 422);
+        if (account.source === 'ownit' && !current.accounts.some(row => row.id === account.id && row.source === 'ownit')) {
+          throw new RequestError('INVALID_DATA', 'Request a magic link and sign in to OwnIt first.', 422);
         }
       }
       return rpc('commit_portfolio', { ...args(), p_action: action, p_observations: next.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
@@ -330,6 +329,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       });
       return updated(ownerId, caller);
     } },
+    send_ownit_link: { access: 'session', run: (ownerId, input) => ownIt.send(ownerId, input.accountId, input.email) },
     save_account: mutation('write'),
     archive_account: mutation('write'),
     delete_account: mutation('write'),
@@ -352,8 +352,8 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     if (input.binanceCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
       throw new RequestError('FORBIDDEN', 'Manage Binance keys from the account form in the web app.', 403);
     }
-    if (input.romansonCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
-      throw new RequestError('FORBIDDEN', 'Manage Romanson sign-in details from the account form in the web app.', 403);
+    if (input.ownitCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
+      throw new RequestError('FORBIDDEN', 'Manage OwnIt sign-in details from the account form in the web app.', 403);
     }
     if (!entry) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
     return entry.run(ownerId, input, caller);

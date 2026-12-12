@@ -249,6 +249,11 @@ export const portfolio = new class {
     return result;
   }
 
+  async sendOwnItLink(accountId: string, email: string): Promise<string> {
+    const result = await this.request('send_ownit_link', { accountId, email });
+    return result.requestId;
+  }
+
   async searchStocks(query: string): Promise<StockSearchResult[]> {
     return (await this.request('search_stocks', { query })).stocks;
   }
