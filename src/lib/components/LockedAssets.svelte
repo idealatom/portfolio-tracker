@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { evaluatePosition, quoteIndex } from '#lib/domain/index.ts';
   import type { PortfolioData, PortfolioValuation, Position } from '#lib/domain/types.ts';
   import AssetIcon from './AssetIcon.svelte';
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
+  import PositionRoi from './PositionRoi.svelte';
   import { estimateMoney, positionName } from './display';
   import RollingNumber from './RollingNumber.svelte';
 
   let { data, valuation, onselect }: { data: PortfolioData; valuation: PortfolioValuation; onselect: (position: Position) => void } = $props();
+  let quotes = $derived(quoteIndex(data.quotes));
   let rows = $derived(valuation.items.flatMap(item => {
     const position = data.positions.find(position => position.id === item.positionId);
     return position && item.direction === 'asset' && item.availability === 'locked' ? [{ position, item }] : [];
@@ -17,10 +20,15 @@
 <div class="locked-assets" role="region" aria-label="Locked assets">
   <h3>Locked assets <small>{rows.length}</small></h3>
     <ul class="locked-holdings">{#each rows as { position, item } (position.id)}
+      {@const investment = position.entryPrice === undefined ? undefined : evaluatePosition(position, data.instruments, quotes).investment}
       <li><button onclick={() => onselect(position)}>
         <AssetIcon {position} instrument={position.privateInstrument ?? data.instruments.find(instrument => instrument.id === position.instrumentId)} />
         <span class="locked-name"><strong>{positionName(position)}</strong><small><AccountName account={data.accounts.find(account => account.id === position.accountId)} /></small></span>
-        <span class="locked-value"><strong><RollingNumber text={estimateMoney(item.valueUsd, item)} value={item.valueUsd} /></strong><PositionAvailability {position} settings={data.settings} countdown /></span>
+        <span class="locked-value">
+          <strong><RollingNumber text={estimateMoney(item.valueUsd, item)} value={item.valueUsd} /></strong>
+          {#if investment && investment.roiPercent !== null}<PositionRoi {investment} currency={position.currency} />{/if}
+          <PositionAvailability {position} settings={data.settings} countdown />
+        </span>
       </button></li>
     {/each}</ul>
 </div>

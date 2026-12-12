@@ -19,6 +19,8 @@ export interface AccountRow {
   updated: string | undefined;
   /** Whether a source checks this account's balances on its own. */
   syncs: boolean;
+  /** Offer Sync in both the list and card only after the source is connected. */
+  showSync: boolean;
   connectLabel: string | null;
   provider: string | null;
   /** A DeBank wallet beyond the server's sync slots. */
@@ -112,7 +114,7 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     else if (overdue) status = { label: account.source === 'manual' ? 'Check balance' : 'Sync overdue', tone: 'warning', hint: account.source === 'manual' ? `Balance not confirmed for over ${privateOnly ? 3 : 1} month${privateOnly ? 's' : ''}.` : 'The last successful sync is more than two days old.' };
     else status = syncs ? { label: 'Last sync successful', tone: 'ok' } : { label: '', tone: 'neutral' };
     const tone: Tone = status.tone === 'warning' ? 'warning' : syncs ? 'ok' : 'neutral';
-    return { account, value, shownValue, share: null, positions, lastSync, updated, syncs, connectLabel, provider, withoutSlot, problem, otherPriceChecks, waiting, putOff: putOff && syncs, retryAfter, unitemized, sameNames: accountsWithSameName(account, data.accounts), overdue, status, tone };
+    return { account, value, shownValue, share: null, positions, lastSync, updated, syncs, showSync: syncs && !connectLabel, connectLabel, provider, withoutSlot, problem, otherPriceChecks, waiting, putOff: putOff && syncs, retryAfter, unitemized, sameNames: accountsWithSameName(account, data.accounts), overdue, status, tone };
   });
   // Shares compare the positive balances of current accounts, so a debt neither counts nor gets a share.
   const total = rows.reduce((sum, row) => row.shownValue === null ? sum : sum.plus(Decimal.max(0, row.shownValue)), new Decimal(0));

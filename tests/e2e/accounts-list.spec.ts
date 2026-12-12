@@ -287,7 +287,32 @@ test('adds a wallet as Manual when every DeBank slot is in use, then frees a slo
   await expect(row('Backup wallet')).toContainText('EVM wallet · DeBank');
 });
 
-test('shows why wallets exceed the DeBank cap and promotes the next wallet when one turns Manual', async ({ page }) => {
+test('offers Connect for a migrated OwnIt account and Sync for a connected one', async ({ page, isMobile }, testInfo) => {
+  const data = debankPortfolio(2);
+  data.accounts = data.accounts.map((row, i) => ({
+    ...row, name: i ? 'Connected' : 'Migrated', kind: 'a2dao', source: 'ownit', address: null,
+    valuationMode: 'detailed', totalValueUsd: null, ...(i ? { ownitId: 'demo' } : {})
+  }));
+  await page.goto('/accounts');
+  await page.evaluate(state => sessionStorage.setItem('portfolio-demo', JSON.stringify({ state, version: 1 })), data);
+  await page.reload();
+  const migrated = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Migrated', exact: true }) });
+  await expect(migrated).toContainText('Connect OwnIt');
+  await expect(migrated.locator('.row-sync')).toHaveCount(0);
+  const sync = page.getByRole('button', { name: 'Sync OwnIt for Connected' });
+  if (isMobile) await expect(sync).toBeHidden();
+  else await expect(sync).toBeVisible();
+  await migrated.getByRole('button', { name: 'Actions for Migrated' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Connect OwnIt' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Sync OwnIt' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('ownit-actions.png'), animations: 'disabled', scale: 'css' });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Connected' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Sync OwnIt' })).toBeEnabled();
+});
+
+test('syncs from desktop rows and compact menus while respecting the DeBank cap', async ({ page, isMobile }, testInfo) => {
+  await page.clock.install({ time: new Date('2026-10-08T07:23:00Z') });
   const data = debankPortfolio(12);
   data.accounts.reverse();
   await page.goto('/accounts');
@@ -296,6 +321,22 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 2 deferred')).toBeVisible();
   const wallet = page.locator('.account-row').filter({ has: page.getByRole('button', { name: 'Wallet 11', exact: true }) });
   await expect(wallet).toContainText('No sync slot');
+  const sync = page.getByRole('button', { name: 'Sync DeBank for Wallet 11', exact: true });
+  const actions = wallet.getByRole('button', { name: 'Actions for Wallet 11', exact: true });
+  const syncMenu = page.getByRole('menuitem', { name: 'Sync DeBank', exact: true });
+  if (isMobile) {
+    await expect(sync).toBeHidden();
+    const portrait = page.viewportSize()!;
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(sync).toBeHidden();
+    await page.setViewportSize(portrait);
+    await actions.click();
+    await expect(syncMenu).toBeDisabled();
+    await page.keyboard.press('Escape');
+  } else {
+    await expect(sync).toBeVisible();
+    await expect(sync).toBeDisabled();
+  }
   await expect(wallet.locator('.value-cell')).toContainText('$125');
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
   const card = page.getByRole('dialog', { name: 'Wallet 11' });
@@ -306,6 +347,39 @@ test('shows why wallets exceed the DeBank cap and promotes the next wallet when 
   await switchSource(page, 'Wallet 1', 'Manual');
   await expect(page.getByText('10 of 10 DeBank sync slots in use · 1 deferred')).toBeVisible();
   await expect(wallet).not.toContainText('No sync slot');
+  await expect(page.getByRole('button', { name: 'Sync DeBank for Wallet 1', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(page.getByText('Account saved.', { exact: true })).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('account-sync.png'), animations: 'disabled', scale: 'css' });
+  const viewport = page.viewportSize();
+  if (isMobile) {
+    await expect(sync).toBeHidden();
+    await actions.click();
+    await expect(syncMenu).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath('account-sync-menu.png'), animations: 'disabled', scale: 'css' });
+    await syncMenu.click();
+  } else if (viewport) {
+    const updated = wallet.locator('.balance-line time');
+    await expect(updated).toHaveText('23 minutes ago');
+    for (const [width, showsButton] of [[701, false], [800, true], [901, false]] as const) {
+      await page.setViewportSize({ ...viewport, width });
+      if (!showsButton) {
+        await expect(sync).toBeHidden();
+        continue;
+      }
+      await expect(sync).toBeVisible();
+      const timeBox = (await updated.boundingBox())!;
+      const syncBox = (await sync.boundingBox())!;
+      expect(timeBox.x + timeBox.width).toBeLessThan(syncBox.x);
+    }
+    await page.setViewportSize(viewport);
+    await expect(sync).toBeEnabled();
+    await sync.click();
+  }
+  await expect(page.getByText(/^Demo mode uses manual values/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await wallet.getByRole('button', { name: 'Wallet 11', exact: true }).click();
   await checkAccountAction(card, 'Sync DeBank', action => expect(action).toBeEnabled());
   await expect(wallet.locator('.value-cell')).toContainText('$125');

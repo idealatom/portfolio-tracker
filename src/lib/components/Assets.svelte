@@ -17,6 +17,7 @@
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
+  import PositionRoi from './PositionRoi.svelte';
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import RollingNumber from './RollingNumber.svelte';
@@ -422,15 +423,8 @@
   {#if percent === null}<span class="muted">—</span>{:else}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, percent.toNumber() / largestShare * 100))}%`}></span></span>{percent.lt(0.1) && percent.gt(0) ? `<${formatDigits('0.1')}` : formatDigits(percent.toFixed(1))}%</span>{/if}
 {/snippet}
 
-{#snippet positionReturn(position: Position, investment: typeof allRows[number]['investment'])}
-  {#if investment}
-    {@const roi = investment.roiPercent == null ? null : new Decimal(investment.roiPercent).toDecimalPlaces(1)}
-    <span class="position-roi" class:positive={roi !== null && roi.gt(0)} class:negative={roi !== null && roi.lt(0)} {@attach hint(roi === null ? `ROI unavailable: a positive invested amount and a current value in ${position.currency} are required.` : `Net profit ${investment.profit !== null && new Decimal(investment.profit).gt(0) ? '+' : ''}${formatMoney(investment.profit, position.currency)} on ${formatMoney(investment.invested, position.currency)} invested`)}>ROI {roi === null ? '—' : `${roi.gt(0) ? '+' : ''}${formatQuantity(roi.toFixed())}%`}</span>
-  {/if}
-{/snippet}
-
 {#snippet valueCell(row: typeof allRows[number], card = false)}
-  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd && centsDecimal(row.valueUsd)} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
+  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd && centsDecimal(row.valueUsd)} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{#if row.investment}<PositionRoi investment={row.investment} currency={row.position.currency} />{/if}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>
@@ -510,9 +504,7 @@
 </Tooltip.Provider>
 
 <style>
-  .position-roi { display: table; margin: 4px 0 0 auto; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
-  .position-roi.positive { background: var(--accent-soft); color: var(--accent-dark); }
-  .position-roi.negative { background: var(--red-soft); color: var(--red); }
+  .number :global(.position-roi) { margin: 4px 0 0 auto; }
   .value-change { font-weight: 550; white-space: nowrap; color: var(--muted); }
   .value-change.positive { color: var(--accent-dark); }
   .value-change.negative { color: var(--red); }

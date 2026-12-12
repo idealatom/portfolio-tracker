@@ -121,7 +121,7 @@
   {/if}
 {/snippet}
 
-{#snippet menu(row: AccountRow)}
+{#snippet menu(row: AccountRow, syncDisabled: boolean)}
   {@const account = row.account}
   <DropdownMenu.Root>
     <DropdownMenu.Trigger class="icon-button row-menu-trigger" aria-label={`Actions for ${account.name}`} {@attach hint('Actions')}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg></DropdownMenu.Trigger>
@@ -129,7 +129,7 @@
       <DropdownMenu.Content class="row-menu" align="end" sideOffset={4}>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onselect(account)}><ActionIcon name="open" />Open</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item" onSelect={() => onedit(account)}><ActionIcon name="edit" />{row.connectLabel ?? 'Edit'}</DropdownMenu.Item>
-        {#if row.syncs && !row.connectLabel}<DropdownMenu.Item class="row-menu-item" disabled={busy || syncing !== null || row.withoutSlot} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
+        {#if row.showSync}<DropdownMenu.Item class="row-menu-item" disabled={syncDisabled} onSelect={() => onsync(account)}><ActionIcon name="sync" />Sync {row.provider}</DropdownMenu.Item>{/if}
         <DropdownMenu.Separator class="row-menu-separator" />
         <DropdownMenu.Item class="row-menu-item" disabled={busy} onSelect={() => onarchive(account)}><ActionIcon name={account.archived ? 'restore' : 'archive'} />{account.archived ? 'Restore' : 'Archive'}</DropdownMenu.Item>
         <DropdownMenu.Item class="row-menu-item danger" onSelect={() => ondelete(account)}><ActionIcon name="delete" />Delete…</DropdownMenu.Item>
@@ -156,12 +156,13 @@
           <th scope="col" class="value-cell" aria-sort={ariaSort('value')}>{@render sortHeading('value')}</th>
           <th scope="col" class="share-cell" aria-sort={ariaSort('share')}>{@render sortHeading('share')}</th>
           <th scope="col" aria-sort={ariaSort('updated')}>{@render sortHeading('updated')}</th>
-          <th scope="col" class="actions-cell"><span class="sr-only">Actions</span></th>
+          <th scope="col" class="actions-cell" class:with-sync={shown.some(row => row.showSync)}><span class="sr-only">Actions</span></th>
         </tr></thead>
         <tbody>
           {#each shown as row (row.account.id)}
             {@const account = row.account}
             {@const key = accountKey(account)}
+            {@const syncDisabled = busy || syncing !== null || row.withoutSlot}
             <tr class="account-row" class:archived={account.archived} onclick={(event) => openRow(event, account)}>
               <td class="name-cell">
                 <button class="account-name-button" onclick={() => onselect(account)}><AccountName {account} /></button>
@@ -172,7 +173,16 @@
               <td class="value-cell"><strong><RollingNumber text={account.archived ? 'Archived' : listMoney(row.shownValue, row.value)} value={account.archived ? null : row.shownValue} /></strong></td>
               <td class="share-cell">{#if row.share !== null}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, row.share / largestShare * 100))}%`}></span></span>{formatShare(row.share)}</span>{:else}<span class="muted">—</span>{/if}</td>
               <td class="balance-cell" {@attach hint(row.status.hint)}>{@render balance(row)}</td>
-              <td class="actions-cell">{@render menu(row)}</td>
+              <td class="actions-cell"><div class="row-actions">
+                {#if row.showSync}
+                  {@const syncingRow = syncing === account.id}
+                  {@const syncLabel = `Sync ${row.provider} for ${account.name}`}
+                  <button class="button secondary small row-sync" aria-label={syncLabel} aria-busy={syncingRow} disabled={syncDisabled} onclick={() => onsync(account)} {@attach hint(syncLabel)}>
+                    <span class="sync-icon" class:rotating={syncingRow} aria-hidden="true"><ActionIcon name="sync" size={14} /></span>Sync
+                  </button>
+                {/if}
+                {@render menu(row, syncDisabled)}
+              </div></td>
             </tr>
           {/each}
         </tbody>
@@ -192,13 +202,14 @@
   .accounts-total strong { color: var(--ink); font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
   .accounts-total span { font-size: 13px; }
   .accounts-summary small { font-size: 11px; }
-  .accounts-list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .accounts-list { container-type: inline-size; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .accounts-table { table-layout: fixed; }
   th:first-child { width: 30%; }
   th.assets-cell { width: 9%; }
   th.share-cell { width: 17%; }
   th.value-cell { width: 15%; }
   th.actions-cell { width: 60px; }
+  th.actions-cell.with-sync { width: 132px; }
   td { padding-block: 10px; }
   .account-row { cursor: pointer; }
   .account-row:hover { background: var(--row-hover); }
@@ -229,7 +240,10 @@
   .status-dot.warning { background: var(--warning); opacity: 1; }
   .balance-note { display: block; margin: 2px 0 0 14px; font-size: 11px; }
   .balance-note.warning { color: var(--warning); }
-  .actions-cell { text-align: right; }
+  .actions-cell { padding-inline: 10px; }
+  .row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+  .row-sync { min-height: 36px; padding: 6px 10px; gap: 5px; }
+  .sync-icon { display: inline-flex; }
   .actions-cell :global(.row-menu-trigger) { width: 36px; min-width: 36px; height: 36px; color: var(--icon); fill: currentColor; }
   .archived-toggle { margin-top: 12px; font-size: 12px; color: var(--muted); }
   @media (max-width: 1100px) {
@@ -240,8 +254,14 @@
     .share-bar { width: 36px; }
   }
   @media (max-width: 700px) {
-    .mobile-account-sort { display: flex; }
     .accounts-toolbar { align-items: flex-start; flex-direction: column; gap: 12px; }
+  }
+  @media (hover: none) and (pointer: coarse) {
+    th.actions-cell.with-sync { width: 60px; }
+    .row-sync { display: none; }
+  }
+  @container (max-width: 670px) {
+    .mobile-account-sort { display: flex; }
     .accounts-table, tbody { display: block; }
     thead { display: none; }
     .account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 36px; grid-template-areas: 'name value actions' 'balance share actions'; align-items: start; gap: 6px 12px; padding: 12px 8px 12px 14px; border-bottom: 1px solid var(--line); }
@@ -255,6 +275,7 @@
     .phone-count { display: inline; }
     .balance-cell { grid-area: balance; font-size: 12px; }
     .actions-cell { grid-area: actions; align-self: center; }
+    .row-sync { display: none; }
     .share-bar { width: 32px; }
   }
 </style>

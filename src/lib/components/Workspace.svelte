@@ -18,7 +18,8 @@
   import SignIn from './SignIn.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import AccountIcon from './AccountIcon.svelte';
-  import { positionName } from './display';
+  import RelativeTime from './RelativeTime.svelte';
+  import { knownTime, positionName } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [
     { id: 'overview', label: 'Overview', href: '/', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
@@ -48,6 +49,15 @@
   let currentAccountRow = $derived(accountRows.find((row) => row.account.id === currentAccount?.id));
   /** Nothing held now or ever: the overview offers a first account or asset instead of a chart. */
   let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.history.holdings);
+  let lastPriceUpdate = $derived.by(() => {
+    let latest = -Infinity;
+    for (const quote of portfolio.data?.quotes ?? []) {
+      if (quote.kind === 'fx') continue;
+      const fetchedAt = knownTime(quote.fetchedAt);
+      if (fetchedAt !== null) latest = Math.max(latest, fetchedAt);
+    }
+    return Number.isFinite(latest) ? new Date(latest).toISOString() : null;
+  });
 
   // Signing out closes whatever was open.
   $effect(() => {
@@ -143,7 +153,10 @@
           <h1>{active.label}</h1>
           {#if active.id === 'overview' && !starting}
             <div class="inline-actions">
-              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} {@attach hint('Refresh market prices and exchange rates')}><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+              <div class="price-refresh">
+                <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} {@attach hint('Refresh market prices and exchange rates')}><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+                <small class="price-updated">{#if lastPriceUpdate && portfolio.data}Updated · <RelativeTime value={lastPriceUpdate} settings={portfolio.data.settings} />{:else}No price updates yet{/if}</small>
+              </div>
               <button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button>
             </div>
           {:else if active.id === 'assets'}
