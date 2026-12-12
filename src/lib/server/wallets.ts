@@ -1,5 +1,6 @@
 import { Decimal } from '../domain/decimal.ts';
-import { quoteIndex } from '../domain/records.ts';
+import { mergeQuotes, newInstrument, quoteIndex } from '../domain/records.ts';
+import { isUuid } from '../domain/validation.ts';
 import type { Instrument, PortfolioData, Position, Quote } from '../domain/types.ts';
 import { cryptoInstrument, pricesAgree } from './prices.ts';
 import type { Database } from './database.ts';
@@ -37,10 +38,10 @@ export function priceWalletHoldings(state: PortfolioData, prices: FetchedPrices,
   for (const fetched of prices.values()) {
     const current = saved.market(fetched.quote.instrumentId);
     if (!current || Date.parse(fetched.quote.observedAt) >= Date.parse(current.observedAt)) {
-      state.quotes = [...state.quotes.filter(quote => quote.id !== fetched.quote.id), fetched.quote];
       quotes.push(fetched.quote);
     }
   }
+  state.quotes = mergeQuotes(state.quotes, quotes);
   const latest = quoteIndex(state.quotes);
   for (const [index, position] of state.positions.entries()) {
     if (position.source !== 'debank' || position.closed || position.stale || !accounts.has(position.accountId) || position.valuationMode !== 'manual_total'
@@ -69,8 +70,20 @@ export function priceWalletHoldings(state: PortfolioData, prices: FetchedPrices,
 /** Prices wallet holdings with `prices` and stores the shared instruments and quotes, before the portfolio commit. */
 export async function storeWalletPrices(state: StoredPortfolio, prices: FetchedPrices, scope: { accountId?: string; bump: boolean }, rpc: Database) {
   const priced = priceWalletHoldings(state, prices, scope);
-  const known = new Set(state.instruments.map(instrument => instrument.id));
+  const known = new Map(state.instruments.map(instrument => [instrument.id, instrument]));
   const quotes = priced.quotes.filter(quote => quote.instrumentId && known.has(quote.instrumentId));
+  // Restores remap IDs to UUIDs. Rebuild the shared metadata from the verified provider key,
+  // keeping the ID referenced by the holding. Imported labels and prices never enter the shared catalog.
+  for (const quote of quotes) {
+    const token = known.get(quote.instrumentId!)!;
+    if (!isUuid(token.id) || token.provider !== 'defillama') continue;
+    const symbol = prices.get(token.id)?.symbol;
+    const instrument = token.chainId ? cryptoInstrument({ chainId: token.chainId, contractAddress: token.contractAddress, native: token.native, symbol: symbol ?? '' })
+      : token.providerId === 'coingecko:bitcoin' ? newInstrument({ id: token.id, assetType: 'crypto', name: 'Bitcoin', symbol: 'BTC', provider: 'defillama', providerId: token.providerId }) : null;
+    if (!instrument || instrument.providerId !== token.providerId || token.currency !== instrument.currency || token.quoteUnitFactor !== instrument.quoteUnitFactor)
+      throw new Error('Restored token metadata does not match its price source.');
+    priced.instruments.push({ ...instrument, id: token.id });
+  }
   if (quotes.length || priced.instruments.length) await rpc('store_quotes', { p_quotes: quotes, p_instruments: priced.instruments });
   return { ...priced, changed: priced.converted > 0 || quotes.length > 0 };
 }

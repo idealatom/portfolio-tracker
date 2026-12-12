@@ -40,7 +40,7 @@
   const periodNames: Record<TrendPeriod, string> = { '1D': 'a day', '7D': 'a week', '30D': '30 days' };
   let history = $state<PositionHistory | null>(null);
   let historyLoading = $state(false);
-  let loadedDays = 0;
+  let requestedHistory: Promise<PositionHistory> | null = null;
   let viewKey = $state('');
   /** Only the Assets page mirrors its view in the address bar; the overview list and an account's dialog do not. */
   let syncsUrl = $derived(!compact && !accountId);
@@ -56,7 +56,9 @@
       if (linked && [...linked.keys()].length) view.applyParams(linked);
       viewKey = key;
     }
-    loadHistory(trendHistoryDays[view.period]);
+    const visible = () => { if (!document.hidden) loadHistory(trendHistoryDays[view.period]); };
+    document.addEventListener('visibilitychange', visible);
+    return () => document.removeEventListener('visibilitychange', visible);
   });
   afterNavigate(({ from, to, type }) => {
     if (!viewKey || !syncsUrl || !to || from?.url.pathname !== to.url.pathname) return;
@@ -78,23 +80,25 @@
     if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) replaceState(next, page.state);
   }
 
-  /**
-   * Loads history once for the longest period chosen so far; shorter periods reuse it. The store shares one request
-   * with every other view and usually started it while the portfolio itself was loading.
-   */
+  // The shared store owns the expiry time. Ask it again on each clock tick or portfolio change.
+  $effect(() => {
+    clock.now;
+    data;
+    if (!document.hidden) loadHistory(trendHistoryDays[view.period]);
+  });
+
   function loadHistory(days: number) {
-    if (days <= loadedDays) return;
-    loadedDays = days;
+    const request = portfolio.loadPositionHistory(days);
+    if (request === requestedHistory) return;
+    requestedHistory = request;
     historyLoading = true;
-    portfolio.loadPositionHistory(days)
-      .then(result => { if (days === loadedDays) history = result; })
-      .catch(() => { history ??= { snapshots: [], prices: {} }; })
-      .finally(() => { if (days === loadedDays) historyLoading = false; });
+    request.then(result => { if (request === requestedHistory) history = result; })
+      .catch(() => { if (request === requestedHistory) history = null; })
+      .finally(() => { if (request === requestedHistory) historyLoading = false; });
   }
 
   function setPeriod(next: TrendPeriod) {
     view.setPeriod(next);
-    loadHistory(trendHistoryDays[next]);
   }
 
   let priceSeries = $derived(history ? positionPriceSeries(data.positions, data.instruments, history.prices, data.quotes) : null);

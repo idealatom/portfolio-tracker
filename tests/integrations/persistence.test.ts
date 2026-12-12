@@ -36,6 +36,23 @@ const call = (input: Record<string, unknown>, caller = owner) => handler(new Req
 const history = async (caller = owner) => (await (await call({ action: 'read', from: '1970-01-01T00:00:00Z' }, caller)).json()).state.snapshots as { valueUsd: string }[];
 
 describe('HTTP to real PostgreSQL persistence', () => {
+  it('invalidates a cached view on a quote-only update and keeps chart replies narrow', async () => {
+    const read = async (args: Record<string, unknown>) => (await call({ action: 'read', ...args }, preferencesOwner)).json();
+    const before = await read({});
+    expect((await read({ known: before.tag })).unchanged).toBe(true);
+    await database.exec('begin');
+    try {
+      const now = new Date().toISOString();
+      const quote = { id: 'fx:CHF', kind: 'fx', source: 'ECB', instrumentId: null, currency: 'CHF', price: '1.1', observedAt: now, fetchedAt: now, stale: false };
+      await database.query('select store_quotes($1)', [JSON.stringify([quote])]);
+      const changed = await read({ known: before.tag });
+      expect(changed.version).toBe(before.version);
+      expect(changed.tag).not.toEqual(before.tag);
+      expect(changed.state.quotes).toContainEqual(quote);
+      expect(await read({ from: '2020-01-01', snapshotsOnly: true })).toEqual({ state: { snapshots: [] } });
+    } finally { await database.exec('rollback'); }
+  });
+
   it('persists clock settings in PostgreSQL without losing them on an older timezone-only save', async () => {
     const save = (input: Record<string, unknown>) => call(input, preferencesOwner);
     const initial = await (await save({ action: 'read' })).json();

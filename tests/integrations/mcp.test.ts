@@ -34,7 +34,7 @@ function harness() {
       return Response.json(access ? { id: '44444444-4444-4444-8444-444444444444', ownerId: owner, access } : null);
     }
     if (name === 'get_portfolio') {
-      const snapshots = body.p_history_from === 'infinity' ? [] : stored.snapshots;
+      const snapshots = body.p_mode === 'current' ? [] : stored.snapshots;
       return Response.json(structuredClone({ ...stored, snapshots }));
     }
     if (name === 'resolve_session') return Response.json({ ownerId: owner });
@@ -238,6 +238,17 @@ describe('portfolio tools', () => {
     const again = await h.tool('delete_account', { id: bankId });
     expect(again.result.isError).toBe(true);
     expect(again.text).toMatch(/not found/i);
+  });
+
+  it('confirms a batch in one commit and identifies unavailable rows', async () => {
+    const h = harness();
+    const second = crypto.randomUUID(), missing = crypto.randomUUID();
+    h.stored().positions.push({ ...cash(), id: second });
+    const { data } = await h.tool('confirm_positions', { ids: [cashId, second, missing, second] });
+    expect(data).toMatchObject({ confirmed: [cashId, second], failed: [{ id: missing }] });
+    expect(h.calls.filter(name => name === 'commit_portfolio')).toHaveLength(1);
+    expect(h.stored().snapshots).toHaveLength(1);
+    expect(h.stored().positions.every(row => row.version === cash().version + 1)).toBe(true);
   });
 
   it('creates an account and confirms balances', async () => {

@@ -205,8 +205,8 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
     if (account?.source === 'bitcoin' && position.source !== 'bitcoin' && !position.closed) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Bitcoin sync' });
     }
-    if (account && ((position.source === 'binance' && account.source !== 'binance')
-      || (account.source === 'binance' && position.source !== 'binance' && !position.closed))) {
+    if (account && ((position.source === 'binance' && account.kind !== 'exchange')
+      || (!position.closed && (account.source === 'binance') !== (position.source === 'binance')))) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Binance sync' });
     }
     if (account && ((position.source === 'romanson' && account.kind !== 'a2dao')

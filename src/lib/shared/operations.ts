@@ -10,8 +10,9 @@ export class RequestError extends Error {
 interface DeBankSync { walletLimit: number | null }
 const walletLimitMessage = (limit: number) => `Up to ${limit} wallets can sync with DeBank. Switch another wallet to Manual to free a slot. Manual and archived wallets do not count.`;
 
-export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), debank: DeBankSync | null = null): { state: PortfolioData; reason: Snapshot['reason'] } {
+export function applyMutation(data: PortfolioData, action: string, payload: Record<string, unknown>, ownerId: string, now = new Date().toISOString(), debank: DeBankSync | null = null): { state: PortfolioData; reason: Snapshot['reason']; observations: Observation[] } {
   const state = structuredClone(data);
+  const observations: Observation[] = [];
   let reason: Snapshot['reason'] = 'manual';
   const versioned = <T extends Account | Position>(incoming: T, rows: T[]): T => {
     if (!incoming || typeof incoming !== 'object' || !isUuid(incoming.id)) throw new RequestError('INVALID_REQUEST', 'A valid record ID is required.');
@@ -23,6 +24,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
   /** Records a hand-confirmed account total as an observation of its own. */
   const recordTotal = (accountId: string, observedAt: string, totalValueUsd: string | null) => {
     const observation = newObservation({ id: crypto.randomUUID(), ownerId, accountId, source: 'manual', observedAt, fetchedAt: now, parserVersion: 'manual-v1', totalValueUsd });
+    observations.push(observation);
     state.observations.push(observation);
     return observation;
   };
@@ -99,8 +101,10 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
         }
       }
       if (account.source === 'debank') {
-        if (previous && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');
-        Object.assign(account, { totalValueUsd: previous?.totalValueUsd ?? null, totalObservedAt: previous?.totalObservedAt ?? null, observationId: previous?.observationId ?? null, detailComplete: previous?.detailComplete ?? false, stale: previous?.source === 'debank' ? previous.stale : true });
+        if (previous?.source === 'debank' && (account.totalValueUsd !== previous.totalValueUsd || account.totalObservedAt !== previous.totalObservedAt)) throw new RequestError('INVALID_REQUEST', 'Switch to manual mode before editing a source value.');
+        const connected = previous?.source === 'debank' ? previous : undefined;
+        Object.assign(account, { totalValueUsd: connected?.totalValueUsd ?? null, totalObservedAt: connected?.totalObservedAt ?? null,
+          observationId: connected?.observationId ?? null, detailComplete: connected?.detailComplete ?? false, stale: connected?.stale ?? true });
       }
       if (account.source === 'manual' && account.totalValueUsd !== null && (account.totalValueUsd !== previous?.totalValueUsd || account.totalObservedAt !== previous?.totalObservedAt || !previous?.observationId)) {
         if (!account.totalObservedAt || Date.parse(account.totalObservedAt) > Date.parse(now)) throw new RequestError('INVALID_DATA', 'A valid observation date in the past is required.', 422);
@@ -124,7 +128,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (!account) throw new RequestError('INVALID_ACCOUNT', 'Choose an active account in your portfolio.', 422);
       if (account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Switch the account to manual mode before editing its positions.');
       if (position.source !== 'manual') throw new RequestError('FORBIDDEN', 'Source observations cannot be edited as manual positions.', 403);
-      if (account.valuationMode === 'account_total') position.observationId = account.observationId;
+      position.observationId = account.valuationMode === 'account_total' ? account.observationId : null;
       const index = state.positions.findIndex((row) => row.id === position.id);
       if (index >= 0) state.positions[index] = position;
       else state.positions.push(position);
@@ -156,6 +160,19 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       const position = existing(state.positions);
       if (position.source !== 'manual' || position.closed) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
       confirmBalance(position, quoteIndex(state.quotes));
+      break;
+    }
+    case 'confirm_positions': {
+      const ids = payload.ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every(isUuid)) throw new RequestError('INVALID_REQUEST', 'Choose 1 to 50 positions.');
+      const selected = new Set(ids);
+      const positions = state.positions.filter(row => selected.has(row.id) && row.ownerId === ownerId && row.source === 'manual' && !row.closed);
+      if (positions.length !== selected.size) throw new RequestError('INVALID_REQUEST', 'Only current manual balances can be confirmed.');
+      const quotes = quoteIndex(state.quotes);
+      for (const position of positions) {
+        confirmBalance(position, quotes);
+        position.version++;
+      }
       break;
     }
     case 'confirm_account_positions': {
@@ -202,5 +219,5 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
   try { issues = validatePortfolio(state); }
   catch { throw new RequestError('INVALID_DATA', 'The submitted record has invalid fields.', 422); }
   if (issues.length) throw new RequestError('INVALID_DATA', issues[0].message, 422);
-  return { state, reason };
+  return { state, reason, observations };
 }

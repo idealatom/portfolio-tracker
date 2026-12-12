@@ -15,7 +15,7 @@ const MINIMUM_CONFIDENCE = 0.9;
  * wider search window than DefiLlama's default.
  */
 const HISTORY_SERIES = [{ query: 'span=180&period=4h' }, { query: 'span=168&period=1h&searchWidth=600' }] as const;
-const HISTORY_COINS_PER_REQUEST = 2;
+export const HISTORY_COINS_PER_REQUEST = 2;
 const PRICE_COINS_PER_REQUEST = 40;
 
 interface CryptoToken { chainId: string | null; contractAddress: string | null; native: boolean; symbol: string | null; iconUrl?: string | null }

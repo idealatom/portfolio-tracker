@@ -5,7 +5,7 @@ import { runRefresh } from '../../src/lib/server/refresh.ts';
 import type { ServerConfig } from '../../src/lib/server/types.ts';
 import type { Database } from '../../src/lib/server/database.ts';
 import { cryptoInstrument, fetchCryptoHistory, fetchCryptoPrices, pricesAgree } from '../../src/lib/server/prices.ts';
-import { lockedByLabel, priceWalletHoldings } from '../../src/lib/server/wallets.ts';
+import { lockedByLabel, priceWalletHoldings, storeWalletPrices } from '../../src/lib/server/wallets.ts';
 import { PASSWORD } from './support.ts';
 import { cloudflareRenderer } from '../../src/lib/server/renderer.ts';
 
@@ -129,7 +129,8 @@ describe('DeBank amounts priced by the market', () => {
     expect(byName('Dolomite')).toMatchObject({ valuationMode: 'manual_total', locked: true });
     // 999.9 + 975 market, 50 + 10 DeBank, and $5 of dust DeBank counts without a row.
     expect(commit()!.p_snapshot).toMatchObject({ valueUsd: '2039.9' });
-    const valuation = evaluatePortfolio(state);
+    const valuation = evaluatePortfolio({ ...saved, ...state, instruments: stored.params.p_instruments as Instrument[],
+      quotes: stored.params.p_quotes as Quote[], observations: commit()!.p_observations as PortfolioData['observations'] });
     expect(valuation.items.find(item => item.kind === 'unallocated')).toMatchObject({ name: 'Other tokens', valueUsd: '5', includedInTotal: true, availability: 'available' });
     expect(valuation.items.find(item => item.name === 'USDC')).toMatchObject({ source: 'market', priceKind: 'delayed', unitPrice: '0.9999', availability: 'available' });
     expect(valuation.items.find(item => item.name === 'Dolomite')).toMatchObject({ source: 'debank', availability: 'locked' });
@@ -153,6 +154,16 @@ describe('DeBank amounts priced by the market', () => {
     expect(unavailable).toMatchObject({ status: 'partial', errors: [{ source: 'crypto', code: 'crypto_unavailable' }] });
     expect(down.writes.some(write => write.name === 'store_quotes')).toBe(false);
     expect(down.commit()!.p_snapshot).toMatchObject({ valueUsd: '2065' });
+  });
+
+  it('registers a restored ETH identity only after the provider confirms its market price', async () => {
+    const saved = empty();
+    const eth = { ...cryptoInstrument({ chainId: '1', contractAddress: null, native: true, symbol: 'ETH' })!, id: crypto.randomUUID() };
+    saved.instruments.push(eth);
+    const prices = await fetchCryptoPrices([eth], async () => llama({ 'coingecko:ethereum': { price: 2000, symbol: 'ETH', timestamp: seconds(), confidence: 1 } }));
+    const { rpc, writes } = harness(saved);
+    await storeWalletPrices(saved, prices, { bump: true }, rpc);
+    expect(writes.find(write => write.name === 'store_quotes')?.params.p_instruments).toEqual([eth]);
   });
 
   it('prices wallet holdings hourly, moves DeBank-valued tokens to the market and loads their history once', async () => {
@@ -187,6 +198,11 @@ describe('DeBank amounts priced by the market', () => {
     expect(state.positions.find(position => position.name === 'USDC')).toMatchObject({ valuationMode: 'market', sourceValueUsd: '1000', version: 3 });
     expect(state.positions.find(position => position.name === 'ETH')).toMatchObject({ version: 3 });
     expect(commit()!.p_snapshot).toMatchObject({ valueUsd: '2000', detailed: false });
+
+    const mismatch = harness(saved, { [`crypto:${owner}`]: true });
+    const hourly = await runRefresh(owner, 'cron', {}, mismatch.rpc, config, async () =>
+      llama({ [`ethereum:${USDC}`]: { price: 3, symbol: 'USDC', timestamp: seconds(), confidence: 0.99 } }));
+    expect(hourly).toMatchObject({ status: 'partial', errors: [{ source: 'crypto', accountId: account.id, symbol: 'USDC', code: 'price_mismatch' }] });
   });
 
   it('waits for the hourly slot before pricing again', async () => {

@@ -69,14 +69,20 @@
   });
   let changingMode = $derived(!!account && (draft.valuationMode !== account.valuationMode || draft.source !== account.source));
   let current = $derived(evaluatePortfolio(data));
-  /** The portfolio after saving, by the same rule the server applies when the balance source changes. */
+  // Preview and submit normalize the same draft, computing the remainder from the original account.
+  function prepare() {
+    const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
+    const after = { ...data, accounts: [...data.accounts], positions: [...data.positions] };
+    if (account) {
+      switchBalanceSource(after, account, next, new Date().toISOString());
+      after.accounts = after.accounts.map(item => item.id === next.id ? next : item);
+    }
+    return { next, after };
+  }
   let proposed = $derived.by(() => {
     if (!changingMode || !account || !checkedOn) return null;
-    const next = { ...draft, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
-    if (validateAccount(next, data.accounts).length) return null;
-    const after = { ...data, accounts: data.accounts.map((item) => item.id === next.id ? next : item), positions: [...data.positions] };
-    switchBalanceSource(after, account, next, new Date().toISOString());
-    return evaluatePortfolio(after);
+    const { next, after } = prepare();
+    return validateAccount(next, data.accounts).length ? null : evaluatePortfolio(after);
   });
   let openPositions = $derived(account ? data.positions.filter((position) => position.accountId === account.id && !position.closed) : []);
   /** What a change of balance source does to the account's positions. */
@@ -90,7 +96,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    const next = { ...draft, address: draft.kind === 'evm' ? draft.address : null, totalObservedAt: draft.valuationMode === 'account_total' && draft.source === 'manual' ? checkedAt(checkedOn, initial.account?.totalObservedAt) : draft.totalObservedAt };
+    const { next } = prepare();
     if (next.kind === 'bitcoin' && !initial.account) {
       next.bitcoinXpub = bitcoinXpub.trim();
       next.bitcoinScanMode = next.bitcoinXpub.startsWith('xpub') ? bitcoinScanMode : undefined;

@@ -2,7 +2,7 @@ import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/j
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isPositionLocked, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -157,7 +157,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     unitPrice: amount(position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null),
     totalValue: amount(position.manualTotalValue), valueUsd: position.closed ? '0.00' : money(item?.valueUsd), priceSource: item?.priceKind ?? null,
     priceObservedAt: item?.priceObservedAt ?? position.priceObservedAt, checkedAt: position.observedAt, stale: item?.stale ?? position.stale,
-    locked: position.locked ?? false, unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
+    locked: isPositionLocked(position, now), unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
     ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: money(investment.invested), netValue: money(investment.netValue), profit: money(investment.profit), roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
@@ -426,14 +426,11 @@ function downsample<T>(rows: T[], limit: number): T[] {
 }
 
 export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock: () => string = () => new Date().toISOString()): McpTool[] {
-  /** Runs a change against the latest portfolio, retrying once when another device saved in between. */
+  /** A conflict must reach the caller. A newer version may contain edits the user never approved changing. */
   const mutate = async (action: string, build: (current: { state: PortfolioData; version: number }) => Promise<Record<string, unknown>> | Record<string, unknown>) => {
-    for (let attempt = 0; ; attempt++) {
-      const current = await backend.portfolio();
-      const payload = await build(current);
-      try { return await backend.call({ action, ...payload, expectedVersion: current.version, idempotencyKey: crypto.randomUUID() }) as { state: PortfolioData; version: number }; }
-      catch (error) { if (attempt === 0 && error instanceof RequestError && error.code === 'VERSION_CONFLICT') continue; throw error; }
-    }
+    const current = await backend.portfolio();
+    const payload = await build(current);
+    return await backend.call({ action, ...payload, expectedVersion: current.version, idempotencyKey: crypto.randomUUID() }) as { state: PortfolioData; version: number };
   };
   const loadStock = async (symbol: string) => (await backend.call({ action: 'stock_quote', symbol: symbol.toUpperCase() })).instrument as Instrument;
   const totalOf = (data: PortfolioData) => money(evaluatePortfolio(data, clock()).valueUsd);
@@ -662,17 +659,17 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
       run: async args => {
         const ids = Array.isArray(args.ids) && args.ids.length && args.ids.length <= 50 && args.ids.every(value => typeof value === 'string' && isUuid(value)) ? [...new Set(args.ids as string[])] : fail('ids must list 1 to 50 position ids.');
         const confirmed: string[] = [], failed: { id: string; error: string }[] = [];
-        let state: PortfolioData | undefined;
-        for (const positionId of ids) {
-          try {
-            state = (await mutate('confirm_position', ({ state: current }) => {
-              const position = current.positions.find(row => row.id === positionId) ?? fail('Position not found.', 'NOT_FOUND', 404);
-              return { id: position.id, version: position.version };
-            })).state;
-            confirmed.push(positionId);
-          } catch (error) { failed.push({ id: positionId, error: error instanceof Error ? error.message : 'Not confirmed.' }); }
+        const { state, version } = await backend.portfolio();
+        const positions = new Map(state.positions.map(row => [row.id, row]));
+        for (const id of ids) {
+          const row = positions.get(id);
+          if (!row) failed.push({ id, error: 'Position not found.' });
+          else if (row.closed || row.source !== 'manual') failed.push({ id, error: 'Only current manual balances can be confirmed.' });
+          else confirmed.push(id);
         }
-        return { confirmed, failed, ...(state ? { portfolioValueUsd: totalOf(state) } : {}) };
+        if (!confirmed.length) return { confirmed, failed };
+        const result = await backend.call({ action: 'confirm_positions', ids: confirmed, expectedVersion: version, idempotencyKey: crypto.randomUUID() });
+        return { confirmed, failed, portfolioValueUsd: totalOf(result.state) };
       }
     },
     {

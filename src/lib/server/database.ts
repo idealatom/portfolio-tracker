@@ -13,8 +13,8 @@ interface SqlSession extends SqlClient {
 /** Calls one of the database's functions by name with named arguments. Failures carry PostgreSQL's message and code. */
 export type Database = <T = unknown>(name: string, params?: Record<string, unknown>) => Promise<T>;
 
-/** A history range no snapshot falls in, for reads that need only the current state. */
-export const NO_HISTORY = { p_history_from: 'infinity', p_history_to: '-infinity' };
+/** Read the working balances, their observations and no snapshots. */
+export const NO_HISTORY = { p_mode: 'current' };
 
 /** Prevents two servers that start together from applying the same migration. */
 const MIGRATION_LOCK = 1831772309;
@@ -28,8 +28,24 @@ export async function migrate(session: SqlSession, directory: string): Promise<s
   const applied: string[] = [];
   await session.query('select pg_advisory_lock($1)', [MIGRATION_LOCK]);
   try {
-    await session.exec('create table if not exists public.schema_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())');
-    const ledger = new Map((await session.query<{ filename: string; checksum: string }>('select filename, checksum from public.schema_migrations')).rows.map(row => [row.filename, row.checksum]));
+    const { rows: [schema] } = await session.query<{ ledger: boolean }>("select to_regclass('public.schema_migrations') is not null as ledger");
+    const ledger = new Map<string, string>();
+    if (schema.ledger) {
+      const { rows } = await session.query<{ filename: string; checksum: string }>('select filename, checksum from public.schema_migrations');
+      for (const row of rows) ledger.set(row.filename, row.checksum);
+    }
+    // Legacy setup temporarily owns auth, public policies and three cluster-wide roles.
+    // Do not let its cleanup touch anything belonging to an existing installation.
+    if (!ledger.has('00000000000000_legacy_roles.sql')) {
+      const { rows: [existing] } = await session.query<{ occupied: boolean }>(`
+        select to_regnamespace('auth') is not null
+          or exists (select from pg_roles where rolname in ('anon', 'authenticated', 'service_role'))
+          or exists (select from pg_class where relnamespace = 'public'::regnamespace and relname <> 'schema_migrations'
+                     and relkind in ('r','p','f','v','m','S'))
+          or exists (select from pg_proc where pronamespace = 'public'::regnamespace) as occupied`);
+      if (existing.occupied || ledger.size) throw new Error('Portfolio Tracker needs a dedicated empty database with no auth schema or legacy platform roles. No migrations applied.');
+    }
+    if (!schema.ledger) await session.exec('create table public.schema_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())');
     for (const filename of readdirSync(directory).filter(name => name.endsWith('.sql')).sort()) {
       const script = readFileSync(join(directory, filename), 'utf8');
       const checksum = createHash('sha256').update(script).digest('hex');

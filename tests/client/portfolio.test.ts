@@ -56,7 +56,7 @@ describe('client session and concurrent reads', () => {
     const historical = empty(); historical.settings.timezone = 'Europe/Paris';
     api.mockResolvedValueOnce({ state: historical, version: 3 });
     expect(await portfolio.loadHistory('2020-01-01T00:00:00Z', undefined, true)).toEqual([]);
-    expect(api).toHaveBeenCalledWith({ action: 'read', from: '2020-01-01T00:00:00Z', historyDetails: true });
+    expect(api).toHaveBeenCalledWith({ action: 'read', from: '2020-01-01T00:00:00Z', historyDetails: true, snapshotsOnly: true });
     expect(portfolio.data?.settings.timezone).toBe('UTC');
     expect(portfolio.version).toBe(4);
   });

@@ -8,7 +8,7 @@ import { refreshBitcoinWallet } from './bitcoin.ts';
 import { NO_HISTORY, type Database } from './database.ts';
 import { refreshDeBankWallet } from './debank.ts';
 import { sourceProblem, withBudget } from './http.ts';
-import { fetchCryptoHistory, fetchCryptoPrices, fetchFx } from './prices.ts';
+import { fetchCryptoHistory, fetchCryptoPrices, fetchFx, HISTORY_COINS_PER_REQUEST } from './prices.ts';
 import { fetchStock, fetchStockHistory, stockQuoteForPortfolio } from './stocks.ts';
 import { refreshRomansonAccount } from './romanson.ts';
 import type { ServerConfig, StoredPortfolio, SyncContext, SyncOutcome } from './types.ts';
@@ -28,31 +28,39 @@ async function backfillPrices(state: StoredPortfolio, rpc: Database, transport: 
   const candidates = state.instruments.filter(instrument => heldIds.has(instrument.id) && (instrument.provider === 'defillama' || isYahooListing(instrument)));
   if (!candidates.length || deadline - Date.now() < 10_000) return;
   try {
-    const claimed = new Set(await rpc<string[]>('claim_price_backfill', { p_instrument_ids: candidates.map(instrument => instrument.id), p_limit: candidates.length }));
-    if (!claimed.size) return;
-    const limited = withBudget(transport, 15_000);
-    const history = new Map<string, { at: string; price: string }[]>();
-    const tokens = candidates.filter(instrument => claimed.has(instrument.id) && instrument.provider === 'defillama');
-    const tickers = candidates.filter(instrument => claimed.has(instrument.id) && instrument.provider === 'yahoo');
-    await Promise.all([tokens.length > 0 && (async () => {
-      try { for (const [id, points] of await fetchCryptoHistory(tokens, limited)) history.set(id, points); }
-      catch (error) { errors.push(sourceProblem('crypto', error, 'crypto_history_unavailable')); }
-    })(), ...tickers.map(async instrument => {
-      try { history.set(instrument.id, await fetchStockHistory(instrument, limited)); }
-      catch (error) { errors.push(sourceProblem('equity', error, 'stock_history_unavailable', { symbol: instrument.symbol })); }
-    })]);
-    // Tickers or tokens that failed are not marked complete, so a later run retries them after a day.
-    // Stored in parts of at most 4,000 points, below the database's per-call limit.
-    let part: [string, { at: string; price: string }[]][] = [];
-    const store = async () => {
-      if (part.length) await rpc('store_price_history', { p_points: part.flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))), p_completed: part.map(([id]) => id) });
-      part = [];
-    };
-    for (const entry of history) {
-      if (part.reduce((sum, [, points]) => sum + points.length, entry[1].length) > 4_000) await store();
-      part.push(entry);
+    const limited = withBudget(transport, Math.min(15_000, deadline - Date.now()));
+    const byId = new Map(candidates.map(instrument => [instrument.id, instrument]));
+    const ids = [...byId.keys()];
+    // Claim only the next four requests. A timeout must not put unstarted work on cooldown.
+    const size = candidates.every(instrument => instrument.provider === 'defillama') ? 4 * HISTORY_COINS_PER_REQUEST : 4;
+    for (let offset = 0; offset < ids.length; offset += size) {
+      if (limited.signal.aborted) { errors.push({ source: 'history', code: 'history_unavailable' }); break; }
+      const limit = Math.min(size, ids.length - offset);
+      const claimed = await rpc<string[]>('claim_price_backfill', { p_instrument_ids: ids, p_limit: limit });
+      if (!claimed.length) break;
+      const instruments = claimed.map(id => byId.get(id)!);
+      const tokens = instruments.filter(instrument => instrument.provider === 'defillama');
+      const batches = instruments.filter(isYahooListing).map(instrument => [instrument]);
+      for (let i = 0; i < tokens.length; i += HISTORY_COINS_PER_REQUEST) batches.push(tokens.slice(i, i + HISTORY_COINS_PER_REQUEST));
+      const history = new Map<string, { at: string; price: string }[]>();
+      await Promise.all(batches.map(async batch => {
+        const instrument = batch[0];
+        if (instrument.provider === 'defillama') {
+          try { for (const [id, points] of await fetchCryptoHistory(batch, limited)) history.set(id, points); }
+          catch (error) { errors.push(sourceProblem('crypto', error, 'crypto_history_unavailable')); }
+        } else {
+          try { history.set(instrument.id, await fetchStockHistory(instrument, limited)); }
+          catch (error) { errors.push(sourceProblem('equity', error, 'stock_history_unavailable', { symbol: instrument.symbol })); }
+        }
+      }));
+      // At most four months of hourly bars or four pairs of 348-point token series per write.
+      const complete = [...history].filter(([, points]) => points.length);
+      if (complete.length) await rpc('store_price_history', {
+        p_points: complete.flatMap(([instrumentId, points]) => points.map(point => ({ instrumentId, ...point }))),
+        p_completed: complete.map(([id]) => id)
+      });
+      if (claimed.length < limit) break;
     }
-    await store();
   } catch (error) { errors.push({ source: 'history', code: error instanceof RequestError ? error.code : 'history_unavailable' }); }
 }
 
@@ -79,7 +87,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       .sort((left, right) => left.id.localeCompare(right.id));
     // The low cursor bit reserves a wallet turn so failing quotes cannot starve wallets.
     const walletIndex = accounts.length ? Math.floor(cursor / 2) % accounts.length : 0;
-    const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger !== 'open';
+    const browserTurn = accounts.length > 0 && cursor % 2 === 1 && trigger === 'cron';
     const activeAccounts = new Set(initial.accounts.filter(account => !account.archived).map(account => account.id));
     const held = new Set(initial.positions.filter(position => !position.closed && position.valuationMode === 'market'
       && activeAccounts.has(position.accountId) && position.quantity !== null && new Decimal(position.quantity).gt(0)).map(position => position.instrumentId));
@@ -100,8 +108,8 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       : await rpc<boolean>('claim_quote_refresh', { p_source: `crypto:${ownerId}` }));
     const fetched: { crypto?: FetchedPrices } = {};
     // Separate quote and browser invocations keep the complete scheduled request within its 70-second budget.
-    const fxClaimed = !options.accountId && await rpc<boolean>('claim_quote_refresh', { p_source: 'fx' });
-    if ((stocks.length || cryptoDue) && accounts.length) cursor = walletIndex * 2 + 1;
+    const fxClaimed = !options.accountId && await rpc<boolean>('claim_quote_refresh', { p_source: trigger === 'manual' ? 'fx:manual' : 'fx' });
+    if (trigger === 'cron' && (stocks.length || cryptoDue) && accounts.length) cursor = walletIndex * 2 + 1;
     await Promise.all([fxClaimed && (async () => {
       try {
         const quotes = await fetchFx(currencies.map((currency) => currency.code), transport);
@@ -135,12 +143,19 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       const quotes = await refreshBinancePrices(binanceDue, rpc, withBudget(transport, 20_000), errors);
       if (quotes.length) changed = true;
     })()]);
-    const state = await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId });
-    if (fetched.crypto && (await storeWalletPrices(state, fetched.crypto, { bump: true }, rpc)).changed) changed = true;
-    if (fetched.crypto || stocks.length) await backfillPrices(state, rpc, transport, deadline, errors);
-    const observations: Observation[] = [];
     const account = requested ?? accounts[walletIndex];
-    if (!fxClaimed && !stocks.length && !cryptoDue && account && trigger !== 'open') {
+    const syncDue = requested || (trigger === 'cron' && !fxClaimed && !stocks.length && !cryptoDue && account);
+    const state = changed || options.dailyDue || fetched.crypto || syncDue
+      ? await rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, p_mode: 'latest' })
+      : initial;
+    if (fetched.crypto) {
+      const priced = await storeWalletPrices(state, fetched.crypto, { bump: true }, rpc);
+      if (priced.changed) changed = true;
+      for (const mismatch of priced.mismatches) errors.push({ source: 'crypto', ...mismatch, code: 'price_mismatch' });
+    }
+    if (fetched.crypto || stocks.length || (trigger === 'manual' && !requested)) await backfillPrices(state, rpc, transport, deadline, errors);
+    const observations: Observation[] = [];
+    if (account && syncDue) {
       if (!options.accountId) cursor = (walletIndex + 1) * 2;
       const sync = isSynced(account) ? syncers[account.source] : undefined;
       const outcome = sync ? await sync(account, { state, rpc, config, transport, errors, lease, outsideSyncLimit, deadline, requested: !!options.accountId, manual: trigger === 'manual' }) : {};
@@ -161,7 +176,7 @@ export async function runRefresh(ownerId: string, trigger: 'manual' | 'cron' | '
       const key = options.dailyDue ? `daily:${ownerId}:${now.slice(0, 10)}` : `refresh:${lease.runId}`;
       const snapshot = createSnapshot(state, { id: crypto.randomUUID(), ownerId, timestamp: now, reason: options.dailyDue ? 'daily' : 'refresh', idempotencyKey: key, previous: state.snapshots.at(-1), detailed: Boolean(options.dailyDue) });
       if (!changed) snapshot.carryOnly = true;
-      await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: state.version, p_idempotency_key: key, p_state: state, p_snapshot: snapshot, p_action: options.dailyDue ? 'daily' : 'refresh', p_observations: observations });
+      await rpc('commit_portfolio', { p_owner_id: ownerId, p_expected_version: state.version, p_idempotency_key: key, p_state: { accounts: state.accounts, positions: state.positions }, p_snapshot: snapshot, p_action: options.dailyDue ? 'daily' : 'refresh', p_observations: observations });
     }
     const status = deferred ? 'deferred' : errors.length ? 'partial' : 'success';
     await rpc('finish_refresh', { p_run_id: lease.runId, p_lease_token: lease.leaseToken, p_status: status, p_errors: described(errors), p_cursor: cursor });
