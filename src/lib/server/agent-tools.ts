@@ -333,7 +333,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   }
   if (locked === false) { next.locked = false; next.unlockAt = null; }
   else if (locked === true) next.locked = true;
-  else if (next.locked === undefined && !existing) next.locked = next.unlockAt !== null;
+  else if (next.locked === undefined) next.locked = next.unlockAt !== null;
 
   const note = optionalText(args, 'note', 4000);
   if (note !== undefined) next.note = note ?? '';

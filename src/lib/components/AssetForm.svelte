@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { checkDates, confirmationDays, Decimal, detailDecimal, evaluatePosition, holdingAvailability, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
+  import { checkDates, confirmationDays, Decimal, detailDecimal, evaluatePosition, newInstrument, newPosition, pricedByHand, pricingChanged, quoteIndex, validatePosition } from '#lib/domain/index.ts';
   import { PRICE_REMINDERS, type Position, type PortfolioData, type AssetType, type Instrument, type PriceReminder } from '#lib/domain/types.ts';
   import { jurisdictionKey } from '#lib/domain/jurisdictions.ts';
   import { chainById, chains, currencies, popularCoins } from '#lib/catalog.ts';
@@ -20,8 +20,7 @@
   let checkedOn = $state(localDay(initial.position?.observedAt));
   const initialUnlockDate = initial.position?.unlockAt ? new Date(initial.position.unlockAt).toISOString().slice(0, 10) : '';
   let unlock = $state(initialUnlockDate);
-  const unspecified = initial.position && holdingAvailability(initial.position) === 'unknown';
-  let availability = $state(unspecified ? '' : initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
+  let availability = $state(initial.position?.unlockAt ? 'dated' : initial.position?.locked ? 'unknown' : 'available');
   let error = $state('');
   let privateIdentity = $state(initial.position?.privateInstrument ? initial.position.privateInstrument.contractAddress ? 'erc20' : initial.position.privateInstrument.native ? 'native' : initial.position.privateInstrument.exchange ? 'equity' : 'provider' : 'generic');
   let symbol = $state(initial.position?.privateInstrument?.symbol ?? '');
@@ -185,7 +184,7 @@
     const name = draft.name.trim() || fallbackName();
     // A manually valued stock records an exchange identity only when one is entered.
     const identity = stock && !automaticStock && !draft.instrumentId ? symbol.trim() || exchange.trim() ? 'equity' : 'generic' : privateIdentity;
-    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), locked: availability ? availability !== 'available' : undefined, unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? newInstrument({ id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native' }) : undefined };
+    const next: Position = { ...draft, iconUrl: undefined, websiteUrl: cash ? null : draft.websiteUrl ?? null, name, currency: draft.currency.toUpperCase().trim(), locked: availability !== 'available', unlockAt, quantity: draft.valuationMode === 'manual_total' && !draft.entryPrice ? null : draft.quantity, manualUnitPrice: draft.valuationMode === 'manual_price' ? draft.manualUnitPrice : null, manualTotalValue: draft.valuationMode === 'manual_total' ? draft.manualTotalValue : null, privateInstrument: !automaticStock && !draft.instrumentId && !cash && identity !== 'generic' ? newInstrument({ id: draft.privateInstrument?.id ?? crypto.randomUUID(), assetType: draft.assetType, name, symbol: symbol.trim(), currency: draft.currency.toUpperCase(), quoteUnitFactor, provider: identity === 'provider' ? 'coingecko' : null, providerId: identity === 'provider' ? providerId.trim() : null, exchange: identity === 'equity' ? exchange.trim().toUpperCase() : null, chainId: ['erc20', 'native'].includes(identity) ? draft.chainId : null, contractAddress: identity === 'erc20' ? contract.trim() : null, native: identity === 'native' }) : undefined };
     // An edit that leaves the value and its confirmation day alone keeps the original observation and freshness.
     Object.assign(next, checkDates(initial.position, {
       unchanged: !!initial.position && observationFields === initialObservation && checkedOn === localDay(initial.position.observedAt),
@@ -215,7 +214,6 @@
   <fieldset class="segmented-field">
     <legend>Availability</legend>
     <div class="segmented" role="radiogroup" aria-label="Availability">
-      {#if unspecified}<label><input type="radio" name="availability" value="" bind:group={availability} /><span>Unknown</span></label>{/if}
       {#each [['available', 'Available'], ['dated', 'Locked until a date'], ['unknown', 'Locked — date unknown']] as [value, label]}<label><input type="radio" name="availability" {value} bind:group={availability} /><span>{label}</span></label>{/each}
     </div>
   </fieldset>

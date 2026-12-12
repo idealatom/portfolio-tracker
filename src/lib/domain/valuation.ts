@@ -26,10 +26,10 @@ export function confirmationDays(assetType: AssetType, reminder?: PriceReminder)
 }
 
 /** Whether the owner's own figure prices a position: a hand-entered price or total, or the entry price of a holding without a market quote. */
-export function pricedByHand(position: Pick<Position, 'source' | 'valuationMode' | 'instrumentId' | 'entryPrice' | 'observationId'>, quotes: QuoteIndex): boolean {
+export function pricedByHand(position: Pick<Position, 'source' | 'valuationMode' | 'instrumentId' | 'entryPrice'>, quotes: QuoteIndex): boolean {
   if (position.source !== 'manual') return false;
   return position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total'
-    || (position.valuationMode === 'market' && !position.observationId && position.entryPrice !== undefined && !quotes.market(position.instrumentId));
+    || (position.valuationMode === 'market' && position.entryPrice !== undefined && !quotes.market(position.instrumentId));
 }
 
 // Plain fiat-pegged tokens by symbol and peg currency. Yield-bearing wrappers (sUSDe, sDAI) stay crypto.
@@ -120,21 +120,17 @@ export function isPositionLocked(position: Position, now = new Date().toISOStrin
   return !position.closed && (position.unlockAt !== null ? Date.parse(position.unlockAt) > Date.parse(now) : position.locked === true);
 }
 
-/** An imported investment keeps its source observation through a handover to Manual. */
-export function isObservedInvestment(position: Position) {
-  return !!position.observationId && (position.assetType === 'equity' || position.assetType === 'private');
-}
-
 /** Missing lock information on a synced investment leaves its availability unknown. */
 export function holdingAvailability(position: Position, now = new Date().toISOString()) {
   if (isPositionLocked(position, now)) return 'locked';
-  if (isObservedInvestment(position) && !position.closed && position.locked === undefined && position.unlockAt === null) return 'unknown';
+  if (position.source !== 'manual' && (position.assetType === 'equity' || position.assetType === 'private')
+      && !position.closed && position.locked === undefined && position.unlockAt === null) return 'unknown';
   return 'available';
 }
 
 /** A synced private investment carried at cost has no independent price or return. */
 export function heldAtCost(position: Position) {
-  return !!position.observationId && position.assetType === 'private' && position.valuationMode === 'manual_total' && position.priceObservedAt === null;
+  return position.source !== 'manual' && position.assetType === 'private' && position.valuationMode === 'manual_total';
 }
 
 /** Values one position. Callers valuing many positions pass a `quoteIndex` of the quotes, built once. */

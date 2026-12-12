@@ -1,7 +1,7 @@
 <script lang="ts">
   import { hint } from './hint';
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
-  import { Decimal, evaluatePosition, heldAtCost, isObservedInvestment, isSynced, quoteIndex, SYNC_SOURCES } from '#lib/domain/index.ts';
+  import { Decimal, evaluatePosition, heldAtCost, isSynced, quoteIndex, SYNC_SOURCES } from '#lib/domain/index.ts';
   import ActionIcon from './ActionIcon.svelte';
   import ContractAddress from './ContractAddress.svelte';
   import Modal from './Modal.svelte';
@@ -70,7 +70,7 @@
         {#if account}
           <div><dt>Account</dt><dd>{#if onaccount}<button type="button" class="account-link" aria-label={`Open account ${account.name}`} {@attach hint('Open account')} onclick={() => onaccount(account!)}><AccountName {account} /><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button>{:else}<AccountName {account} />{/if}</dd></div>
         {/if}
-        {#if quantity !== null}<div><dt>{isObservedInvestment(position) ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
+        {#if quantity !== null}<div><dt>{provider && (position.assetType === 'equity' || position.assetType === 'private') ? 'Estimated shares' : 'Confirmed amount'}</dt><dd><ExactNumber text={shortQuantity(quantity)} exact={new Decimal(quantity).toFixed()} />{#if quantityUnit}{' '}<small>{quantityUnit}</small>{/if}</dd></div>{/if}
         {#if position.valuationMode === 'fx'}
           {#if position.currency !== 'USD'}<div><dt>USD per {position.currency}</dt><dd>{#if item?.fxRate}<ExactNumber text={shortQuantity(item.fxRate)} exact={item.fxRate} />{:else}Not available{/if}</dd></div>{/if}
         {:else if unitPrice || position.valuationMode !== 'manual_total'}

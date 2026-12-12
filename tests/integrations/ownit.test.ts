@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { Decimal, evaluatePortfolio, evaluatePosition, newPosition, validateImport } from '../../src/lib/domain/index.ts';
-import type { Account, Position } from '../../src/lib/domain/types.ts';
+import type { Account, PortfolioData, Position } from '../../src/lib/domain/types.ts';
 import { describeAccounts } from '../../src/lib/components/account-rows.ts';
 import { portfolioTools } from '../../src/lib/server/agent-tools.ts';
 import { createHandler } from '../../src/lib/server/api.ts';
@@ -215,7 +215,7 @@ it('refreshes USD quotes independently of the expired login and rejects a differ
   failure = 'mismatch';
   const result = await refresh(state.accounts[0].id);
   expect(result.refresh.errors[0].code).toBe('ownit_invalid_response');
-  expect(result.state.quotes.find((q: {source:string}) => q.source === 'OwnIt')).toMatchObject({ price: '24', stale: true });
+  expect(result.state.quotes.find((q: {source:string}) => q.source === 'OwnIt').price).toBe('24');
 });
 
 it('separates rounds sharing a ticker and treats a private allocation as cost, not a live quote', async () => {
@@ -338,45 +338,28 @@ it('does not write a partial daily snapshot or new quotes after a late invalid r
 it('reports a missing quote even if an earlier price exists, then clears the warning on success', async () => {
   const { accounts } = await connect();
   await db.exec("update quotes set data=jsonb_set(data,'{fetchedAt}',to_jsonb(now()-interval '2 hours'))");
+  const previous = (await read()).state.quotes;
   failure = 'missing';
   const { state, refresh: report } = await refresh(accounts[0].id);
   expect(report).toMatchObject({ status: 'partial', errors: [{ code: 'ownit_price_missing', symbol: base.marketTicker }] });
-  expect(state.quotes[0]).toMatchObject({ price: '20', stale: true });
-  expect(describeAccounts(state, evaluatePortfolio(state), { refresh: report, walletLimit: null, syncing: null })[0].status.tone).toBe('warning');
+  expect(state.quotes).toEqual(previous);
+  const status = (state: PortfolioData, refresh: typeof report) =>
+    describeAccounts(state, evaluatePortfolio(state), { refresh, walletLimit: null, syncing: null })[0].status;
+  expect(status(state, report)).toMatchObject({ tone: 'warning', label: 'Quote unavailable' });
   failure = undefined;
   const fresh = await refresh(accounts[0].id);
-  expect(fresh.state.quotes[0].stale).toBe(false);
+  expect(status(fresh.state, fresh.refresh).tone).toBe('ok');
   expect(fresh.refresh.errors).toEqual([]);
 });
 
-it('can sign in during a public quote outage and keeps that listing unvalued through Manual', async () => {
+it('connects during a quote outage and only uses the entry price after switching to Manual', async () => {
   failure = 'outage';
   const before = await connect();
   expect(verified).toBe(1);
+  expect(evaluatePortfolio(before)).toMatchObject({ valueUsd: '25', quality: 'partial' });
   const response = await save({ ...before.accounts[0], source: 'manual' });
   expect(response.status).toBe(200);
-  for (const state of [before, (await response.json()).state]) {
-    expect(evaluatePortfolio(state)).toMatchObject({ valueUsd: '25', quality: 'partial' });
-  }
-});
-
-it('retains unknown availability and cost without ROI through Manual until a price is entered', async () => {
-  rows = [{ ...base, opportunityId: crypto.randomUUID(), marketTicker: null, flatFeeTotalUsd: '5000', positionFlatFeeUsd: 40 }];
-  const before = await connect();
-  const response = await save({ ...before.accounts[0], source: 'manual' });
-  const after = await response.json();
-  for (const state of [before, after.state]) {
-    expect(evaluatePortfolio(state).items.find(item => item.assetType === 'private')?.availability).toBe('unknown');
-    const p = state.positions.find((p: Position) => p.assetType === 'private');
-    expect(evaluatePosition(p, [], []).investment).toBeUndefined();
-  }
-  const p = after.state.positions.find((p: Position) => p.assetType === 'private');
-  const edited = await post({ action: 'save_position', position: { ...p, manualTotalValue: '880' },
-    expectedVersion: after.version, idempotencyKey: crypto.randomUUID() });
-  const state = (await edited.json()).state;
-  const saved = state.positions.find((row: Position) => row.id === p.id);
-  expect(evaluatePortfolio(state).items.find(item => item.positionId === p.id)?.availability).toBe('unknown');
-  expect(evaluatePosition(saved, [], []).investment).toMatchObject({ fee: '40', profitFee: '8', profit: '32' });
+  expect(evaluatePortfolio((await response.json()).state)).toMatchObject({ valueUsd: '825', quality: 'complete' });
 });
 
 it('uses dated HTML lock terms consistently after release and avoids inferring a date from conflicting terms', async () => {

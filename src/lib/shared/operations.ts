@@ -1,5 +1,5 @@
 import { bitcoinAccountKey } from '../domain/bitcoin.ts';
-import { BITCOIN_WALLET_LIMIT, canSyncWallet, CURRENCY_FORMATS, heldAtCost, isUuid, NUMBER_FORMATS, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, pricedByHand, pricingChanged, quoteIndex, switchBalanceSource, validatePortfolio, type QuoteIndex } from '../domain/index.ts';
+import { BITCOIN_WALLET_LIMIT, canSyncWallet, CURRENCY_FORMATS, isUuid, NUMBER_FORMATS, MANUAL_POSITION_LIMIT, newObservation, parsePositionCsv, pricedByHand, quoteIndex, switchBalanceSource, validatePortfolio, type QuoteIndex } from '../domain/index.ts';
 import type { Account, Observation, PortfolioData, PortfolioSettings, Position, Snapshot } from '../domain/types.ts';
 
 export class RequestError extends Error {
@@ -39,7 +39,7 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
   const confirmBalance = (position: Position, quotes: QuoteIndex) => {
     position.observedAt = now;
     // A hand-entered price or total is the value being confirmed; market and FX dates stay with their quotes.
-    if (pricedByHand(position, quotes) && !heldAtCost(position)) position.priceObservedAt = now;
+    if (pricedByHand(position, quotes)) position.priceObservedAt = now;
     position.stale = false;
   };
 
@@ -124,15 +124,8 @@ export function applyMutation(data: PortfolioData, action: string, payload: Reco
       if (!account) throw new RequestError('INVALID_ACCOUNT', 'Choose an active account in your portfolio.', 422);
       if (account.source !== 'manual') throw new RequestError('INVALID_REQUEST', 'Switch the account to manual mode before editing its positions.');
       if (position.source !== 'manual') throw new RequestError('FORBIDDEN', 'Source observations cannot be edited as manual positions.', 403);
-      const index = state.positions.findIndex((row) => row.id === position.id);
-      const previous = state.positions[index];
       if (account.valuationMode === 'account_total') position.observationId = account.observationId;
-      else if (!previous || previous.accountId !== account.id || previous.instrumentId !== position.instrumentId) position.observationId = null;
-      else {
-        position.observationId = previous.observationId;
-        // A balance or note edit does not turn the original cost into an independent price.
-        if (heldAtCost(previous)) position.priceObservedAt = pricingChanged(position, previous, false) ? position.priceObservedAt ?? now : null;
-      }
+      const index = state.positions.findIndex((row) => row.id === position.id);
       if (index >= 0) state.positions[index] = position;
       else state.positions.push(position);
       checkPositionLimit();

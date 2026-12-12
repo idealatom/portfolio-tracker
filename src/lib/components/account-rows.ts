@@ -51,7 +51,6 @@ const newest = (values: (string | null | undefined)[]) => values.filter((value):
 
 export function describeAccounts(data: PortfolioData, valuation: PortfolioValuation, options: { refresh: RefreshState; walletLimit: number | null; syncing: string | null; now?: number }): AccountRow[] {
   const { refresh, syncing, now = Date.now() } = options;
-  const staleQuotes = new Set(data.quotes.filter(q => q.stale && q.instrumentId).map(q => q.instrumentId));
   const values = new Map(groupValuation(valuation, 'account').map(group => [group.key, group]));
   const outsideSyncLimit = walletsOutsideSyncLimit(data.accounts, options.walletLimit);
   const rows = data.accounts.map((account): AccountRow => {
@@ -101,7 +100,6 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     else if (problem) status = { label: problemLabels[problem.code] ?? 'Sync failed', tone: 'warning', hint: refreshProblemMessage(problem) };
     else if (syncs && !lastSync) status = { label: 'Awaiting first sync', tone: 'warning' };
     else if (countsOnSync && value?.missingCount) status = { label: 'Price missing', tone: 'warning', hint: 'One or more positions have no current price.' };
-    else if (countsOnSync && positions.some(p => p.valuationMode === 'market' && staleQuotes.has(p.instrumentId))) status = { label: 'Stale price', tone: 'warning', hint: 'One or more positions use a previous quote.' };
     else if (unitemized) status = { label: 'Partial breakdown', tone: 'warning', hint: 'Part of the synced total is not broken down into positions.' };
     else if (unvalued) status = { label: `${unvalued} unvalued`, tone: 'warning', hint: `${unvalued === 1 ? 'One position has' : `${unvalued} positions have`} no value yet, so the account total leaves ${unvalued === 1 ? 'it' : 'them'} out.` };
     else if (overdue) status = { label: account.source === 'manual' ? 'Check balance' : 'Sync overdue', tone: 'warning', hint: account.source === 'manual' ? `Balance not confirmed for over ${privateOnly ? 3 : 1} month${privateOnly ? 's' : ''}.` : 'The last successful sync is more than two days old.' };

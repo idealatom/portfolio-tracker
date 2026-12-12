@@ -169,7 +169,6 @@ export async function fetchStockQuotes(stocks: Instrument[], state: PortfolioDat
         const details = { symbol: instrument.symbol, accountId };
         errors.push(ownIt ? sourceProblem('ownit', error, 'ownit_unavailable', details)
           : sourceProblem('equity', error, 'stock_unavailable', details));
-        if (ownIt && saved && !saved.stale) quotes.push({ ...saved, stale: true });
       }
     }));
   }

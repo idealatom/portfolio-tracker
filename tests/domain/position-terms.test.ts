@@ -103,6 +103,7 @@ describe('position entry price and exit commissions', () => {
   it('uses entry price only when no quote exists and retains stale market quotes', () => {
     const listed = { ...position, instrumentId: instrument.id };
     expect(evaluatePosition(listed, [instrument], [], now)).toMatchObject({ valueUsd: '950', priceKind: 'manual', stale: false });
+    expect(evaluatePosition({ ...listed, observationId: 'account-total' }, [instrument], [], now)).toMatchObject({ valueUsd: '950', priceKind: 'manual' });
     expect(evaluatePosition(listed, [instrument], [], '2026-11-02T00:00:00Z')).toMatchObject({ valueUsd: '950', stale: true, priceKind: 'manual' });
     expect(evaluatePosition(listed, [instrument], [{ ...quote('15'), stale: true }], now)).toMatchObject({ valueUsd: '1350', stale: true, priceKind: 'delayed' });
   });
