@@ -344,6 +344,21 @@ test('empty overview leads directly to the first account', async ({ page }, test
   await expect(page.getByRole('dialog', { name: 'Add asset' })).toBeVisible();
 });
 
+test('history shows the selected value until the pointer leaves or the next tap outside', async ({ page }, testInfo) => {
+  await addAccount(page);
+  await addCash(page, 'History reserve', '100');
+  await page.goto('/');
+  const chart = page.locator('.chart-panel.hero');
+  const canvas = chart.locator('canvas');
+  const tip = chart.locator('.chart-tip');
+  if (testInfo.project.use.hasTouch) await canvas.tap();
+  else await canvas.hover();
+  await expect(tip.locator('strong')).toBeVisible();
+  if (testInfo.project.use.hasTouch) await chart.locator('.chart-value').tap();
+  else await chart.locator('.chart-value').hover();
+  await expect(tip).toBeHidden();
+});
+
 test('history explains an empty date range and recovers from reversed dates', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'History reserve', '100');

@@ -235,7 +235,11 @@ describe('DeBank amounts priced by the market', () => {
     priceWalletHoldings(state, new Map(), { bump: true });
     await check(100, 3600);
     expect(state.positions[0]).toMatchObject({ priceMismatch: true, version });
-    await check(120);
+    // A smaller balance is exempt from new warnings, but it cannot mask a known bad token match.
+    state.positions[0].sourceValueUsd = '10';
+    await check(1000);
+    expect(state.positions[0].priceMismatch).toBe(true);
+    await check(12);
     expect(state.positions[0].priceMismatch).toBeUndefined();
     expect(state.positions[0].version).toBe(version + 1);
     state.positions[0].observedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();

@@ -111,12 +111,12 @@ export async function fetchCryptoHistory(instruments: Instrument[], fetchImpl: t
 
 /**
  * Whether a market valuation agrees with the wallet source's own value of the same holding. Small holdings are not
- * compared, because the source rounds them to whole dollars; above that a 20% gap points to a wrong token match.
+ * compared on first assignment because the source rounds them to whole dollars. A known mismatch needs an actual match.
  */
-export function pricesAgree(sourceValueUsd: string, marketValueUsd: string): boolean {
+export function pricesAgree(sourceValueUsd: string, marketValueUsd: string, recheck = false): boolean {
   const source = new Decimal(sourceValueUsd).abs();
-  if (source.lt(25)) return true;
-  return new Decimal(marketValueUsd).abs().minus(source).abs().div(source).lte('0.2');
+  if (!recheck && source.lt(25)) return true;
+  return new Decimal(marketValueUsd).abs().minus(source).abs().lte(source.times('0.2'));
 }
 
 /** USD exchange rates of the given currencies from Frankfurter, as quotes of USD per unit. USD itself needs no request. */

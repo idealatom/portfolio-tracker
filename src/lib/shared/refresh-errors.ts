@@ -14,8 +14,6 @@ const debank: Record<string, string> = {
   source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',
   source_age_unknown: 'DeBank did not confirm how fresh its data is. Previous values and the last successful sync have been kept.',
   details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
-  price_mismatch: 'The last price check differed from DeBank by more than 20%. This holding keeps its DeBank value until a new check agrees.',
-  market_price_mismatch: 'The last market price differed from the DeBank balance by more than 20%. The market price is still used. Sync DeBank to check again.',
   source_unverified: 'Automatic DeBank sync is not configured.',
   manual_confirmation_required: 'This wallet is valued by hand: confirm or edit its value instead of syncing it.',
   older_source_observation: 'DeBank returned data older than the last sync, so the newer values were kept.',
@@ -99,6 +97,11 @@ const stocks: Record<string, string> = {
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
+  if (problem.code === 'price_mismatch' || problem.code === 'market_price_mismatch') {
+    const check = `The market value of ${problem.symbol || 'a token'} differed from DeBank by more than 20% at the last check.`;
+    return problem.code === 'price_mismatch' ? `${check} This holding keeps its DeBank value until a new check agrees.`
+      : `${check} The market price is still used. Sync DeBank to check again.`;
+  }
   const known = [debank, bitcoin, binance, romanson, prices].find(messages => problem.code in messages);
   if (known) return known[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;

@@ -156,6 +156,8 @@
   });
 </script>
 
+<svelte:window onpointerdown={(event) => { if (event.target !== canvas) pointer = null; }} />
+
 <section class="chart-panel" class:hero>
   <div class="chart-head">
     <div class="chart-headline">
@@ -184,7 +186,8 @@
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   <div class="chart-wrap" aria-busy={historyLoading} role="img" aria-label={`${title} history. Gaps and partial valuations are not connected.`}>
     <canvas bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height} class="chart-canvas" aria-hidden="true"
-      onpointermove={inspect} onpointerdown={inspect} onpointerleave={() => pointer = null} onpointercancel={() => pointer = null}></canvas>
+      onpointermove={inspect} onpointerdown={inspect} onpointercancel={() => pointer = null}
+      onpointerleave={(event) => { if (event.pointerType !== 'touch') pointer = null; }}></canvas>
     {#if tooltip && scale}
       {@const { point, delta, note, x } = tooltip}
       <div class="chart-crosshair" style:left={`${x}px`} style:top={`${scale.top}px`} style:height={`${scale.bottom - scale.top}px`}></div>

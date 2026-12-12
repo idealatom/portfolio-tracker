@@ -24,6 +24,8 @@ export interface AccountRow {
   withoutSlot: boolean;
   /** The source refused or failed the last attempt; scheduled waits are not problems. */
   problem: RefreshProblem | undefined;
+  /** Price checks still open alongside the primary sync status. */
+  otherPriceChecks: RefreshProblem[];
   /** The last attempt waits for a schedule, a cooldown or the daily allowance. */
   waiting: RefreshProblem | undefined;
   /** A refresh started too soon after the last one put this account's sync off. */
@@ -65,13 +67,16 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     const shownValue = account.archived || (countsOnSync && value?.missingCount) ? null : value?.valueUsd ?? (countsOnSync && account.totalObservedAt ? '0' : null);
 
     const currentError = refresh?.errors?.find(error => error.accountId === account.id);
-    const lastError = currentError ?? refresh?.accountErrors?.find(error => error.accountId === account.id);
+    const outstanding = refresh?.accountErrors?.filter(error => error.accountId === account.id) ?? [];
+    const lastError = currentError ?? outstanding[0];
     const sourceError = lastError?.code === 'wallet_limit' ? undefined : lastError;
     const withoutSlot = outsideSyncLimit.has(account.id);
     // A refresh started less than a minute after the last one puts off every sync it would have run.
     const putOff = !withoutSlot && refresh?.status === 'deferred' && ((!!currentError && currentError.code !== 'wallet_limit') || !refresh.errors?.length);
     const syncs = isSynced(account) && !account.archived;
     const problem = syncs && sourceError && !waits.has(sourceError.code) ? sourceError : undefined;
+    const otherPriceChecks = outstanding.filter(error => (error.code === 'price_mismatch' || error.code === 'market_price_mismatch')
+      && (withoutSlot || error.code !== problem?.code || error.symbol !== problem.symbol));
     const waiting = syncs && sourceError && waits.has(sourceError.code) ? sourceError : undefined;
     const retryAfter = withoutSlot ? null : putOff && !currentError ? refresh?.nextAvailableAt : sourceError?.retryAfter;
     const provider = isSynced(account) ? SYNC_SOURCES[account.source].provider : null;
@@ -96,7 +101,7 @@ export function describeAccounts(data: PortfolioData, valuation: PortfolioValuat
     else if (overdue) status = { label: account.source === 'manual' ? 'Check balance' : 'Sync overdue', tone: 'warning', hint: account.source === 'manual' ? `Balance not confirmed for over ${privateOnly ? 3 : 1} month${privateOnly ? 's' : ''}.` : 'The last successful sync is more than two days old.' };
     else status = syncs ? { label: 'Last sync successful', tone: 'ok' } : { label: '', tone: 'neutral' };
     const tone: Tone = status.tone === 'warning' ? 'warning' : syncs ? 'ok' : 'neutral';
-    return { account, value, shownValue, share: null, positions, lastSync, updated, syncs, provider, withoutSlot, problem, waiting, putOff: putOff && syncs, retryAfter, unitemized, sameNames: accountsWithSameName(account, data.accounts), overdue, status, tone };
+    return { account, value, shownValue, share: null, positions, lastSync, updated, syncs, provider, withoutSlot, problem, otherPriceChecks, waiting, putOff: putOff && syncs, retryAfter, unitemized, sameNames: accountsWithSameName(account, data.accounts), overdue, status, tone };
   });
   // Shares compare the positive balances of current accounts, so a debt neither counts nor gets a share.
   const total = rows.reduce((sum, row) => row.shownValue === null ? sum : sum.plus(Decimal.max(0, row.shownValue)), new Decimal(0));

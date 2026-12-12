@@ -55,7 +55,7 @@ export function priceWalletHoldings(state: PortfolioData, prices: FetchedPrices,
     const quote = instrument ? latest.market(instrument.id) : undefined;
     // A cached quote, a stale quote or an expired daily balance cannot resolve a warning.
     if (!instrument || !quote || quote.stale || Date.parse(quote.fetchedAt) - Date.parse(position.observedAt) >= 86_400_000) continue;
-    if (!pricesAgree(source, new Decimal(position.quantity).times(quote.price).toFixed())) {
+    if (!pricesAgree(source, new Decimal(position.quantity).times(quote.price).toFixed(), position.priceMismatch)) {
       mismatches.push({ accountId: position.accountId, symbol: position.name, code: market ? 'market_price_mismatch' : 'price_mismatch' });
       if (!position.priceMismatch) {
         position.priceMismatch = true;
