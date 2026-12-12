@@ -110,8 +110,9 @@ export function drawHistory(canvas: HTMLCanvasElement, points: Point[], layout: 
     ctx.setLineDash(first.partial ? [2, 4] : []);
     ctx.strokeStyle = stroke;
     ctx.beginPath();
-    if (segment.length === 1) {
-      ctx.arc(x(first.time), y(first.value), 3.5, 0, Math.PI * 2);
+    // The first few equal balances can share a single pixel in a month or year view.
+    if (x(last.time) - x(first.time) < 1 && segment.every(point => point.value === last.value)) {
+      ctx.arc(x(last.time), y(last.value), 3.5, 0, Math.PI * 2);
       ctx.fillStyle = stroke;
       ctx.fill();
       continue;
