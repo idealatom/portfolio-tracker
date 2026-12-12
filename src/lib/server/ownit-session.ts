@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
-import { isUuid } from '../domain/index.ts';
+import { isUuid, ownItSlugPattern } from '../domain/index.ts';
 import { fetchJson, jsonObject, SourceError } from './http.ts';
 
 const ownItApi = 'https://api.ownitmarkets.com';
@@ -10,7 +10,7 @@ const statusPath = '/auth/user/status?bootstrap=1';
 const sendPath = '/auth/user/magic-link';
 const verifyPath = '/auth/user/magic-link/verify';
 type Endpoint = typeof statusPath | typeof sendPath | typeof verifyPath | '/ui/account/usd-balance' |
-  `/ui/investment-history?offset=${number}&limit=100`;
+  `/ui/investment-history?offset=${number}&limit=100` | `/ui/opportunities/${string}`;
 const fail = (code: string): never => { throw new SourceError('ownit_' + code); };
 
 /** A fresh client per login or refresh, with cookies only for the fixed OwnIt API origin. */
@@ -69,6 +69,11 @@ export class OwnItSession {
 
   history(offset: number, transport: typeof fetch) {
     return this.request(`/ui/investment-history?offset=${offset}&limit=100`, transport);
+  }
+
+  opportunity(slug: string, transport: typeof fetch) {
+    if (!ownItSlugPattern.test(slug)) return fail('invalid_response');
+    return this.request(`/ui/opportunities/${slug}`, transport);
   }
 
   cash(transport: typeof fetch) {

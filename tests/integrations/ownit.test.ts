@@ -19,7 +19,8 @@ const base = {
 };
 let rows: Record<string, unknown>[], signedAs: string;
 let db: PGlite, server: ReturnType<typeof createHandler>, cookie: string;
-let failure: 'partial' | 'expired' | 'missing' | 'denied' | 'mismatch' | 'badcash' | 'outage' | 'bad_email' | undefined;
+let failure: 'partial' | 'expired' | 'missing' | 'denied' | 'mismatch' | 'badcash' | 'outage' | 'bad_email' | 'wrong_deal' | undefined;
+let details: string[];
 let listingDate: string | null, terms: Record<string, unknown>;
 let quotePrice: number, verified: number, reads: number, availableUsd: bigint;
 let sessionCookie: string, rotate: boolean;
@@ -48,18 +49,22 @@ const transport: typeof fetch = async (input, init) => {
     return Response.json({}, { headers: { 'set-cookie': 'active=private-session; HttpOnly; Secure; Path=/' } });
   }
   expect(init?.method ?? 'GET').toBe('GET');
-  if (url.pathname.startsWith('/ui/opportunities')) {
+  if (url.pathname.endsWith('/market-quote')) {
     expect(headers.has('cookie')).toBe(false);
     expect(headers.has('X-OwnIt-Session')).toBe(false);
-    if (url.pathname === '/ui/opportunities') return Response.json({ items: [
-      { id: deal, slug: 'test-ipo', name: 'Different label', listingDate, content: { image: { src: icon }, ...terms } }
-    ], totalCount: 1, nextOffset: null });
     if (failure === 'outage') return Response.json({}, { status: 502 });
     if (failure === 'missing') return Response.json({}, { status: 404 });
     return Response.json({ symbol: failure === 'mismatch' ? 'INVALID' : '9941.HK', usdPrice: quotePrice, quotedAt: new Date().toISOString() });
   }
   expect(headers.get('cookie')).toBe(sessionCookie);
   expect(headers.get('X-OwnIt-Session')).toBe('private-id');
+  if (url.pathname.startsWith('/ui/opportunities/')) {
+    const slug = url.pathname.split('/').at(-1)!;
+    details.push(slug);
+    const row = rows.find(r => r.slug === slug)!;
+    return Response.json({ id: failure === 'wrong_deal' ? crypto.randomUUID() : row.opportunityId, slug,
+      name: 'Different label', listingDate: row.marketTicker ? listingDate : null, content: { image: { src: icon }, ...terms } });
+  }
   if (url.pathname === '/ui/account/usd-balance') return Response.json({
     investableUnits: failure === 'badcash' ? null : String(availableUsd * 10n ** 36n), withdrawableUnits: String(20n * 10n ** 36n)
   });
@@ -106,7 +111,8 @@ async function restart(password = PASSWORD) {
 }
 
 beforeEach(async () => {
-  rows = [base, { ...base, opportunityId: crypto.randomUUID(), allocationExact: '0', allocation: '0', sharesSold: '80' }];
+  rows = [base, { ...base, opportunityId: crypto.randomUUID(), slug: 'closed', allocationExact: '0', allocation: '0', sharesSold: '80' }];
+  details = [];
   signedAs = identity;
   sessionCookie = 'active=private-session';
   rotate = false;
@@ -124,6 +130,7 @@ afterEach(async () => { await db?.close(); });
 it('connects by email, reads all pages, applies allocation fees once, separates cash and protects session material', async () => {
   const state = await connect();
   expect(reads).toBe(2);
+  expect(details).toEqual(['test-ipo']);
   expect(state.positions).toHaveLength(2);
   const p = state.positions.find((row: Position) => row.assetType === 'equity');
   expect(new Decimal(p.entryPrice).toFixed(2)).toBe('10.10');
@@ -360,6 +367,48 @@ it('connects during a quote outage and only uses the entry price after switching
   const response = await save({ ...before.accounts[0], source: 'manual' });
   expect(response.status).toBe(200);
   expect(evaluatePortfolio((await response.json()).state)).toMatchObject({ valueUsd: '825', quality: 'complete' });
+});
+
+it('refreshes missing logos and locks from the signed-in round once per slug, even for existing holdings', async () => {
+  rows = [base, { ...base, chainId: 56 }, { ...base, slug: 'pending', pending: true }];
+  terms = { image: null };
+  const before = await connect();
+  expect(details).toEqual(['test-ipo']);
+  const previous = before.positions.find((p: Position) => p.assetType === 'equity');
+  expect(previous.iconUrl).toBeUndefined();
+  terms = { keyTerms: [{ label: 'Lock-up', value: '12 months' }] };
+  const { state } = await refresh(before.accounts[0].id);
+  expect(details).toEqual(['test-ipo', 'test-ipo']);
+  expect(state.positions.find((p: Position) => p.id === previous.id)).toMatchObject({
+    iconUrl: 'https://ownitmarkets.com' + icon, locked: true, unlockAt: '2027-01-15T00:00:00Z'
+  });
+  expect(evaluatePortfolio(state).valueUsd).toEqual(evaluatePortfolio(before).valueUsd);
+  failure = 'wrong_deal';
+  const invalid = await refresh(before.accounts[0].id);
+  expect(invalid.refresh.errors[0].code).toBe('ownit_invalid_response');
+  expect(invalid.state.positions).toEqual(state.positions);
+});
+
+it('keeps a confirmed lock undated until listing and uses calendar months only for explicit terms', async () => {
+  terms = { keyTerms: [{ label: 'Lock-up', value: '12 months' }] };
+  rows = [{ ...base, marketTicker: null }];
+  const before = await connect();
+  const accountId = before.accounts[0].id;
+  const p = before.positions.find((p: Position) => p.assetType === 'private');
+  expect(p).toMatchObject({ locked: true, unlockAt: null, iconUrl: 'https://ownitmarkets.com' + icon });
+  rows = [base];
+  const holding = async () => (await refresh(accountId)).state.positions.find((row: Position) => row.id === p.id);
+  listingDate = '2099-01-01';
+  expect(await holding()).toMatchObject({ locked: true, unlockAt: null });
+  listingDate = '2024-02-29';
+  for (const text of ['12 months', '12 months lock-up', '12 months lock-ups', '12 months from the listing date.']) {
+    terms = { descriptionHtml: `<p><strong>Lock-up:</strong> ${text}</p>` };
+    expect(await holding()).toMatchObject({ locked: true, unlockAt: '2025-02-28T00:00:00Z' });
+  }
+  terms = { keyTerms: [{ label: 'Lock-up', value: '6 months' }] };
+  expect((await holding()).unlockAt).toBe('2024-08-29T00:00:00Z');
+  terms = { keyTerms: [{ label: 'Lock-up', value: '12 months after purchase' }] };
+  expect((await holding()).unlockAt).toBeNull();
 });
 
 it('uses dated HTML lock terms consistently after release and avoids inferring a date from conflicting terms', async () => {

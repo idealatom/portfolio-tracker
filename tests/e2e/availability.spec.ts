@@ -73,10 +73,12 @@ test('shows the last market quote fetch beside Refresh prices and keeps it after
   await expect(updated).toHaveAttribute('datetime', latest);
 });
 
-test('includes the days left in the Assets lock tooltip when the date is known', async ({ page }, testInfo) => {
+test('shows the unlock date in Assets and the days left in the tooltip', async ({ page }, testInfo) => {
   await page.goto('/assets');
   const lock = (name: string) => page.locator('.asset-row:visible, .mobile-asset:visible').filter({ hasText: name }).locator('.position-availability');
   const dated = lock('Listed locked stock');
+  await expect(dated).toHaveText('Locked until Oct 30, 2026');
+  await expect(lock('Unknown-date venture')).toHaveText('Locked');
   await expect(dated).toHaveAccessibleDescription('Locked until Oct 30, 2026 (3 days left)');
   await expect(lock('Unknown-date venture')).toHaveAccessibleDescription('Locked — date unknown');
   await dated.hover();

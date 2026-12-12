@@ -1,11 +1,11 @@
 import { parse } from 'node-html-parser';
-import { Decimal, isDecimal, isIsoDate, isIsoDay, isOwnItListing, isUuid, mergeQuotes, newInstrument, newObservation, newPosition, validatePosition } from '../domain/index.ts';
+import { Decimal, isDecimal, isIsoDay, isOwnItListing, isUuid, mergeQuotes, newInstrument, newObservation, newPosition, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position } from '../domain/types.ts';
 import { ownItIconOrigin, safeIconUrl } from '../shared/icon-origins.ts';
 import type { RefreshProblem } from '../shared/refresh-errors.ts';
 import type { Database } from './database.ts';
-import { fetchJson, jsonObject, SourceError, withBudget } from './http.ts';
-import { ownItOpportunities, OwnItSession } from './ownit-session.ts';
+import { jsonObject, SourceError, withBudget } from './http.ts';
+import { OwnItSession } from './ownit-session.ts';
 import { fetchStockQuotes } from './stocks.ts';
 import type { SyncContext, SyncOutcome } from './types.ts';
 
@@ -45,33 +45,45 @@ async function pages(read: (offset: number) => Promise<Doc>) {
   }
 }
 
-async function catalog(transport: typeof fetch) {
-  const items = await pages(async offset => object(await fetchJson(transport, ownItOpportunities + '?status=ALL&limit=100&offset=' + offset,
-    { source, timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024 })));
+/** The public catalog omits private rounds. Read just the rounds still held, once per slug. */
+async function heldDeals(slugs: string[], session: OwnItSession, transport: typeof fetch) {
   const deals = new Map<string, Doc>();
-  for (const item of items) {
-    check(isUuid(item.id) && !deals.has(item.id));
-    deals.set(item.id, item);
+  for (let i = 0; i < slugs.length; i += 4) {
+    await Promise.all(slugs.slice(i, i + 4).map(async slug => {
+      const deal = await session.opportunity(slug, transport);
+      check(deal.slug === slug);
+      deals.set(slug, deal);
+    }));
   }
   return deals;
 }
 
-/** Older deals put the same labelled terms in paragraphs. Only an explicit full unlock has a known date. */
-function lockTerms(content: Doc | undefined, listingDate: unknown) {
+/** Older deals put the same labelled terms in paragraphs. Never assume a term based on the deal type. */
+function lockTerms(content: Doc, listingDate: string | null) {
   const locks = new Set<string>();
-  if (Array.isArray(content?.keyTerms)) {
+  if (Array.isArray(content.keyTerms)) {
     for (const term of content.keyTerms) {
       if (term?.label === 'Lock-up' && typeof term.value === 'string') locks.add(term.value.trim());
     }
   }
-  if (typeof content?.descriptionHtml === 'string') {
+  if (typeof content.descriptionHtml === 'string') {
     for (const p of parse(content.descriptionHtml).querySelectorAll('p')) {
       const match = /^Lock-up\s*:\s*(.+)$/i.exec(p.text.trim());
       if (match) locks.add(match[1].trim());
     }
   }
-  const unlockAt = locks.size === 1 && locks.has('Full unlock') && isIsoDay(listingDate) ? listingDate + 'T00:00:00Z' : null;
-  return { locked: unlockAt ? true : undefined, withdrawalRestriction: [...locks].join(' / '), unlockAt };
+  const withdrawalRestriction = [...locks].join(' / ');
+  const duration = /^(\d{1,3}) months?(?: lock-ups?| from the listing date)?\.?$/i.exec(withdrawalRestriction);
+  const months = duration ? Number(duration[1]) : withdrawalRestriction === 'Full unlock' ? 0 : null;
+  if (months === null) return { withdrawalRestriction };
+  if (!listingDate) return { withdrawalRestriction, locked: months > 0 ? true : undefined };
+
+  // Calendar months from the listing, clamping the day at the end of the target month.
+  const date = new Date(listingDate);
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
+  return { withdrawalRestriction, locked: true, unlockAt: date.toISOString().slice(0, 10) + 'T00:00:00Z' };
 }
 
 /** Use the current allocation for shares and the reported remaining cost for the average entry. */
@@ -101,8 +113,17 @@ function investmentTerms(row: Doc, allocation: InstanceType<typeof Decimal>) {
 export async function syncOwnIt(session: OwnItSession, account: Account, state: PortfolioData, rpc: Database,
   transport: typeof fetch, errors: RefreshProblem[] = []) {
   const request = withBudget(transport, 35_000);
-  const rows = await pages(offset => session.history(offset, request));
-  const [cash, deals] = await Promise.all([session.cash(request), rows.length ? catalog(request) : new Map<string, Doc>()]);
+  const history = await pages(offset => session.history(offset, request));
+  const holdings = history.flatMap(row => {
+    check(typeof row.pending === 'boolean');
+    if (row.pending) return [];
+    const allocation = amount(row.allocationExact);
+    if (allocation.isZero()) return [];
+    check(typeof row.slug === 'string');
+    return [{ row, slug: row.slug, allocation }];
+  });
+  const slugs = [...new Set(holdings.map(holding => holding.slug))];
+  const [cash, deals] = await Promise.all([session.cash(request), heldDeals(slugs, session, request)]);
   const units = cash.investableUnits;
   check(typeof units === 'string' && /^\d{1,80}$/.test(units));
 
@@ -122,36 +143,33 @@ export async function syncOwnIt(session: OwnItSession, account: Account, state: 
     next.set(position.id, position);
     previous.delete(pool);
   }
-  for (const row of rows) {
-    check(typeof row.pending === 'boolean');
-    if (row.pending) continue;
-    const { opportunityId: id, opportunityName, chainId, tokenAddress, slug, marketTicker } = row;
+  for (const { row, slug, allocation } of holdings) {
+    const { opportunityId: id, opportunityName, chainId, tokenAddress, marketTicker } = row;
     check(isUuid(id) && typeof opportunityName === 'string' && opportunityName.trim() && opportunityName.length <= 180
       && (chainId === null || Number.isSafeInteger(chainId))
       && (tokenAddress === null || (typeof tokenAddress === 'string' && /^[a-zA-Z0-9]{1,128}$/.test(tokenAddress))));
     const key = 'ownit:' + id + ':' + chainId + ':' + (typeof tokenAddress === 'string' && tokenAddress.startsWith('0x') ? tokenAddress.toLowerCase() : tokenAddress);
     check(!seen.has(key));
     seen.add(key);
-    const allocation = amount(row.allocationExact);
-    if (allocation.isZero()) continue;
     check(typeof row.token === 'string' && ['USD', 'USDT', 'USDC'].includes(row.token.toUpperCase()));
-    const deal = deals.get(id);
-    const content = deal && object(deal.content);
-    const src = content?.image && object(content.image).src;
+    const deal = deals.get(slug);
+    check(deal && deal.id === id);
+    const content = object(deal.content);
+    const src = content.image && object(content.image).src;
     const iconUrl = typeof src === 'string' && src.startsWith('/images/') ? safeIconUrl(ownItIconOrigin + src) ?? undefined : undefined;
     const name = opportunityName.trim();
-    const date = deal?.listingDate;
+    const date = deal.listingDate;
     check(date == null || isIsoDay(date));
     const listed = marketTicker != null && (date ? date <= now.slice(0, 10) : row.purchasePriceUsd !== null);
     let listing: Instrument | undefined;
     if (listed) {
-      check(row.purchasePriceUsd !== null && typeof marketTicker === 'string' && typeof slug === 'string' && (!deal || deal.slug === slug));
+      check(row.purchasePriceUsd !== null && typeof marketTicker === 'string');
       listing = saved.get(slug) ?? listings.get(slug) ?? newInstrument({ id: 'ownit:' + slug, provider: source, providerId: slug,
         symbol: marketTicker, assetType: 'equity', name, exchange: typeof row.listingMarket === 'string' ? row.listingMarket : 'OwnIt', iconUrl: iconUrl ?? null });
       check(isOwnItListing(listing) && listing.symbol === marketTicker);
       listings.set(slug, listing);
     }
-    add(key, name, { iconUrl, ...lockTerms(content, date), ...investmentTerms(row, allocation),
+    add(key, name, { iconUrl, ...lockTerms(content, listed && date ? date : null), ...investmentTerms(row, allocation),
       ...(listing ? { assetType: 'equity', instrumentId: listing.id, valuationMode: 'market' }
         : { assetType: 'private', valuationMode: 'manual_total', manualTotalValue: allocation.toFixed() }) });
   }

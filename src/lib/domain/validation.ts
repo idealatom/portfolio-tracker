@@ -38,10 +38,12 @@ export function isUuid(value: unknown): value is string {
 
 export const yahooSymbolPattern = /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/;
 
+export const ownItSlugPattern = /^[a-z0-9][a-z0-9-]{0,159}$/;
+
 export function isOwnItListing(row: Instrument): boolean {
   return row.provider === 'ownit' && row.assetType === 'equity' && row.currency === 'USD'
     && row.quoteUnitFactor === '1' && !!row.exchange && !!row.providerId
-    && /^[a-z0-9][a-z0-9-]{0,159}$/.test(row.providerId) && yahooSymbolPattern.test(row.symbol)
+    && ownItSlugPattern.test(row.providerId) && yahooSymbolPattern.test(row.symbol)
     && (row.id === 'ownit:' + row.providerId || isUuid(row.id));
 }
 
