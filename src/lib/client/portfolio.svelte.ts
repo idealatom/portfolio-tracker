@@ -127,6 +127,7 @@ export const portfolio = new class {
     // The same state again is left in place, so charts keep the history they loaded for it.
     const same = typeof response.tag === 'string' && response.tag === this.tag;
     if ('state' in response && !same) {
+      if (this.data) this.positionHistory = null;
       this.data = response.state;
       applyNumberStyle(response.state?.settings);
       this.history = response.history ?? historyStatus(response.state?.snapshots);
@@ -227,7 +228,7 @@ export const portfolio = new class {
       this.startHistory = null;
       return early.snapshots;
     }
-    const response = await this.request('read', { from: from ?? '1970-01-01T00:00:00.000Z', ...(to ? { to } : {}), historyDetails: details });
+    const response = await this.request('read', { snapshotsOnly: true, from: from ?? '1970-01-01T00:00:00.000Z', ...(to ? { to } : {}), historyDetails: details });
     return (response.state as PortfolioData | null)?.snapshots ?? [];
   }
 
@@ -368,7 +369,7 @@ export const portfolio = new class {
     return this.run(async () => {
       if (!this.online) throw new Error('You are offline. Existing values have been kept.');
       if (this.demo) { toasts.info('Demo mode uses manual values. Market data refreshes on a running server.', { key: 'refresh' }); return; }
-      const response = await this.applyEdit('refresh', { accountId, trigger });
+      const response = await this.applyEdit('refresh', { accountId, trigger, known: this.tag });
       if (trigger !== 'manual') return;
       const status = response.refresh?.status;
       if (status === 'complete') toasts.success('Manual balances keep their confirmation dates.', { key: 'refresh', title: 'Refresh completed' });
@@ -425,8 +426,10 @@ export const portfolio = new class {
       } else {
         let backup: unknown;
         try { backup = JSON.parse(text); } catch { throw new Error('Choose a valid JSON portfolio backup.'); }
-        const { issues, accounts, positions, snapshots, valid, canRestore }: ReturnType<typeof previewImport> & { canRestore: boolean } = (await this.request('preview_import', { backup })).preview;
-        pending = { format: 'json', backup, version, issues, counts: { accounts, positions, snapshots }, canConfirm: valid && canRestore, warning: canRestore ? undefined : 'A backup can only be restored into an empty portfolio. This one holds accounts or history.' };
+        const { issues, accounts, positions, snapshots, valid, canRestore, repairedLinks }: ReturnType<typeof previewImport> & { canRestore: boolean } = (await this.request('preview_import', { backup })).preview;
+        const warning = !canRestore ? 'A backup can only be restored into an empty portfolio. This one holds accounts or history.'
+          : repairedLinks ? `Restore will remove ${repairedLinks} outdated balance ${repairedLinks === 1 ? 'link' : 'links'} from moved manual holdings. Values and history stay unchanged.` : undefined;
+        pending = { format: 'json', backup, version, issues, counts: { accounts, positions, snapshots }, canConfirm: valid && canRestore, warning };
       }
       if (this.pendingImport === file) this.pendingImport = pending;
     });

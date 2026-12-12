@@ -50,6 +50,9 @@
     <div class="sync-line" aria-live="polite">
       <span class="status-badge" class:warning={row.status.tone === 'warning'}>{row.status.label || 'Last sync successful'}</span>
       {#if explained}<span class:warning={!!row.problem || row.withoutSlot}>{explained}</span>{/if}
+      {#each row.otherPriceChecks as check}
+        <span class="warning">{refreshProblemMessage(check)}</span>
+      {/each}
       {#if row.syncs && row.retryAfter}<span>{nextAttempt}: {dateTime(row.retryAfter, data.settings)}</span>{/if}
       {#if row.lastSync?.sourceAge}<span>DeBank data age: {row.lastSync.sourceAge}</span>{/if}
     </div>

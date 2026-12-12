@@ -17,7 +17,7 @@ PUBLIC_DEMO_MODE=true npm run dev
 
 This is the demo: an empty workspace that lives in the browser tab and needs no server or database. It is restricted to `localhost` and `127.0.0.1`, and uses the same mutation validation and decimal calculations as the server. For a realistic sample portfolio, run `node scripts/demo-seed.ts > demo.json` and store the file's contents as `sessionStorage['portfolio-demo']` in the demo tab, then reload.
 
-To develop against a real database, start a PostgreSQL and name it in `.env`:
+Use a dedicated empty PostgreSQL database for the first start. The installer checks for existing objects in `public`, an `auth` schema and the cluster roles `anon`, `authenticated` and `service_role` before applying legacy migrations. Configure the connection in `.env`.
 
 ```sh
 docker run -d --name portfolio-dev-db -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5432:5432 postgres:17-alpine
@@ -75,7 +75,7 @@ The upgrade removes stored Romanson credentials. Existing balances stay in the s
 A DeBank sync (daily, or **Sync DeBank**) records amounts only. To stop checking a wallet, switch its balance source to **Manual**: its holdings stay, now edited by hand, and tokens with a market price keep it. Every token row and every DeFi row with a token amount (supplied, borrowed, staked) is valued as amount × the latest DefiLlama price for that token on that network; a borrowed amount counts as debt. Prices refresh hourly, and a sync fetches fresh prices for the wallet it reads.
 
 - **Shared instruments.** A priced token becomes the shared instrument `defillama:<chain id>:<contract | native>`. Native coins use DefiLlama's CoinGecko key (ETH on L2s as `coingecko:ethereum`, HYPE as `coingecko:hyperliquid`).
-- **Fallbacks.** A token DefiLlama does not price, prices with a confidence below 0.9, or values more than 20% away from DeBank's own value (for holdings of at least $25) keeps DeBank's value from the last sync and is labelled as such. A mismatch is reported on the wallet as `price mismatch`. Net DeFi positions without a token breakdown keep DeBank's value.
+- **Price checks.** When assigning a market price to a DeBank holding, the tracker keeps the DeBank value if DefiLlama has no price, confidence is below 0.9, or the two values differ by more than 20% on a holding worth at least $25. A mismatch appears on the wallet as `price mismatch`. Once a token uses market prices, the check warns without overriding the market price, including during a full wallet sync. Each new quote is checked across wallets only when both the quote and the DeBank balance are less than one hour old. A warning survives balance updates and JSON restores until a fresh comparison agrees within 20% or DeBank’s rounding precision, even if the balance has fallen below $25. Net DeFi positions without a token breakdown keep DeBank's value.
 - **Wallet total.** DeBank wallets are valued by the sum of their positions. A position missing from the latest sync is closed. What DeBank's total counts beyond its listed rows stays as the wallet remainder at DeBank's value until the next sync: **Other tokens** within the rounding tolerance, **Not itemized** (with a warning) beyond it.
 - **Availability.** Wallet tokens are available; DeFi rows that DeBank labels Locked or Vesting are locked without a date.
 - **Change column.** Every stored market quote (crypto and stocks) adds an hourly point to `price_history`. Each newly held instrument also loads its recent history once: DefiLlama tokens 30 days every four hours plus the last 7 days hourly, Yahoo tickers about a month of hourly bars. Market-priced positions compare against that history, a foreign-currency quote converted at today's rate so the change is the asset's own price move; other positions compare saved daily snapshots, using one price per asset. Points older than 35 days thin to one per day. The column loads its history with one `position_history` request, started alongside the portfolio and shared by every view for ten minutes: the daily detailed snapshots of the period with only the fields that price a holding (about 0.3 MB for 30 days instead of 2.7 MB), plus market prices.
@@ -86,7 +86,7 @@ The DefiLlama terms grant a personal, non-commercial licence and prohibit republ
 
 Use **Private investments** for unlisted pre-IPO, venture and other private holdings. A name and manual total value are enough when the share count and entry price are unknown. After listing, choose **Stocks** and a verified ticker to use the existing automatic quote refresh. Entry price, general commission and profit commission are optional position fields shared across manually recorded assets with a quantity. Blank commissions mean zero. Entry price and currency remain separate from the quote; each position keeps its own terms.
 
-Held Yahoo stock/ETF quotes, OwnIt quotes, DefiLlama crypto prices and shared FX rates refresh once per clock hour, together, in the five-minute dispatcher's first run after hh:00. **Refresh prices** updates every held price older than a minute and loads any missing history at once; only the request time budget limits a run. DeBank wallets remain on a separate 24-hour automatic interval. Fetch time records a successful request; the actual market/source timestamp may be older when the market is closed or the source publishes daily rates.
+Held Yahoo stock/ETF quotes, OwnIt quotes, DefiLlama crypto prices and shared FX rates refresh once per clock hour, together, in the five-minute dispatcher's first run after hh:00. **Refresh prices** requests held prices older than a minute and loads missing history within the request time budget. Up to four history requests run in parallel. Failed and empty series become eligible for another attempt after 55 minutes. DeBank wallets remain on a separate 24-hour automatic interval. Fetch time records a successful request; the actual market/source timestamp may be older when the market is closed or the source publishes daily rates.
 
 Select % or the entry currency next to **General commission**. Switching units clears the amount. A percentage applies to invested capital at exit. For a percentage, the profit commission applies to the positive gross gain. For a fixed amount, proceeds cover that amount first, up to the sale value. The profit commission applies to any gain left after that deduction.
 
@@ -98,7 +98,7 @@ Overview includes an availability chart and a list of locked holdings, sorted by
 
 Accounts and manual positions can name a **Jurisdiction**: a country, or **Decentralized** for self-custody. A position takes its own, else its account's; an account without one counts as Decentralized when it is an EVM or Bitcoin wallet and as Unspecified otherwise. Overview shows the split **By jurisdiction**, and the asset list filters and groups by it.
 
-JSON and CSV transfers retain private investment types, entry prices, commissions, availability and jurisdictions. CSV adds optional `asset_name`, `entry_price`, `fee_percent` or `fee_amount`, `profit_fee_percent`, `locked`, `unlock_at`, `withdrawal_restriction` and `jurisdiction` columns (the last holds a position's own jurisdiction); existing CSV headers remain accepted.
+JSON and CSV transfers retain private investment types, entry prices, commissions, availability and jurisdictions. CSV accepts existing headers and adds optional `asset_name`, `entry_price`, `fee_percent` or `fee_amount`, `profit_fee_percent`, `locked`, `unlock_at`, `withdrawal_restriction`, `jurisdiction`, `price_reminder`, `kind`, `quote_unit_factor`, `provider`, `provider_id` and `native` columns. Import into an active manual account to keep appended positions separate from synchronized balances. For privately entered stocks and funds priced per unit without a `quote_unit_factor`, the preview shows the total at ×1. Confirm the scale and explicitly select those rows, or add the correct factor to the CSV.
 
 ## Connect a Binance account
 
@@ -135,6 +135,8 @@ Open the address in `APP_ORIGIN` (by default http://localhost:3000) and sign in 
 - `db`: PostgreSQL 17, with its data in the `portfolio-db` volume. Only the app connects to it.
 - `app`: the server. It serves the pages, the API and the MCP endpoint, applies new database migrations when it starts, and refreshes prices and wallets on a five-minute schedule.
 - `browser`: a headless Chrome that reads DeBank wallet pages. See [The browser for DeBank](#the-browser-for-debank).
+
+`GET /healthz` returns 204 when the app can query PostgreSQL and 503 when the database is unavailable or unconfigured.
 
 ### Reach it from your other devices
 
@@ -242,13 +244,13 @@ Connect your AI agent (Claude, ChatGPT, Cursor, Claude Code or any other MCP cli
 
 A token is **Read and edit** or **Read only**, up to 10 at a time. Only its SHA-256 hash is stored; revoking deletes it and the agent loses access at once. Tokens cannot manage tokens, end sessions or restore backups. An agent that runs outside your network, such as a chat app's connector, has to be able to reach the address: the MCP endpoint needs the instance to be on the internet, behind HTTPS.
 
-The endpoint speaks MCP over Streamable HTTP, statelessly, in both protocol eras: 2026-07-28 (per-request `_meta`, `server/discover`) and the `initialize` handshake of 2025-03-26 through 2025-11-25. Tools: `get_portfolio`, `get_history`, `find_instruments`, `export_portfolio` (read), and `save_account`, `archive_account`, `save_position`, `close_position`, `confirm_positions`, `refresh_prices`, `update_settings`, `import_positions_csv` (edit). Changes run the same server actions as the web app, with the same validation, snapshots and version checks; tools take only the fields that change. Apply `20261114120000_agent_tokens.sql` before deploying the API that serves it.
+The endpoint speaks MCP over Streamable HTTP, statelessly, in both protocol eras: 2026-07-28 (per-request `_meta`, `server/discover`) and the `initialize` handshake of 2025-03-26 through 2025-11-25. Tools: `get_portfolio`, `get_history`, `find_instruments`, `export_portfolio` (read), and `save_account`, `archive_account`, `delete_account`, `save_position`, `close_position`, `confirm_positions`, `refresh_prices`, `update_settings`, `import_positions_csv` (edit). Changes run the same server actions as the web app, with the same validation, snapshots and version checks; tools take only the fields that change. For `delete_account`, pass the top-level `version` reviewed by the user in `get_portfolio` as `expectedVersion`. After a conflict, read the portfolio and ask the user to confirm again. Apply `20261114120000_agent_tokens.sql` before deploying the API that serves it.
 
 ## Operating limits and recovery
 
 A portfolio holds up to 200 open manual positions, 10 active Bitcoin wallets and 10 agent tokens. How many wallets sync with DeBank depends on the browser that reads it: see [The browser for DeBank](#the-browser-for-debank). Manual and archived wallets never count. Browser reads run one at a time. History grows with the database on your own disk, and **Settings → Server** shows its size.
 
-No import changes market quotes. JSON restore remaps record IDs and requires an empty target. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
+No import changes market quotes. JSON restore remaps record IDs and requires an empty target. If an older backup links a moved manual holding to a missing or previous account balance, the preview reports how many obsolete links the restore will remove. Amounts and history stay intact. CSV adds selected validated positions only. Conflicting edits are rejected; retry with freshly loaded data instead of overwriting another device's work. Unknown provider values remain unknown, and failed imports/refreshes retain previous observations.
 
 ## Code map
 

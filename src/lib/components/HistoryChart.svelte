@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount, untrack, type Snippet } from 'svelte';
-  import type { ECharts } from 'echarts';
+  import { untrack, type Snippet } from 'svelte';
+  import { devicePixelRatio } from 'svelte/reactivity/window';
+  import { drawHistory, nearestPoint } from './history-plot.ts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { combineStockGroups, compactMoney, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
+  import { combineStockGroups, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
   import { numberStyle } from '#lib/client/number-style.svelte.ts';
   import { theme } from '#lib/client/theme.svelte.ts';
   import RollingNumber from './RollingNumber.svelte';
@@ -39,8 +40,10 @@
     return hero ? overviewMoney(value, evidence, true) : signedMoney(value, evidence);
   }
 
-  let container: HTMLDivElement;
-  let chart = $state<ECharts | null>(null);
+  let canvas: HTMLCanvasElement;
+  let width = $state(0), height = $state(0), tipWidth = $state(0);
+  let scale = $state.raw<ReturnType<typeof drawHistory>>();
+  let pointer = $state<number | null>(null);
   let period = $state('30D');
   let from = $state('');
   let to = $state('');
@@ -78,7 +81,7 @@
         return group ? { ...point, valueUsd: group.valueUsd, precision: group.precision, roundingErrorUsd: group.roundingErrorUsd, quality: group.missingCount ? 'partial' : point.quality } : null;
       }
       return point;
-    }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   });
   let first = $derived(points[0]);
   let last = $derived(points[points.length - 1]);
@@ -113,23 +116,6 @@
     return () => { cancelled = true; };
   });
 
-  onMount(() => {
-    let disposed = false;
-    let observer: ResizeObserver;
-    Promise.all([
-      import('echarts/core'),
-      import('echarts/charts').then(({ LineChart }) => LineChart),
-      import('echarts/components').then(({ GridComponent, TooltipComponent, AriaComponent }) => [GridComponent, TooltipComponent, AriaComponent]),
-      import('echarts/renderers').then(({ CanvasRenderer }) => CanvasRenderer)
-    ]).then(([echarts, line, components, renderer]) => {
-      if (disposed) return;
-      echarts.use([line, ...components, renderer]);
-      chart = echarts.init(container, undefined, { renderer: 'canvas' });
-      observer = new ResizeObserver(() => chart?.resize()); observer.observe(container);
-    }).catch(() => { if (!disposed) historyError = 'Could not load the chart. Reload the page to try again.'; });
-    return () => { disposed = true; observer?.disconnect(); chart?.dispose(); };
-  });
-
   function qualityNote(point: HistoryPoint) {
     if (point.unavailable) return 'Not valued at this time';
     if (point.quality === 'partial') return 'Valued portion only';
@@ -138,71 +124,39 @@
     return '';
   }
 
+  const samples = $derived(points.map(point => ({
+    time: Date.parse(point.timestamp), value: point.unavailable ? null : Number(point.valueUsd), partial: point.quality === 'partial'
+  })));
+
   $effect(() => {
-    if (!chart) return;
-    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the theme or the number style changes.
-    void theme.dark;
-    void [numberStyle.numberFormat, numberStyle.currencyFormat];
-    const style = getComputedStyle(container);
-    const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
-    const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
-    const surface = token('--surface', '#fff'), partial = token('--partial', '#b08a4a'), warning = token('--warning', '#986828');
-    const color = trend < 0 ? red : accent;
-    // Render the selected window even when its first days have no observations.
-    const min = invalidRange ? undefined : range.start ?? undefined;
-    const max = invalidRange || period === 'ALL' || (period === 'CUSTOM' && !to) ? undefined : range.end;
-    const span = (max ?? (last ? Date.parse(last.timestamp) : range.end)) - (min ?? (first ? Date.parse(first.timestamp) : range.end));
-    const axisDate = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000 ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone } : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone } : { month: 'short', day: 'numeric', timeZone: settings.timezone });
-    const gap = 36 * 3_600_000;
-    const series = (include: (point: HistoryPoint) => boolean) => {
-      const hasValue = (point: HistoryPoint) => include(point) && !point.unavailable;
-      return points.flatMap((point, index) => {
-        const time = Date.parse(point.timestamp);
-        const previous = points[index - 1];
-        const connected = [previous, points[index + 1]].some(neighbor =>
-          neighbor && hasValue(neighbor) && Math.abs(Date.parse(neighbor.timestamp) - time) <= gap);
-        const value: [string, number | null] = [point.timestamp, hasValue(point) ? Number(point.valueUsd) : null];
-        // Keep isolated observations visible without drawing a line across gaps.
-        const entry = { value, symbol: connected ? 'none' : 'circle' };
-        return previous && time - Date.parse(previous.timestamp) > gap
-          ? [{ value: [new Date(time - 1).toISOString(), null] as [string, null], symbol: 'none' }, entry]
-          : [entry];
-      });
-    };
-    const area = (alpha: number) => color.startsWith('#') && color.length === 7 ? `${color}${Math.round(alpha * 255).toString(16).padStart(2, '0')}` : color;
-    chart.setOption({
-      animation: false,
-      aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
-      grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
-      tooltip: {
-        trigger: 'axis', confine: true, renderMode: 'html', backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
-        extraCssText: `box-shadow:${token('--shadow-pop', '0 8px 24px #142c3526')};border-radius:10px;`,
-        axisPointer: { type: 'line', lineStyle: { color: token('--chart-pointer', '#9fb0b5'), type: 'dashed', width: 1 } },
-        formatter: (params: unknown) => {
-          const entries = (Array.isArray(params) ? params : [params]) as { value?: [string, number | null] }[];
-          const timestamp = entries.find(entry => entry.value?.[1] != null)?.value?.[0] ?? entries[0]?.value?.[0];
-          const point = points.find((item) => item.timestamp === timestamp);
-          if (!point) return '';
-          const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
-          const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
-          return `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${muted}">${dateTime(point.timestamp, settings)}</div>`
-            + `<div style="font:600 16px/1.4 system-ui,sans-serif;color:${ink};font-variant-numeric:tabular-nums">${displayValue(point.unavailable ? null : point.valueUsd, point)}</div>`
-            + (delta ? `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${delta.lt(0) ? red : accent}">${displayChange(delta.toFixed())} since ${dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</div>` : '')
-            + (note ? `<div style="font:400 11px/1.5 system-ui,sans-serif;color:${warning};margin-top:2px">${note}</div>` : '');
-        }
-      },
-      xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
-      yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
-      series: [
-        { name: 'Value', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: 0.15, sampling: 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
-          emphasis: { focus: 'none', scale: 1.4 },
-          areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
-          data: series(point => point.quality !== 'partial') },
-        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
-      ]
-    }, true);
+    pointer = null;
+    if (!canvas || !width || !height) return;
+    void [theme.dark, numberStyle.numberFormat, numberStyle.currencyFormat];
+    const start = range.start ?? samples[0]?.time ?? range.end;
+    const end = period === 'ALL' || (period === 'CUSTOM' && !to) ? samples.at(-1)?.time ?? range.end : range.end;
+    const span = end - start;
+    const date = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone }
+      : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone }
+      : { month: 'short', day: 'numeric', timeZone: settings.timezone });
+    scale = drawHistory(canvas, samples, { width, height, start, end, date, falling: trend < 0, ratio: devicePixelRatio.current ?? 1 });
+  });
+
+  function inspect(event: PointerEvent) {
+    pointer = event.clientX - canvas.getBoundingClientRect().left;
+  }
+
+  const tooltip = $derived.by(() => {
+    if (pointer === null || !scale || !samples.length || pointer < scale.left - 6 || pointer > scale.right + 6) return null;
+    const index = nearestPoint(samples, scale.time(pointer));
+    const point = points[index];
+    const delta = !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
+    const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
+    return { x: scale.x(samples[index].time), point, delta, note };
   });
 </script>
+
+<svelte:window onpointerdown={(event) => { if (event.target !== canvas) pointer = null; }} />
 
 <section class="chart-panel" class:hero>
   <div class="chart-head">
@@ -230,12 +184,35 @@
     </div>
   </div>
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
-  <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
+  <div class="chart-wrap" aria-busy={historyLoading} role="img" aria-label={`${title} history. Gaps and partial valuations are not connected.`}>
+    <canvas bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height} class="chart-canvas" aria-hidden="true"
+      onpointermove={inspect} onpointerdown={inspect} onpointercancel={() => pointer = null}
+      onpointerleave={(event) => { if (event.pointerType !== 'touch') pointer = null; }}></canvas>
+    {#if tooltip && scale}
+      {@const { point, delta, note, x } = tooltip}
+      <div class="chart-crosshair" style:left={`${x}px`} style:top={`${scale.top}px`} style:height={`${scale.bottom - scale.top}px`}></div>
+      <div class="chart-tip" bind:clientWidth={tipWidth} style:left={`${Math.max(0, Math.min(width - tipWidth - 2, x > width / 2 ? x - tipWidth - 16 : x + 14))}px`}>
+        <span>{dateTime(point.timestamp, settings)}</span>
+        <strong>{displayValue(point.unavailable ? null : point.valueUsd, point)}</strong>
+        {#if delta}<span class="delta" class:loss={delta.lt(0)}>{displayChange(delta.toFixed())} since {dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</span>{/if}
+        {#if note}<span class="note">{note}</span>{/if}
+      </div>
+    {/if}
+    {#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
   {#if points.length && hasPartial}<div class="chart-notes"><span><i class="legend-line partial" aria-hidden="true"></i>Dotted: valued portion only</span></div>{/if}
   {@render footer?.()}
 </section>
 
 <style>
+  .chart-canvas { display: block; }
+  .chart-crosshair, .chart-tip { position: absolute; pointer-events: none; }
+  .chart-crosshair { border-left: 1px dashed var(--chart-pointer); }
+  .chart-tip { max-width: min(265px, 100%); width: max-content; top: 12px; padding: 10px 12px; background: var(--surface-raised); box-shadow: var(--shadow-pop); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chart-tip span, .chart-tip strong { display: block; }
+  .chart-tip strong { color: var(--ink); font-size: 16px; font-weight: 600; }
+  .chart-tip .delta { color: var(--accent); }
+  .chart-tip .loss { color: var(--red); }
+  .chart-tip .note { color: var(--warning); }
   .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
   .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .chart-value { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }

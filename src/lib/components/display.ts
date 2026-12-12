@@ -152,13 +152,14 @@ export function unitPriceUsd(item: Pick<TrendItem, 'unitPrice' | 'quoteUnitFacto
   return null;
 }
 
-/**
- * Keys of the asset whose price an item carries, shared by every position holding it: a cash currency, or a known instrument
- * and the token name on its network. A source sync that recreates a position, or a second wallet with the same token, keeps the history.
- */
-function assetKeys(item: TrendItem) {
-  if (item.assetType === 'cash') return [`cash:${item.currency}`];
-  return [...(item.instrumentKey ? [`instrument:${item.instrumentKey}`] : []), `token:${item.chainId ?? ''}:${item.name.trim().toLowerCase()}`];
+/** Older token snapshots may have only a chain and name. Never join two known instruments on this label. */
+function tokenLabel(item: TrendItem) {
+  return item.assetType === 'crypto' && item.chainId ? `token:${item.chainId}:${item.currency}:${item.name.trim().toLowerCase()}` : null;
+}
+
+function assetKey(item: TrendItem) {
+  if (item.assetType === 'cash') return `cash:${item.currency}`;
+  return item.instrumentKey ? `instrument:${item.assetType}:${item.currency}:${item.instrumentKey}` : tokenLabel(item);
 }
 
 /** Market price points per instrument as the server sends them, oldest first: [unix seconds, price]. */
@@ -211,7 +212,9 @@ export function positionTrends(snapshots: TrendSnapshot[], items: ValuedItem[], 
         if (saved.positionId) positions.set(saved.positionId, saved);
         const price = unitPriceUsd(saved);
         const weight = new Decimal(saved.valueUsd ?? 0).abs();
-        if (price) for (const key of assetKeys(saved)) if (!prices.get(key)?.weight.gte(weight)) prices.set(key, { price, weight });
+        if (price) for (const key of [assetKey(saved), tokenLabel(saved)]) {
+          if (key && !prices.get(key)?.weight.gte(weight)) prices.set(key, { price, weight });
+        }
       }
       return { at: snapshot.timestamp, time: Date.parse(snapshot.timestamp), positions, prices };
     });
@@ -219,15 +222,16 @@ export function positionTrends(snapshots: TrendSnapshot[], items: ValuedItem[], 
   for (const item of items) {
     if (!item.positionId || item.valueUsd === null) continue;
     const price = unitPriceUsd(item);
-    const keys = assetKeys(item);
+    const key = assetKey(item);
     const current = price ?? new Decimal(item.valueUsd);
     const market = price ? prices?.get(item.positionId)?.filter(point => point.time < now) : undefined;
     const fromMarket = market?.some(point => point.time <= now - period / 2 && point.time >= now - period * 2);
     // A quoted or synced price is the asset's, shared by every position holding it; a hand-entered price is this position's own.
     const past = fromMarket ? market! : history.flatMap(point => {
-      const saved = point.positions.get(item.positionId!);
+      const prior = point.positions.get(item.positionId!);
+      const saved = prior && prior.assetType === item.assetType && prior.currency === item.currency && assetKey(prior) === key ? prior : undefined;
       const own = saved && unitPriceUsd(saved);
-      const shared = keys.map(key => point.prices.get(key)?.price).find(Boolean);
+      const shared = key ? point.prices.get(key)?.price : undefined;
       const value = price
         ? item.source === 'manual' ? own ?? shared : shared ?? own
         : saved?.valueUsd != null ? new Decimal(saved.valueUsd) : null;

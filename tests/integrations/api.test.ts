@@ -337,7 +337,7 @@ describe('bounded portfolio export', () => {
 
   it('exports and previews CSV without loading snapshot history', async () => {
     const { call, writes } = harness(empty(), { rpc: (name, body) => {
-      if (name === 'get_portfolio' && (body.p_history_from !== 'infinity' || body.p_history_to !== '-infinity')) return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
+      if (name === 'get_portfolio' && (body.p_mode !== 'current')) return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
     } });
     const response = await call({ action: 'export_csv' });
     expect(response.status).toBe(200);
@@ -345,7 +345,7 @@ describe('bounded portfolio export', () => {
     expect(csv).toContain('account_name');
     const preview = await call({ action: 'preview_csv', csv });
     expect(preview.status).toBe(200);
-    expect(await preview.json()).toEqual({ preview: { positions: [], issues: [], duplicates: [] } });
+    expect(await preview.json()).toEqual({ preview: { positions: [], issues: [], duplicates: [], scaleWarnings: {} } });
     expect(writes).toHaveLength(0);
   });
 
@@ -390,30 +390,26 @@ describe('bounded portfolio export', () => {
 });
 
 describe('fast commits', () => {
-  it('reads two days of history to commit and sends none back, reading further only when those days are empty', async () => {
+  it('loads at most one snapshot to commit, even after a long gap, without sending history back', async () => {
     for (const recent of [true, false]) {
       const state = empty();
       if (recent) state.snapshots = [createSnapshot(state, { id: crypto.randomUUID(), ownerId: owner, timestamp: new Date().toISOString(), reason: 'manual', idempotencyKey: 'latest', detailed: false })];
       const reads: Record<string, unknown>[] = [];
       const { call, writes } = harness(state, { rpc: (name, body) => { if (name === 'get_portfolio') reads.push(body); return undefined; } });
-      const before = Date.now();
       expect((await call({ action: 'save_account', account: account(), expectedVersion: 0, idempotencyKey: `fast-commit-${recent}` })).status).toBe(200);
-      const from = Date.parse(reads[0].p_history_from as string);
-      expect(before - from).toBeGreaterThanOrEqual(2 * 86_400_000 - 1000);
-      expect(before - from).toBeLessThan(2 * 86_400_000 + 60_000);
-      if (!recent) expect(reads[1]).toEqual({ p_owner_id: owner });
+      expect(reads[0]).toEqual({ p_owner_id: owner, p_mode: 'latest' });
       // The reply carries the new state without history.
-      expect(reads.at(-1)).toEqual({ p_owner_id: owner, p_history_from: 'infinity', p_history_to: '-infinity' });
-      expect(reads).toHaveLength(recent ? 2 : 3);
+      expect(reads.at(-1)).toEqual({ p_owner_id: owner, p_mode: 'current' });
+      expect(reads).toHaveLength(2);
       const commit = writes.find(write => write.name === 'commit_portfolio')!;
-      expect((commit.body.p_state as { snapshots: unknown[] }).snapshots).toEqual([]);
+      expect(Object.keys(commit.body.p_state as object).sort()).toEqual(['accounts', 'positions']);
       expect((commit.body.p_snapshot as { carryOnly: boolean }).carryOnly).toBe(recent);
     }
   });
 });
 
 describe('the app\'s current state', () => {
-  const NO_HISTORY = { p_history_from: 'infinity', p_history_to: '-infinity' };
+  const NO_HISTORY = { p_mode: 'current' };
   /** A portfolio whose database read honours the history range, as get_portfolio does, and logs each RPC. */
   function ranged() {
     const state = empty();
@@ -423,7 +419,7 @@ describe('the app\'s current state', () => {
     let refresh: Record<string, unknown> | null = { status: 'success', runId: 'run-1', errors: [] };
     const test = harness(state, { rpc: (name, body) => {
       log.push({ name, body, event: 'start' });
-      const value = name === 'get_portfolio' ? { ...state, snapshots: body.p_history_from === 'infinity' ? [] : state.snapshots }
+      const value = name === 'get_portfolio' ? { ...state, snapshots: body.p_mode === 'current' ? [] : state.snapshots }
         : name === 'get_refresh_status' ? refresh : undefined;
       if (value === undefined) return undefined;
       return new Response(new ReadableStream({ async start(controller) {
@@ -446,10 +442,11 @@ describe('the app\'s current state', () => {
   });
 
   it('answers a poll that has the current state with the refresh status alone', async () => {
-    const { call, state, setRefresh } = ranged();
+    const { call, state, setRefresh, log } = ranged();
     const first = await (await call({ action: 'read' })).json();
     const poll = await call({ action: 'read', known: first.tag });
     expect(await poll.json()).toEqual({ unchanged: true, refresh: first.refresh });
+    expect(log.filter(row => row.event === 'start' && row.name === 'get_portfolio').at(-1)?.body.p_mode).toBe('stamp');
     // The refresh status is sent with every poll and does not count as a change.
     setRefresh({ status: 'partial', runId: 'run-2', errors: [{ source: 'fx', code: 'fx_unavailable' }] });
     expect(await (await call({ action: 'read', known: first.tag })).json()).toEqual({ unchanged: true, refresh: { status: 'partial', runId: 'run-2', errors: [{ source: 'fx', code: 'fx_unavailable' }] } });

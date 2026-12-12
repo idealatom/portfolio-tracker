@@ -25,12 +25,17 @@ function harness(symbols = ['AAPL'], provider?: typeof fetch, portfolioOwner = o
   const writes: { name: string; params: Record<string, unknown> }[] = [];
   const requested: string[] = [];
   let cursor = 0;
-  const controls = { fxClaimed: false, browserReason: 'frequency', backfill: [] as string[] };
+  const controls = { fxClaimed: false, browserReason: 'frequency', backfill: [] as string[], historyLimits: [] as number[] };
   const rpc: Database = async <T>(name: string, params: Record<string, unknown> = {}): Promise<T> => {
     if (name === 'get_portfolio') return structuredClone(saved) as T;
     if (name === 'acquire_refresh') return { status: 'acquired', runId: 'run', leaseToken: 'lease', cursor } as T;
     if (name === 'claim_quote_refresh') return controls.fxClaimed as T;
-    if (name === 'claim_price_backfill') return controls.backfill as T;
+    if (name === 'claim_price_backfill') {
+      const limit = params.p_limit as number;
+      const offset = controls.historyLimits.reduce((sum, value) => sum + value, 0);
+      controls.historyLimits.push(limit);
+      return controls.backfill.slice(offset, offset + limit) as T;
+    }
     writes.push({ name, params });
     if (name === 'finish_refresh') cursor = params.p_cursor as number;
     if (name === 'reserve_browser_attempt') return { status: 'deferred', reason: controls.browserReason } as T;
@@ -342,6 +347,7 @@ describe('hourly stock history', () => {
     h.controls.backfill = symbols.map(symbol => `yahoo:${symbol}`);
     expect(await h.run('cron')).toMatchObject({ status: 'complete', errors: [] });
     const stored = h.writes.filter(write => write.name === 'store_price_history').map(write => write.params);
+    expect(h.controls.historyLimits).toEqual([4, 4, 4]);
     expect(stored.length).toBeGreaterThan(1);
     expect(stored.every(call => (call.p_points as unknown[]).length <= 4_000)).toBe(true);
     expect(stored.flatMap(call => call.p_completed as string[]).sort()).toEqual([...h.controls.backfill].sort());

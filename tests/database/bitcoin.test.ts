@@ -100,6 +100,27 @@ it('stores one priced BTC balance after scanning both branches and retains it wh
       async () => new Response(null, { status: 429 }));
     expect(failed.errors).toEqual([expect.objectContaining({ source: 'bitcoin', code: 'bitcoin_rate_limited', accountId: account.id })]);
     expect((await load()).positions).toEqual(synced.positions);
+
+    const save = async (action: string, payload: Record<string, unknown>) => {
+      const current = await query<StoredPortfolio>('get_portfolio', { p_owner_id: owner, p_mode: 'latest' });
+      const edit = applyMutation(current, action, payload, owner);
+      const idempotencyKey = crypto.randomUUID();
+      const point = createSnapshot(edit.state, { id: crypto.randomUUID(), ownerId: owner, timestamp: new Date().toISOString(), reason: edit.reason, idempotencyKey });
+      await query('commit_portfolio', { p_owner_id: owner, p_state: edit.state, p_snapshot: point, p_idempotency_key: idempotencyKey,
+        p_expected_version: current.version, p_action: action, p_observations: edit.observations });
+    };
+    const bank = buildAccount({ kind: 'bank', name: 'Bank' }, synced, time);
+    await save('save_account', { account: { ...bank, observationId: 'unknown' } });
+    await save('save_account', { account: { ...synced.accounts[0], source: 'manual' } });
+    const manual = await load();
+    const transfer = { position: { ...manual.positions[0], accountId: bank.id } };
+    expect(applyMutation(manual, 'save_position', transfer, owner).state.observations).toEqual(synced.observations);
+    await save('save_position', transfer);
+    const exported = JSON.parse(exportPortfolioJson(await load(), owner));
+    expect(validateImport(exported).issues).toEqual([]);
+    expect(exported.observations).toEqual(synced.observations);
+    exported.positions[0].observationId = exported.observations[0].id;
+    expect(validateImport(exported).issues.length).toBeGreaterThan(0);
   } finally {
     await db.close();
   }

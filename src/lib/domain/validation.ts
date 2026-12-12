@@ -163,6 +163,9 @@ export function validatePosition(position: Position, instruments: Instrument[]):
     if (position.feePercent !== undefined) add('feeAmount', 'Use either an amount or a percentage for the general commission');
     if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
   }
+  if (position.debankSourceId !== undefined && (position.source !== 'debank' || typeof position.debankSourceId !== 'string' || !/^(token|protocol):[a-z0-9_:-]{1,256}$/.test(position.debankSourceId))) add('debankSourceId', 'Invalid DeBank row identity.');
+  if (position.debankRoundingUsd !== undefined && (position.source !== 'debank' || !isDecimal(position.debankRoundingUsd))) add('debankRoundingUsd', 'Invalid DeBank rounding precision.');
+  if (position.priceMismatch !== undefined && (position.source !== 'debank' || typeof position.priceMismatch !== 'boolean')) add('priceMismatch', 'Price checks belong to DeBank holdings.');
   if (position.sourceValueUsd !== undefined && (!isDecimal(position.sourceValueUsd) || position.source !== 'debank' || position.valuationMode !== 'market')) add('sourceValueUsd', 'A source value belongs to a market-priced wallet holding');
   if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');
   if (position.manualUnitPrice !== null && !isDecimal(position.manualUnitPrice)) add('manualUnitPrice', 'Unit price must be a nonnegative decimal string');
@@ -213,11 +216,14 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
     if (account && position.source === 'bitcoin' && account.kind !== 'bitcoin') {
       issues.push({ path: `positions.${position.id}.source`, message: 'Bitcoin balances can only come from a Bitcoin wallet sync' });
     }
+    if (account?.source === 'debank' && position.source !== 'debank' && !position.closed) {
+      issues.push({ path: `positions.${position.id}.source`, message: 'An active manual holding in a synced DeBank wallet may count twice. Move it to a manual account first.' });
+    }
     if (account?.source === 'bitcoin' && position.source !== 'bitcoin' && !position.closed) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Bitcoin sync' });
     }
-    if (account && ((position.source === 'binance' && account.source !== 'binance')
-      || (account.source === 'binance' && position.source !== 'binance' && !position.closed))) {
+    if (account && ((position.source === 'binance' && account.kind !== 'exchange')
+      || (!position.closed && (account.source === 'binance') !== (position.source === 'binance')))) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Binance sync' });
     }
     if (account && ((position.source === 'ownit' && account.kind !== 'a2dao')
@@ -235,7 +241,12 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
   for (const observation of data.observations) {
     const account = data.accounts.find(item => item.id === observation.accountId);
     const position = observation.positionId === null ? null : data.positions.find(item => item.id === observation.positionId);
-    if (!account || account.ownerId !== observation.ownerId || (observation.positionId && (!position || position.ownerId !== observation.ownerId || position.accountId !== observation.accountId))) issues.push({ path: `observations.${observation.id}`, message: 'Invalid observation relationship or owner' });
+    // A Bitcoin scan records where the balance was observed. A later manual transfer cannot rewrite that history.
+    const pastScan = observation.source === 'bitcoin' && account?.kind === 'bitcoin' && account.observationId !== observation.id
+      && position?.source === 'manual' && position.observationId !== observation.id;
+    if (!account || account.ownerId !== observation.ownerId || (observation.positionId && (!position || position.ownerId !== observation.ownerId || (position.accountId !== observation.accountId && !pastScan)))) {
+      issues.push({ path: `observations.${observation.id}`, message: 'Invalid observation relationship or owner' });
+    }
   }
   for (const quote of data.quotes) {
     if (!isDecimal(quote.price) || (quote.kind === 'fx' && new Decimal(quote.price).lte(0))) issues.push({ path: `quotes.${quote.id}.price`, message: 'Invalid source quote' });

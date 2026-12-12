@@ -103,6 +103,11 @@ export interface Position {
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
   /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
   sourceValueUsd?: DecimalString;
+  /** Source row and rounding precision survive promotion to market prices and JSON restore. */
+  debankSourceId?: string;
+  debankRoundingUsd?: DecimalString;
+  /** Cleared only by a successful comparison for this DeBank holding. */
+  priceMismatch?: boolean;
 }
 
 export interface Quote {
@@ -145,6 +150,8 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   positionId: string | null;
   instrumentId: string | null;
   instrumentKey: string | null;
+  /** DeFi token prices have an instrument, but composition tracks the protocol position. */
+  defi?: boolean;
   name: string;
   assetType: AssetType;
   category: AssetType | 'deposits' | 'unallocated';

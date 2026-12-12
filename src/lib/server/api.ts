@@ -1,6 +1,6 @@
 import { hash, timingSafeEqual } from 'node:crypto';
 import { AGENT_TOKEN_LIMIT, createSnapshot, exportPortfolioJson, isUuid, MANUAL_POSITION_LIMIT, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '../domain/index.ts';
-import type { Account, Quote, ValuedItem } from '../domain/types.ts';
+import type { Account, PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage } from '../shared/refresh-errors.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, READ_ONLY_TOKEN, type AgentAccess, type AgentBackend } from './agent-tools.ts';
@@ -83,7 +83,7 @@ const duplicateRecords: [string, string, string][] = [
 const failureReference = () => crypto.randomUUID().slice(0, 8);
 /** Agent wording for errors whose app message tells a person to reload or use a screen. */
 const agentMessages: Record<string, string> = {
-  VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.'
+  VERSION_CONFLICT: 'The portfolio changed. Call get_portfolio for the latest state and confirm any destructive action again before retrying.'
 };
 
 /**
@@ -151,10 +151,21 @@ export function createHandler(config: ServerConfig, database: Database, transpor
    * about saved history the app needs before it does. The tag identifies everything but the refresh status, so a
    * poll that already has it gets a reply of a few bytes instead.
    */
-  const appState = async (ownerId: string) => {
-    const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
-    const reply = { ...body, history, debank };
-    return { ...reply, refresh, tag: sha256Hex(JSON.stringify(reply)) };
+  const appState = async (ownerId: string, known?: unknown) => {
+    type Stamp = Pick<StoredPortfolio, 'version' | 'settings'> & { marketRevision: number };
+    const current = () => rpc<StoredPortfolio & Stamp>('get_portfolio', { p_owner_id: ownerId, ...NO_HISTORY });
+    const poll = typeof known === 'string';
+    const [view, refresh, history] = await Promise.all([
+      poll ? rpc<Stamp>('get_portfolio', { p_owner_id: ownerId, p_mode: 'stamp' }) : current(),
+      rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId }),
+      rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })
+    ]);
+    const tagOf = ({ version, marketRevision, settings }: Stamp) =>
+      sha256Hex(JSON.stringify([ownerId, version, marketRevision, settings, history, debank]));
+    if (poll && tagOf(view) === known) return { unchanged: true, refresh };
+    const full = poll ? await current() : view as StoredPortfolio & Stamp;
+    const { version, marketRevision, ...data } = full;
+    return { state: data, version, profile: { id: ownerId }, history, debank, refresh, tag: tagOf(full) };
   };
   /** The reply to a change. Neither the app nor an agent needs history in it: the app's charts reload their own range. */
   const updated = (ownerId: string, caller: Caller) => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId);
@@ -163,10 +174,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
   async function commitAction(input: Record<string, unknown>, ownerId: string, commit: (current: StoredPortfolio) => Promise<unknown>) {
     if (typeof input.idempotencyKey !== 'string' || !/^[\w-]{6,128}$/.test(input.idempotencyKey) || !Number.isSafeInteger(input.expectedVersion) || (input.expectedVersion as number) < 0) throw new RequestError('INVALID_REQUEST', 'A valid request ID and portfolio version are required.');
     // A concurrent commit must become visible to the replay lookup before its version can conflict.
-    // A commit compares only against the latest snapshot: two days of history usually hold it, and a year is read only
-    // when they do not. Reading a year on every save made writes take seconds.
-    let current = await state(ownerId, { p_history_from: new Date(Date.now() - 2 * 86_400_000).toISOString() });
-    if (!current.snapshots.length) current = await state(ownerId);
+    const current = await state(ownerId, { p_mode: 'latest' });
     const previous = await rpc<{ action: string } | null>('get_operation_result', { p_owner_id: ownerId, p_idempotency_key: input.idempotencyKey });
     if (previous) {
       if (previous.action !== input.action) throw new RequestError('IDEMPOTENCY_CONFLICT', 'This request ID was used for a different operation.', 409);
@@ -188,7 +196,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       }
       const args = (timestamp = now) => {
         const snapshot = createSnapshot(next.state, { id: crypto.randomUUID(), ownerId, timestamp, reason: next.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
-        return { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...next.state, snapshots: [] }, p_snapshot: snapshot };
+        const { accounts, positions, settings } = next.state;
+        const p_state = action === 'save_settings' ? { accounts, positions, settings } : { accounts, positions };
+        return { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state, p_snapshot: snapshot };
       };
       if (action === 'delete_account') return rpc('delete_account', { ...args(), p_account_id: input.id });
       if (action === 'save_account') {
@@ -225,7 +235,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
           throw new RequestError('INVALID_DATA', 'Request a magic link and sign in to OwnIt first.', 422);
         }
       }
-      return rpc('commit_portfolio', { ...args(), p_action: action, p_observations: next.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
+      return rpc('commit_portfolio', { ...args(), p_action: action, p_observations: next.observations });
     });
     return updated(ownerId, caller);
   } });
@@ -289,11 +299,14 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       }
       if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
       if (input.historyDetails === true) range.p_history_details = true;
+      if (input.snapshotsOnly === true) {
+        const chart = await rpc<Pick<PortfolioData, 'snapshots'>>('get_portfolio', { p_owner_id: ownerId, ...range, p_mode: 'chart' });
+        return { state: chart };
+      }
       if (Object.keys(range).length) return envelope(ownerId, range);
       if (caller.kind === 'agent') return envelope(ownerId, NO_HISTORY);
       // The app's start and its polls: a poll that already has this state gets only the refresh status.
-      const reply = await appState(ownerId);
-      return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
+      return appState(ownerId, input.known);
     } },
     position_history: { access: 'session', run: async (ownerId, input) => {
       // The change column's history: daily detailed snapshots with trimmed items, and market prices, in one reply.
@@ -308,8 +321,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
       if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
       const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined }, rpc, config, transport);
-      const response = await updated(ownerId, caller);
-      return { ...response, refresh: { ...response.refresh, ...refresh, errors: refresh.errors ?? [] } };
+      const response = caller.kind === 'agent' ? await envelope(ownerId, NO_HISTORY) : await appState(ownerId, input.known);
+      const status = { ...response.refresh, ...refresh, errors: refresh.errors ?? [] };
+      return { ...response, refresh: status };
     } },
     export_csv: { access: 'read', run: async (ownerId) => ({ csv: positionsToCsv(await state(ownerId, NO_HISTORY)) }) },
     export_json: { access: 'read', run: exportBackup },
@@ -336,6 +350,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     save_position: mutation('write'),
     close_position: mutation('write'),
     confirm_position: mutation('write'),
+    confirm_positions: mutation('write'),
     confirm_account_positions: mutation('session'),
     save_settings: mutation('write'),
     import_csv: mutation('write'),

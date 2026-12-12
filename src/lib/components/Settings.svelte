@@ -91,7 +91,7 @@
     if (!importFile) return;
     await run(() => portfolio.previewImport(importFile!, importTimezone || undefined));
     const result = portfolio.importPreview;
-    if (result?.format === 'csv') selectedRows = result.positions.filter(position => !result.duplicates.includes(position.id)).map(position => position.id);
+    if (result?.format === 'csv') selectedRows = result.positions.filter(position => !result.duplicates.includes(position.id) && !result.scaleWarnings[position.id]).map(position => position.id);
   }
 </script>
 
@@ -149,8 +149,9 @@
           {#if preview.warning}<p class="notice warning">{preview.warning}</p>{/if}
           {#each preview.issues as issue}<p class="form-error">{issue.path ? `${issue.path}: ` : ''}{issue.message}</p>{/each}
           {#if preview.format === 'csv'}
+            {#each Object.values(preview.scaleWarnings) as warning}<p class="notice warning">{warning}</p>{/each}
             <div class="table-scroll"><table><thead><tr><th>Select</th><th>Asset</th><th>Currency</th><th>Quantity / value</th><th>Review</th></tr></thead><tbody>
-              {#each preview.positions as position}<tr><td><label class="check-label"><input type="checkbox" aria-label={`Import ${position.name}`} value={position.id} bind:group={selectedRows} /><span class="sr-only">Import {position.name}</span></label></td><td>{position.name}</td><td>{position.currency}</td><td>{position.quantity ?? position.manualTotalValue}</td><td>{preview.duplicates.includes(position.id) ? 'Potential duplicate' : 'New position'}</td></tr>{/each}
+              {#each preview.positions as position}<tr><td><label class="check-label"><input type="checkbox" aria-label={`Import ${position.name}`} value={position.id} bind:group={selectedRows} /><span class="sr-only">Import {position.name}</span></label></td><td>{position.name}</td><td>{position.currency}</td><td>{position.quantity ?? position.manualTotalValue}</td><td>{preview.duplicates.includes(position.id) ? 'Potential duplicate' : preview.scaleWarnings[position.id] ? 'Check price scale' : 'New position'}</td></tr>{/each}
             </tbody></table></div>
             <p class="muted">{selectedRows.length} rows selected. Existing positions stay unchanged.</p>
           {/if}

@@ -6,7 +6,7 @@ import { evaluatePortfolio } from './valuation.ts';
 
 /** A synced position, now kept by hand from where its sync left it. */
 function handOver(position: Position, hasQuote: boolean): Position {
-  const { sourceValueUsd, ...kept } = position;
+  const { sourceValueUsd, priceMismatch: _mismatch, debankSourceId: _row, debankRoundingUsd: _precision, ...kept } = position;
   const next: Position = { ...kept, source: 'manual', observationId: null, stale: false, version: position.version + 1 };
   // A token valued by its source while it had no market price keeps that value as a hand-entered total.
   if (position.valuationMode === 'market' && !hasQuote && sourceValueUsd !== undefined) {
@@ -46,6 +46,8 @@ export function switchBalanceSource(state: PortfolioData, previous: Account, nex
     if (next.valuationMode === 'detailed') Object.assign(next, { totalValueUsd: null, totalObservedAt: null });
     return;
   }
+  // A newly connected wallet has no observation from its provider yet.
+  if (next.source === 'debank') Object.assign(next, { totalValueUsd: null, totalObservedAt: null, observationId: null, detailComplete: false, stale: true });
   state.positions = state.positions.map(position => open(position) && position.source === 'manual' ? {
     ...position, closed: true, observedAt: now, version: position.version + 1,
     quantity: position.quantity === null ? null : '0', manualTotalValue: position.manualTotalValue === null ? null : '0'

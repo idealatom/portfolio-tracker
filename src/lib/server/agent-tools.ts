@@ -37,7 +37,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - If a balance is still correct, confirm_positions records that it was checked now.
 - Accounts keep their balances by hand (sync: "manual") or with the one sync their type can use: DeBank for EVM wallets (when the server has a browser for it), a Bitcoin scan for Bitcoin wallets, Binance for exchanges. Turning an account manual hands its synced positions over to be edited by hand; turning a sync on closes the positions kept by hand. An address or key never changes. Some servers limit how many DeBank wallets sync at once, and save_account says so when the limit is reached; switch a wallet to manual to free its slot.
 - A portfolio holds up to ${BITCOIN_WALLET_LIMIT} active Bitcoin wallets; archived wallets do not count.
-- close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
+- close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Pass the portfolio version the user reviewed as expectedVersion and ask again if that version changes. Ask the user before closing, archiving, deleting or importing.`;
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
 
@@ -427,14 +427,11 @@ function downsample<T>(rows: T[], limit: number): T[] {
 }
 
 export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock: () => string = () => new Date().toISOString()): McpTool[] {
-  /** Runs a change against the latest portfolio, retrying once when another device saved in between. */
+  /** A conflict must reach the caller. A newer version may contain edits the user never approved changing. */
   const mutate = async (action: string, build: (current: { state: PortfolioData; version: number }) => Promise<Record<string, unknown>> | Record<string, unknown>) => {
-    for (let attempt = 0; ; attempt++) {
-      const current = await backend.portfolio();
-      const payload = await build(current);
-      try { return await backend.call({ action, ...payload, expectedVersion: current.version, idempotencyKey: crypto.randomUUID() }) as { state: PortfolioData; version: number }; }
-      catch (error) { if (attempt === 0 && error instanceof RequestError && error.code === 'VERSION_CONFLICT') continue; throw error; }
-    }
+    const current = await backend.portfolio();
+    const payload = await build(current);
+    return await backend.call({ action, ...payload, expectedVersion: current.version, idempotencyKey: crypto.randomUUID() }) as { state: PortfolioData; version: number };
   };
   const loadStock = async (symbol: string) => (await backend.call({ action: 'stock_quote', symbol: symbol.toUpperCase() })).instrument as Instrument;
   const totalOf = (data: PortfolioData) => money(evaluatePortfolio(data, clock()).valueUsd);
@@ -578,11 +575,17 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     {
       name: 'delete_account', title: 'Delete an account', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       description: 'Permanently deletes an account (active or archived) with its positions and their recorded balances; a wallet address can then be added again. Past portfolio totals in history keep its value. This cannot be undone: confirm with the user first, and prefer archive_account when they may need the account later.',
-      inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: idSchema('Account to delete.') } },
+      inputSchema: { type: 'object', additionalProperties: false, required: ['id', 'expectedVersion'], properties: {
+        id: idSchema('Account to delete.'),
+        expectedVersion: { type: 'integer', minimum: 0, description: 'Top-level version from the get_portfolio result reviewed by the user. Confirm again after any change.' }
+      } },
       run: async args => {
         const accountId = id(args, 'id') ?? fail('id is required.');
+        const expected = args.expectedVersion;
+        if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0) fail('expectedVersion must be the portfolio version from get_portfolio.');
         let name = '', positions = 0;
-        const result = await mutate('delete_account', ({ state }) => {
+        const result = await mutate('delete_account', ({ state, version }) => {
+          if (version !== expected) fail('The portfolio changed. Review get_portfolio and confirm the deletion again.', 'VERSION_CONFLICT', 409);
           const account = state.accounts.find(row => row.id === accountId) ?? fail('Account not found. Use an id from get_portfolio with includeArchived: true.', 'NOT_FOUND', 404);
           name = account.name;
           positions = state.positions.filter(row => row.accountId === account.id).length;
@@ -664,17 +667,17 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
       run: async args => {
         const ids = Array.isArray(args.ids) && args.ids.length && args.ids.length <= 50 && args.ids.every(value => typeof value === 'string' && isUuid(value)) ? [...new Set(args.ids as string[])] : fail('ids must list 1 to 50 position ids.');
         const confirmed: string[] = [], failed: { id: string; error: string }[] = [];
-        let state: PortfolioData | undefined;
-        for (const positionId of ids) {
-          try {
-            state = (await mutate('confirm_position', ({ state: current }) => {
-              const position = current.positions.find(row => row.id === positionId) ?? fail('Position not found.', 'NOT_FOUND', 404);
-              return { id: position.id, version: position.version };
-            })).state;
-            confirmed.push(positionId);
-          } catch (error) { failed.push({ id: positionId, error: error instanceof Error ? error.message : 'Not confirmed.' }); }
+        const { state, version } = await backend.portfolio();
+        const positions = new Map(state.positions.map(row => [row.id, row]));
+        for (const id of ids) {
+          const row = positions.get(id);
+          if (!row) failed.push({ id, error: 'Position not found.' });
+          else if (row.closed || row.source !== 'manual') failed.push({ id, error: 'Only current manual balances can be confirmed.' });
+          else confirmed.push(id);
         }
-        return { confirmed, failed, ...(state ? { portfolioValueUsd: totalOf(state) } : {}) };
+        if (!confirmed.length) return { confirmed, failed };
+        const result = await backend.call({ action: 'confirm_positions', ids: confirmed, expectedVersion: version, idempotencyKey: crypto.randomUUID() });
+        return { confirmed, failed, portfolioValueUsd: totalOf(result.state) };
       }
     },
     {
@@ -728,18 +731,18 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         csv: { type: 'string', description: 'CSV text with a header row.' },
         timezone: { type: 'string', description: 'IANA time zone for observed_at values without an offset.' },
         confirm: { type: 'boolean', description: 'Import now. Without it, only a preview is returned.' },
-        rows: { type: 'array', items: { type: 'string' }, description: 'Row ids from the preview to import. Default: every row not flagged as a possible duplicate.' }
+        rows: { type: 'array', items: { type: 'string' }, description: 'Row ids from the preview to import. Default: rows without duplicate or price scale warnings. Ask the user to verify the scale before explicitly selecting a flagged row.' }
       } },
       run: async args => {
         const csv = text(args, 'csv', 4_000_000) ?? fail('csv is required.');
         const timezone = text(args, 'timezone', 100);
-        const preview = (await backend.call({ action: 'preview_csv', csv, ...(timezone ? { timezone } : {}) })).preview as { positions: Position[]; issues: { path: string; message: string }[]; duplicates: string[] };
+        const preview = (await backend.call({ action: 'preview_csv', csv, ...(timezone ? { timezone } : {}) })).preview as ReturnType<typeof import('../domain/transfer.ts').parsePositionCsv>;
         if (!flag(args, 'confirm')) return {
           preview: true, issues: preview.issues,
-          rows: preview.positions.map(position => ({ row: position.id, accountId: position.accountId, name: position.name, type: positionType(position), quantity: position.quantity, currency: position.currency, valuation: position.valuationMode, unitPrice: position.manualUnitPrice, totalValue: position.manualTotalValue, possibleDuplicate: preview.duplicates.includes(position.id) }))
+          rows: preview.positions.map(position => ({ row: position.id, accountId: position.accountId, name: position.name, type: positionType(position), quantity: position.quantity, currency: position.currency, valuation: position.valuationMode, unitPrice: position.manualUnitPrice, totalValue: position.manualTotalValue, possibleDuplicate: preview.duplicates.includes(position.id), priceScaleWarning: preview.scaleWarnings[position.id] }))
         };
         if (preview.issues.length) fail(`Fix the CSV first: ${preview.issues.slice(0, 5).map(issue => `${issue.path}: ${issue.message}`).join('; ')}`, 'INVALID_DATA', 422);
-        const rows = args.rows === undefined ? preview.positions.filter(position => !preview.duplicates.includes(position.id)).map(position => position.id)
+        const rows = args.rows === undefined ? preview.positions.filter(position => !preview.duplicates.includes(position.id) && !preview.scaleWarnings[position.id]).map(position => position.id)
           : Array.isArray(args.rows) && args.rows.every(row => typeof row === 'string') ? args.rows as string[] : fail('rows must list row ids from the preview.');
         if (!rows.length) fail('No rows to import.');
         const result = await mutate('import_csv', () => ({ csv, selectedRows: rows, ...(timezone ? { timezone } : {}) }));
