@@ -50,7 +50,7 @@
   // The chart shows the whole portfolio, one category or one account; saved history keeps totals for each.
   let chartScope = $state('all');
   let categoryGroups = $derived([...combineStockGroups(groupValuation(valuation, 'category'))].sort((a, b) => Number(b.valueUsd) - Number(a.valueUsd)));
-  let netWorthTitle = $derived(valuation.quality === 'partial' ? 'Valued portion of portfolio' : 'Net worth');
+  let netWorthTitle = $derived(valuation.quality === 'partial' ? 'Net worth (partial)' : 'Net worth');
   let scopeOptions = $derived([
     { value: 'all', label: netWorthTitle },
     ...categoryGroups.map(group => ({ value: `category:${group.key}`, label: assetLabels[group.key as keyof typeof assetLabels] ?? group.label, type: group.key, group: 'Asset types' })),

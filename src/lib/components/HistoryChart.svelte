@@ -217,10 +217,26 @@
     });
   });
 
+  const categoryMarks = $derived.by(() => {
+    if (!layered || !report || !scale) return [];
+    const marks = [];
+    for (const [timestamp, events] of Object.entries(report.reclassifications ?? {})) {
+      const relevant = events.filter(event => selected.includes(event.from) || selected.includes(event.to));
+      const index = nearestPoint(samples, Date.parse(timestamp));
+      if (!relevant.length || points[index]?.timestamp !== timestamp) continue;
+      const text = relevant.map(({ from, to, count }) =>
+        `${count} ${count === 1 ? 'position' : 'positions'} reclassified: ${layerNames[from]} → ${layerNames[to]}`).join(' · ');
+      marks.push({ index, text, x: scale.x(samples[index].time), y: scale.y(Number(points[index].valueUsd)) });
+    }
+    return marks;
+  });
+
   function inspect(event: PointerEvent) {
     const bounds = canvas.getBoundingClientRect();
     tipAbove = layered && width < 500 && bounds.top > 246;
-    pointer = event.clientX - bounds.left;
+    const x = event.clientX - bounds.left;
+    const mark = categoryMarks.find(mark => Math.hypot(mark.x - x, mark.y - (event.clientY - bounds.top)) < 10);
+    pointer = mark?.x ?? x;
   }
 
   const tooltip = $derived.by(() => {
@@ -228,7 +244,7 @@
     const index = nearestPoint(samples, scale.time(pointer));
     const point = points[index];
     const delta = !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
-    const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
+    const note = [categoryMarks.find(mark => mark.index === index)?.text, qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
     const entry = breakdown.get(point);
     const split = report?.valued?.[point.id] ?? report?.recovered[point.id];
     const values = split ?? entry?.values;
@@ -298,6 +314,9 @@
         <canvas bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height} class="chart-canvas" aria-hidden="true"
           onpointermove={inspect} onpointerdown={inspect} onpointercancel={() => pointer = null}
           onpointerleave={(event) => { if (event.pointerType !== 'touch') pointer = null; }}></canvas>
+        {#each categoryMarks as mark}
+          <i class="category-mark" style:left={mark.x+'px'} style:top={mark.y+'px'}></i>
+        {/each}
         {#if tooltip && scale}
           {@const { point, delta, note, x } = tooltip}
           <div class="chart-crosshair" style:left={`${x}px`} style:top={`${scale.top}px`} style:height={`${scale.bottom - scale.top}px`}></div>
@@ -385,6 +404,7 @@
   .tip-row { font-size:12px; line-height:1.65; }
   .tip-row b { padding-left:16px; color:var(--ink); }
   .tip-total { border-top:1px solid var(--line); margin-top:5px; padding-top:5px; }
+  .category-mark { position:absolute; pointer-events:none; width:10px; height:10px; border:2px solid var(--ink); background:var(--surface); border-radius:50%; transform:translate(-50%,-50%); }
   .layered .chart-tip { z-index:2; width:min(248px,100%); }
   .layered .chart-tip > span:first-child { margin-bottom:5px; }
   .layered .chart-tip .note { font-size:11px; margin-top:4px; }

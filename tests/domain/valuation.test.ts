@@ -572,6 +572,16 @@ describe('portfolio layer history', () => {
     expect(lending.layers).toMatchObject({ stable: '8', crypto: '0' });
     expect(lending.layerHoldings?.[0].instrument).toBe('erc20:56:0x55d398326f99059ff775485246999027b3197955');
   });
+  it('marks changed layer assignments without turning them into price or quantity moves', () => {
+    const data = cryptoState();
+    const before = at(data, 0);
+    data.instruments[0].providerId = 'usd-coin';
+    const after = at(data, 1);
+    const report = attributeHistory([before, after]);
+    expect(report.reclassifications[after.timestamp]).toEqual([{ from: 'crypto', to: 'stable', count: 1 }]);
+    expect(report.groups.every(row => row.price === '0' && row.quantity === '0')).toBe(true);
+    expect(report.groups.find(row => row.layer === 'stable')?.residual).toBe('100');
+  });
   it('includes FX and separates manual revaluations and fees into the residual', () => {
     const data = state([{ ...position, currency: 'EUR', quantity: '2', manualUnitPrice: '10' },
       { ...position, id: 'private', assetType: 'private', valuationMode: 'manual_total', manualTotalValue: '100', instrumentId: null }]);

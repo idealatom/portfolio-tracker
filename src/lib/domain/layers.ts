@@ -225,6 +225,8 @@ export interface LayerMovement extends Movement {
 }
 export interface Attribution {
   groups: LayerMovement[];
+  /** A position moved between layers. Its change of category is not a price move. */
+  reclassifications: Record<string, { from: Layer; to: Layer; count: number }[]>;
   /** Recovered summaries of older detailed observations, keyed by immutable snapshot ID. */
   recovered: Record<string, LayerValues>;
   /** Valued portion of each layer when one or more holdings have no valuation. */
@@ -247,6 +249,7 @@ function holdingMovement(left: LayerHolding | undefined, right: LayerHolding | u
 }
 
 export function attributeHistory(points: Snapshot[]): Attribution {
+  const reclassifications: Attribution['reclassifications'] = {};
   const recovered: Record<string, LayerValues> = {};
   const valued: Record<string, LayerValues> = {};
   const observations = [...points].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)).map(point => {
@@ -272,6 +275,16 @@ export function attributeHistory(points: Snapshot[]): Attribution {
     const a = observations[i - 1], b = observations[i];
     const keys = a.rows && b.rows ? new Set([...a.rows.keys(), ...b.rows.keys()]) : null;
     const withinGap = Date.parse(b.point.timestamp) - Date.parse(a.point.timestamp) <= historyGapMs;
+    if (withinGap && keys) {
+      for (const key of keys) {
+        const from = a.rows!.get(key)?.layer, to = b.rows!.get(key)?.layer;
+        if (!from || !to || from === to) continue;
+        const events = reclassifications[b.point.timestamp] ??= [];
+        const event = events.find(entry => entry.from === from && entry.to === to);
+        if (event) event.count++;
+        else events.push({ from, to, count: 1 });
+      }
+    }
     for (const group of groups) {
       if (!keys || !withinGap || a.values?.[group.layer] == null || b.values?.[group.layer] == null) {
         group.incomplete = true;
@@ -295,7 +308,7 @@ export function attributeHistory(points: Snapshot[]): Attribution {
       }
     }
   }
-  return { recovered, valued, groups: groups.map(group => ({ ...group,
+  return { recovered, valued, reclassifications, groups: groups.map(group => ({ ...group,
     residual: new Decimal(group.change).minus(group.price).minus(group.quantity).toFixed(),
     instruments: [...group.instruments.values()].sort((a, b) =>
       new Decimal(b.price).abs().cmp(new Decimal(a.price).abs()) || new Decimal(b.change).abs().cmp(new Decimal(a.change).abs())) })) };
