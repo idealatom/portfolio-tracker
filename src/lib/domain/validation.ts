@@ -38,6 +38,15 @@ export function isUuid(value: unknown): value is string {
 
 export const yahooSymbolPattern = /^[A-Z0-9][A-Z0-9.^=-]{0,63}$/;
 
+export const ownItSlugPattern = /^[a-z0-9][a-z0-9-]{0,159}$/;
+
+export function isOwnItListing(row: Instrument): boolean {
+  return row.provider === 'ownit' && row.assetType === 'equity' && row.currency === 'USD'
+    && row.quoteUnitFactor === '1' && !!row.exchange && !!row.providerId
+    && ownItSlugPattern.test(row.providerId) && yahooSymbolPattern.test(row.symbol)
+    && (row.id === 'ownit:' + row.providerId || isUuid(row.id));
+}
+
 export function isYahooListing(row: Instrument) {
   return row.provider === 'yahoo' && (row.assetType === 'equity' || row.assetType === 'fund')
     && row.providerId === row.symbol && yahooSymbolPattern.test(row.symbol) && !!row.exchange?.trim()
@@ -81,15 +90,14 @@ export function validateAccount(account: Account, accounts: Account[]): Validati
   if (typeof account.name !== 'string' || !account.name.trim() || account.name.length > 200) add('name', 'Enter an account name of up to 200 characters');
   if (account.binanceUid !== undefined && (account.source !== 'binance' || typeof account.binanceUid !== 'string'
     || !/^[1-9][0-9]{0,15}$/.test(account.binanceUid))) add('binanceUid', 'Invalid Binance account UID');
-  if (account.romansonLogin !== undefined && (account.source !== 'romanson' || typeof account.romansonLogin !== 'string'
-    || !account.romansonLogin.trim() || account.romansonLogin.length > 128)) add('romansonLogin', 'Invalid Romanson login');
+  if (account.ownitId !== undefined && (account.source !== 'ownit' || !isUuid(account.ownitId))) add('ownitId', 'Invalid OwnIt account ID');
   if (account.jurisdiction !== undefined && !isJurisdiction(account.jurisdiction)) add('jurisdiction', 'Use a two-letter country code or "decentralized"');
   if (account.websiteUrl != null && !isWebsiteUrl(account.websiteUrl)) add('websiteUrl', 'Enter an HTTPS website URL without sign-in details');
   if (!ACCOUNT_KINDS.includes(account.kind)) add('kind', 'Invalid account kind');
   if (!['detailed', 'account_total'].includes(account.valuationMode)) add('valuationMode', 'Invalid account valuation mode');
   // Every account is kept by hand or by the one sync its type can use.
   if (isSynced(account) ? SYNC_SOURCES[account.source]?.kind !== account.kind
-    || ((account.source === 'binance' || account.source === 'romanson') && account.totalValueUsd !== null)
+    || ((account.source === 'binance' || account.source === 'ownit') && account.totalValueUsd !== null)
     : account.source !== 'manual') add('source', 'Invalid account source');
   if (account.valuationMode === 'account_total' && account.kind !== 'evm' && account.kind !== 'bitcoin') add('valuationMode', 'Account totals are available for wallets only');
   if (account.valuationMode === 'account_total' && account.source === 'bitcoin') add('valuationMode', 'A Bitcoin sync values the wallet by its balance; enter a total by hand instead');
@@ -146,12 +154,20 @@ export function validatePosition(position: Position, instruments: Instrument[]):
   if (position.locked === false && position.unlockAt !== null) add('unlockAt', 'An available position cannot have an unlock date');
   if (position.entryPrice !== undefined) {
     if (!isDecimal(position.entryPrice) || new Decimal(position.entryPrice).lte(0)) add('entryPrice', 'Entry price must be positive');
-    if (position.quantity === null || position.direction !== 'asset' || !['manual', 'romanson'].includes(position.source)) add('entryPrice', 'Entry price requires an asset quantity and a source that provides investment terms');
+    if (position.quantity === null || position.direction !== 'asset' || !['manual', 'ownit'].includes(position.source)) add('entryPrice', 'Entry price requires an asset quantity and a source that provides investment terms');
   }
   for (const field of ['feePercent', 'profitFeePercent'] as const) if (position[field] !== undefined) {
     if (!isDecimal(position[field]) || new Decimal(position[field]).gt(100)) add(field, 'Commission must be between 0 and 100 percent');
     if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
   }
+  if (position.feeAmount !== undefined) {
+    if (!isDecimal(position.feeAmount)) add('feeAmount', 'Fixed commission must be a nonnegative amount');
+    if (position.feePercent !== undefined) add('feeAmount', 'Use either an amount or a percentage for the general commission');
+    if (position.entryPrice === undefined) add('entryPrice', 'Enter the entry price to calculate commissions');
+  }
+  if (position.debankSourceId !== undefined && (position.source !== 'debank' || typeof position.debankSourceId !== 'string' || !/^(token|protocol):[a-z0-9_:-]{1,256}$/.test(position.debankSourceId))) add('debankSourceId', 'Invalid DeBank row identity.');
+  if (position.debankRoundingUsd !== undefined && (position.source !== 'debank' || !isDecimal(position.debankRoundingUsd))) add('debankRoundingUsd', 'Invalid DeBank rounding precision.');
+  if (position.priceMismatch !== undefined && (position.source !== 'debank' || typeof position.priceMismatch !== 'boolean')) add('priceMismatch', 'Price checks belong to DeBank holdings.');
   if (position.sourceValueUsd !== undefined && (!isDecimal(position.sourceValueUsd) || position.source !== 'debank' || position.valuationMode !== 'market')) add('sourceValueUsd', 'A source value belongs to a market-priced wallet holding');
   if (position.quantity !== null && !isDecimal(position.quantity)) add('quantity', 'Quantity must be a nonnegative decimal string');
   if (position.manualUnitPrice !== null && !isDecimal(position.manualUnitPrice)) add('manualUnitPrice', 'Unit price must be a nonnegative decimal string');
@@ -202,16 +218,19 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
     if (account && position.source === 'bitcoin' && account.kind !== 'bitcoin') {
       issues.push({ path: `positions.${position.id}.source`, message: 'Bitcoin balances can only come from a Bitcoin wallet sync' });
     }
+    if (account?.source === 'debank' && position.source !== 'debank' && !position.closed) {
+      issues.push({ path: `positions.${position.id}.source`, message: 'An active manual holding in a synced DeBank wallet may count twice. Move it to a manual account first.' });
+    }
     if (account?.source === 'bitcoin' && position.source !== 'bitcoin' && !position.closed) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Bitcoin sync' });
     }
-    if (account && ((position.source === 'binance' && account.source !== 'binance')
-      || (account.source === 'binance' && position.source !== 'binance' && !position.closed))) {
+    if (account && ((position.source === 'binance' && account.kind !== 'exchange')
+      || (!position.closed && (account.source === 'binance') !== (position.source === 'binance')))) {
       issues.push({ path: `positions.${position.id}.source`, message: 'Close existing manual positions before enabling Binance sync' });
     }
-    if (account && ((position.source === 'romanson' && account.kind !== 'a2dao')
-      || (account.source === 'romanson' && position.source !== 'romanson' && !position.closed))) {
-      issues.push({ path: `positions.${position.id}.source`, message: 'Romanson sync owns the current positions of this A2DAO account' });
+    if (account && ((position.source === 'ownit' && account.kind !== 'a2dao')
+      || (account.source === 'ownit' && position.source !== 'ownit' && !position.closed))) {
+      issues.push({ path: `positions.${position.id}.source`, message: 'OwnIt sync owns the current positions of this A2DAO account' });
     }
     if (position.source === 'bitcoin') {
       if (bitcoinPositions.has(position.accountId)) {
@@ -224,7 +243,12 @@ export function validatePortfolio(data: PortfolioData): ValidationIssue[] {
   for (const observation of data.observations) {
     const account = data.accounts.find(item => item.id === observation.accountId);
     const position = observation.positionId === null ? null : data.positions.find(item => item.id === observation.positionId);
-    if (!account || account.ownerId !== observation.ownerId || (observation.positionId && (!position || position.ownerId !== observation.ownerId || position.accountId !== observation.accountId))) issues.push({ path: `observations.${observation.id}`, message: 'Invalid observation relationship or owner' });
+    // A Bitcoin scan records where the balance was observed. A later manual transfer cannot rewrite that history.
+    const pastScan = observation.source === 'bitcoin' && account?.kind === 'bitcoin' && account.observationId !== observation.id
+      && position?.source === 'manual' && position.observationId !== observation.id;
+    if (!account || account.ownerId !== observation.ownerId || (observation.positionId && (!position || position.ownerId !== observation.ownerId || (position.accountId !== observation.accountId && !pastScan)))) {
+      issues.push({ path: `observations.${observation.id}`, message: 'Invalid observation relationship or owner' });
+    }
   }
   for (const quote of data.quotes) {
     if (!isDecimal(quote.price) || (quote.kind === 'fx' && new Decimal(quote.price).lte(0))) issues.push({ path: `quotes.${quote.id}.price`, message: 'Invalid source quote' });

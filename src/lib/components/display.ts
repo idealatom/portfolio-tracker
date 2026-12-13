@@ -1,4 +1,4 @@
-import { aggregatePrecision, Decimal, isPositionLocked, quoteIndex } from '#lib/domain/index.ts';
+import { aggregatePrecision, Decimal, holdingAvailability, syncsByPosition, quoteIndex, SYNC_SOURCES } from '#lib/domain/index.ts';
 import * as numbers from '#lib/domain/decimal.ts';
 import type { Account, AssetType, Instrument, PortfolioSettings, Position, Quote, ValuedItem, ValuationGroup } from '#lib/domain/types.ts';
 import type { DecimalString } from '#lib/domain/types.ts';
@@ -69,8 +69,8 @@ export type Availability = keyof typeof availabilityLabels;
  * valued by its wallet total has unknown availability, because that total carries no lock details.
  */
 export function positionAvailability(position: Position, account: Pick<Account, 'valuationMode'> | undefined, now = new Date().toISOString()): Availability {
-  if (isPositionLocked(position, now)) return 'locked';
-  return account?.valuationMode === 'account_total' ? 'unknown' : 'available';
+  const status = holdingAvailability(position, now);
+  return status === 'available' && account?.valuationMode === 'account_total' ? 'unknown' : status;
 }
 
 /** Amount for lists: up to 4 decimals (2 from 1,000), or 4 significant digits below 1. */
@@ -152,13 +152,14 @@ export function unitPriceUsd(item: Pick<TrendItem, 'unitPrice' | 'quoteUnitFacto
   return null;
 }
 
-/**
- * Keys of the asset whose price an item carries, shared by every position holding it: a cash currency, or a known instrument
- * and the token name on its network. A source sync that recreates a position, or a second wallet with the same token, keeps the history.
- */
-function assetKeys(item: TrendItem) {
-  if (item.assetType === 'cash') return [`cash:${item.currency}`];
-  return [...(item.instrumentKey ? [`instrument:${item.instrumentKey}`] : []), `token:${item.chainId ?? ''}:${item.name.trim().toLowerCase()}`];
+/** Older token snapshots may have only a chain and name. Never join two known instruments on this label. */
+function tokenLabel(item: TrendItem) {
+  return item.assetType === 'crypto' && item.chainId ? `token:${item.chainId}:${item.currency}:${item.name.trim().toLowerCase()}` : null;
+}
+
+function assetKey(item: TrendItem) {
+  if (item.assetType === 'cash') return `cash:${item.currency}`;
+  return item.instrumentKey ? `instrument:${item.assetType}:${item.currency}:${item.instrumentKey}` : tokenLabel(item);
 }
 
 /** Market price points per instrument as the server sends them, oldest first: [unix seconds, price]. */
@@ -211,7 +212,9 @@ export function positionTrends(snapshots: TrendSnapshot[], items: ValuedItem[], 
         if (saved.positionId) positions.set(saved.positionId, saved);
         const price = unitPriceUsd(saved);
         const weight = new Decimal(saved.valueUsd ?? 0).abs();
-        if (price) for (const key of assetKeys(saved)) if (!prices.get(key)?.weight.gte(weight)) prices.set(key, { price, weight });
+        if (price) for (const key of [assetKey(saved), tokenLabel(saved)]) {
+          if (key && !prices.get(key)?.weight.gte(weight)) prices.set(key, { price, weight });
+        }
       }
       return { at: snapshot.timestamp, time: Date.parse(snapshot.timestamp), positions, prices };
     });
@@ -219,15 +222,16 @@ export function positionTrends(snapshots: TrendSnapshot[], items: ValuedItem[], 
   for (const item of items) {
     if (!item.positionId || item.valueUsd === null) continue;
     const price = unitPriceUsd(item);
-    const keys = assetKeys(item);
+    const key = assetKey(item);
     const current = price ?? new Decimal(item.valueUsd);
     const market = price ? prices?.get(item.positionId)?.filter(point => point.time < now) : undefined;
     const fromMarket = market?.some(point => point.time <= now - period / 2 && point.time >= now - period * 2);
     // A quoted or synced price is the asset's, shared by every position holding it; a hand-entered price is this position's own.
     const past = fromMarket ? market! : history.flatMap(point => {
-      const saved = point.positions.get(item.positionId!);
+      const prior = point.positions.get(item.positionId!);
+      const saved = prior && prior.assetType === item.assetType && prior.currency === item.currency && assetKey(prior) === key ? prior : undefined;
       const own = saved && unitPriceUsd(saved);
-      const shared = keys.map(key => point.prices.get(key)?.price).find(Boolean);
+      const shared = key ? point.prices.get(key)?.price : undefined;
       const value = price
         ? item.source === 'manual' ? own ?? shared : shared ?? own
         : saved?.valueUsd != null ? new Decimal(saved.valueUsd) : null;
@@ -294,28 +298,30 @@ export function needsAttention(item: ValuedItem) {
   return item.includedInTotal && (item.valueUsd === null || item.stale);
 }
 
-/** Why an item needs attention, in plain words. */
 /** Whether a stale wallet holding priced by the market is stale because of its DeBank amount rather than its price. */
 function walletAmountStale(item: ValuedItem, position: Pick<Position, 'source'> | undefined, now: number) {
   return position?.source === 'debank' && item.source === 'market' && !!item.priceObservedAt && now - Date.parse(item.priceObservedAt) < 86_400_000;
 }
 
+/** Why an item needs attention, in plain words. */
 export function attentionReason(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()) {
   const ago = (value: string | null | undefined) => value ? relativeTime(value, now) : 'a while ago';
   if (item.valueUsd === null) return 'Missing valuation';
   if (!item.stale) return `Balance confirmed ${ago(item.observedAt)}`;
-  if (position?.source === 'romanson' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Romanson sync ${ago(item.observedAt)}`;
-  if (position?.source === 'binance' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Binance sync ${ago(item.observedAt)}`;
-  if (position?.source === 'bitcoin' && now - Date.parse(item.observedAt ?? '') > 86_400_000) return `Last Bitcoin sync ${ago(item.observedAt)}`;
-  if (item.source === 'debank' || walletAmountStale(item, position, now)) return position?.stale && position.source === 'debank' ? 'Not in the latest DeBank sync' : `Last DeBank sync ${ago(item.observedAt)}`;
-  if (item.staleFxOnly) return `Last exchange rate ${ago(item.fxObservedAt)}`;
-  if (item.source === 'manual') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
+  const subject = staleSubject(item, position, now);
+  if (subject === 'amount') {
+    if (position?.source === 'debank' && position.stale) return 'Not in the latest DeBank sync';
+    const provider = position && syncsByPosition(position) ? SYNC_SOURCES[position.source].provider : 'DeBank';
+    return `Last ${provider} sync ${ago(item.observedAt)}`;
+  }
+  if (subject === 'fx') return `Last exchange rate ${ago(item.fxObservedAt)}`;
+  if (subject === 'value') return `Value confirmed ${ago(item.priceObservedAt ?? item.observedAt)}`;
   return `Last price ${ago(item.priceObservedAt)}`;
 }
 
 /** What made a stale value stale: a synced amount, an exchange rate, a market price, or a hand-entered value awaiting confirmation. */
 export function staleSubject(item: ValuedItem, position?: Pick<Position, 'stale' | 'source'>, now = Date.now()): 'amount' | 'fx' | 'price' | 'value' {
-  if ((position?.source === 'bitcoin' || position?.source === 'binance' || position?.source === 'romanson') && now - Date.parse(item.observedAt ?? '') > 86_400_000) return 'amount';
+  if (position && syncsByPosition(position) && now - Date.parse(item.observedAt ?? '') >= DAY) return 'amount';
   if (item.source === 'debank' || walletAmountStale(item, position, now)) return 'amount';
   if (item.staleFxOnly) return 'fx';
   return item.source === 'manual' ? 'value' : 'price';

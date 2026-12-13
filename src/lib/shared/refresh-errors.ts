@@ -14,7 +14,6 @@ const debank: Record<string, string> = {
   source_stale: 'DeBank returned data older than 5 minutes. Previous values and the last successful sync have been kept.',
   source_age_unknown: 'DeBank did not confirm how fresh its data is. Previous values and the last successful sync have been kept.',
   details_incomplete: 'The total was updated, but the positions DeBank listed do not add up to it.',
-  price_mismatch: 'A token’s market price differs from DeBank’s value by more than 20%, so it keeps DeBank’s value until the next sync.',
   source_unverified: 'Automatic DeBank sync is not configured.',
   manual_confirmation_required: 'This wallet is valued by hand: confirm or edit its value instead of syncing it.',
   older_source_observation: 'DeBank returned data older than the last sync, so the newer values were kept.',
@@ -59,18 +58,20 @@ const binance: Record<string, string> = {
   binance_prices_unavailable: 'Binance prices could not be refreshed. Previously saved prices were kept.'
 };
 
-const romanson: Record<string, string> = {
-  romanson_auth: 'Romanson could not sign in. Check the account login and password.',
-  romanson_sign_in_refused: 'Romanson refused the sign-in request. Try again later.',
-  romanson_positions_denied: 'Romanson refused access to positions after sign-in. Try connecting again.',
-  romanson_not_configured: 'Edit this A2DAO account and enter its Romanson login and password to connect again.',
-  romanson_identity_changed: 'Romanson returned a different login. The last recorded positions were kept.',
-  romanson_account_changed: 'The A2DAO account changed during refresh. Sync it again.',
-  romanson_cooldown: 'Romanson was checked less than a minute ago. Try again after the indicated time.',
-  romanson_rate_limited: 'Romanson is limiting requests. Try again later.',
-  romanson_invalid_response: 'Romanson returned incomplete position data. The last recorded positions were kept.',
-  romanson_price_missing: 'Romanson has no current price for a listed position, so it is valued at its entry price.',
-  romanson_unavailable: 'Romanson could not complete this check. The last recorded positions were kept.'
+const ownit: Record<string, string> = {
+  ownit_auth: 'The OwnIt session expired. Reconnect by email. Your last positions are saved.',
+  ownit_email: 'Enter the email address linked to your OwnIt account.',
+  ownit_link_invalid: 'Check the OwnIt sign-in link. If you opened it or it expired, request another one.',
+  ownit_link_expired: 'This sign-in request expired. Send a new link from this form.',
+  ownit_unlinked: 'Complete your account setup on OwnIt before connecting here.',
+  ownit_not_configured: 'Sign in to OwnIt with a new magic link.',
+  ownit_identity_changed: 'OwnIt returned a different login. The last recorded positions were kept.',
+  ownit_account_changed: 'The A2DAO account changed during refresh. Sync it again.',
+  ownit_cooldown: 'OwnIt was checked less than a minute ago. Try again after the indicated time.',
+  ownit_rate_limited: 'OwnIt is limiting requests. Try again later.',
+  ownit_invalid_response: 'OwnIt returned incomplete position data. The last recorded positions were kept.',
+  ownit_price_missing: 'OwnIt has no current quote for this listing.',
+  ownit_unavailable: 'OwnIt could not complete this check. The last recorded positions were kept.'
 };
 
 const prices: Record<string, string> = {
@@ -93,12 +94,18 @@ const stocks: Record<string, string> = {
   stock_invalid_symbol: 'has a ticker the price provider does not support; the last price is used.',
   stock_invalid_query: 'could not be looked up because its ticker is not valid; the last price is used.',
   stock_unsupported_currency: 'is quoted in a currency the app does not support; the last price is used.',
-  stock_identity_changed: 'changed its listing details at the provider, so its saved instrument and price were kept.',
-  stock_listing_mismatch: 'does not match the listing Romanson reports, so the position keeps Romanson’s price.'
+  stock_identity_changed: 'changed its listing details at the provider, so its saved instrument and price were kept.'
 };
 
 export function refreshProblemMessage(problem: RefreshProblem): string {
-  const known = [debank, bitcoin, binance, romanson, prices].find(messages => problem.code in messages);
+  if (problem.source === 'ownit' && problem.symbol) return `OwnIt could not update the price of ${problem.symbol}.`;
+  if (problem.code === 'crypto_identity_changed') return `The saved token ${problem.symbol || 'identity'} no longer matches its price source. Check the network and contract.`;
+  if (problem.code === 'price_mismatch' || problem.code === 'market_price_mismatch') {
+    const check = `The market value of ${problem.symbol || 'a token'} differed from DeBank by more than 20% at the last check.`;
+    return problem.code === 'price_mismatch' ? `${check} This holding keeps its DeBank value until a new check agrees.`
+      : `${check} The market price is still used. Sync DeBank to check again.`;
+  }
+  const known = [debank, bitcoin, binance, ownit, prices].find(messages => problem.code in messages);
   if (known) return known[problem.code];
   if (problem.code in stocks) return `The price of ${problem.symbol || 'a stock'} ${stocks[problem.code]}`;
   if (problem.source === 'coordinator') return 'The refresh stopped before it finished. Values saved so far were kept; try again in a few minutes.';

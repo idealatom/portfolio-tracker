@@ -32,8 +32,8 @@ describe('one persisted refresh coordinator', () => {
     const result = await runRefresh(owner, 'cron', { dailyDue: true }, rpc, config, async () => { throw new Error('unexpected provider call'); });
     expect(result.status).toBe('complete');
     expect(calls.filter((entry) => entry.name === 'get_portfolio').map((entry) => entry.params)).toEqual([
-      { p_owner_id: owner, p_history_from: 'infinity', p_history_to: '-infinity' },
-      { p_owner_id: owner }
+      { p_owner_id: owner, p_mode: 'current' },
+      { p_owner_id: owner, p_mode: 'latest' }
     ]);
     const snapshot = calls.find((entry) => entry.name === 'commit_portfolio')?.params.p_snapshot;
     expect(snapshot).toMatchObject({ reason: 'daily', carryOnly: true });
@@ -95,8 +95,10 @@ describe('one persisted refresh coordinator', () => {
     expect(updated.positions).toHaveLength(2);
     expect(updated.positions.find((position) => position.protocol === 'Aave V3')).toMatchObject({ kind: 'defi', iconUrl: null, protocolIconUrl: 'https://static.debank.com/image/project/logo/aave.png' });
     expect(updated.positions.find((position) => position.name === 'USDC')?.privateInstrument?.iconUrl).toBe('https://static.debank.com/image/token/logo/usdc.png');
-    expect(updated.observations[0].sourceAge).toBe('2 mins ago');
-    expect(updated.observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
+    const observations = commit!.params.p_observations as PortfolioData['observations'];
+    expect(observations[0].sourceAge).toBe('2 mins ago');
+    expect(observations[0].fetchedAt).not.toBe('2026-10-01T00:00:00Z');
+    expect(Object.keys(updated).sort()).toEqual(['accounts', 'positions']);
   });
 
   it.each([['$100.00', true], ['$500.00', false]] as const)('closes positions missing from a sync and keeps an unexplained total as the wallet remainder (%s)', async (total, explained) => {

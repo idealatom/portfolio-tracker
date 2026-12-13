@@ -25,6 +25,12 @@ describe('refresh problem explanations', () => {
     }
   });
 
+  it('identifies the affected wallet token and the price still in use', () => {
+    const token = { source: 'crypto', symbol: 'ETH' };
+    expect(refreshProblemMessage({ ...token, code: 'price_mismatch' })).toMatch(/ETH.*20%.*keeps its DeBank value/);
+    expect(refreshProblemMessage({ ...token, code: 'market_price_mismatch' })).toMatch(/ETH.*20%.*market price is still used/);
+  });
+
   it('names the stock, falls back to a readable sentence and explains why a refresh did not start', () => {
     expect(refreshProblemMessage({ source: 'equity', code: 'stock_rate_limited', symbol: 'AAPL' })).toMatch(/^The price of AAPL could not be updated/);
     expect(refreshProblemMessage({ source: 'debank', code: 'new_problem' })).toBe('The DeBank sync did not complete (new problem). Previous values were kept; try again later.');

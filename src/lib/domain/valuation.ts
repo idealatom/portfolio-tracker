@@ -1,5 +1,5 @@
 import { Decimal } from './decimal.ts';
-import { isStablecoinIdentity } from './layers.ts';
+import { syncsByPosition, SYNC_SOURCES } from './sync-sources.ts';
 import { instrumentIdentity } from './validation.ts';
 import { fingerprint, quoteIndex, type QuoteIndex } from './records.ts';
 import type { Account, AssetClass, AssetType, Instrument, Observation, PortfolioData, PortfolioValuation, Position, PriceReminder, Quote, ValuedItem, ValuationGroup } from './types.ts';
@@ -26,7 +26,8 @@ export function confirmationDays(assetType: AssetType, reminder?: PriceReminder)
 }
 
 /** Whether the owner's own figure prices a position: a hand-entered price or total, or the entry price of a holding without a market quote. */
-export function pricedByHand(position: Pick<Position, 'valuationMode' | 'instrumentId' | 'entryPrice'>, quotes: QuoteIndex): boolean {
+export function pricedByHand(position: Pick<Position, 'source' | 'valuationMode' | 'instrumentId' | 'entryPrice'>, quotes: QuoteIndex): boolean {
+  if (position.source !== 'manual') return false;
   return position.valuationMode === 'manual_price' || position.valuationMode === 'manual_total'
     || (position.valuationMode === 'market' && position.entryPrice !== undefined && !quotes.market(position.instrumentId));
 }
@@ -110,13 +111,26 @@ export function normalizeFx(rate: string, direction: 'usd_per_currency' | 'curre
 
 export function compositionKey(items: ValuedItem[]): string {
   const composition = items.filter(item => item.includedInTotal)
-    .map(item => [item.key, item.accountId, item.instrumentKey, item.category, item.direction])
+    .map(item => [item.key, item.accountId, item.defi ? null : item.instrumentKey, item.category, item.direction])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return fingerprint(composition);
 }
 
 export function isPositionLocked(position: Position, now = new Date().toISOString()): boolean {
   return !position.closed && (position.unlockAt !== null ? Date.parse(position.unlockAt) > Date.parse(now) : position.locked === true);
+}
+
+/** Missing lock information on a synced investment leaves its availability unknown. */
+export function holdingAvailability(position: Position, now = new Date().toISOString()) {
+  if (isPositionLocked(position, now)) return 'locked';
+  if (position.source !== 'manual' && (position.assetType === 'equity' || position.assetType === 'private')
+      && !position.closed && position.locked === undefined && position.unlockAt === null) return 'unknown';
+  return 'available';
+}
+
+/** A synced private investment carried at cost has no independent price or return. */
+export function heldAtCost(position: Position) {
+  return position.source !== 'manual' && position.assetType === 'private' && position.valuationMode === 'manual_total';
 }
 
 /** Values one position. Callers valuing many positions pass a `quoteIndex` of the quotes, built once. */
@@ -145,24 +159,29 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
   const localValue = value;
   if (value !== null && !value.isZero()) value = fxRate === null ? null : value.times(fxRate);
   if (value !== null && position.direction === 'liability') value = value.negated();
-  const romansonValue = position.source === 'romanson' && position.valuationMode !== 'market';
+  const syncedValue = !manualPrice && (position.valuationMode === 'manual_total' || position.valuationMode === 'manual_price');
   const displayCurrency = position.valuationMode === 'market' ? position.currency : currency;
   const displayFx = displayCurrency === currency ? fx : quotes.fx(displayCurrency);
   const displayRate = displayCurrency === 'USD' ? '1' : displayFx?.price ?? null;
   const fxStale = (currency !== 'USD' && (!!fx?.stale || olderThan(fx?.observedAt, now, 7)))
-    || ((Number(position.feePercent) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
+    || ((Number(position.feePercent) > 0 || Number(position.feeAmount) > 0 || Number(position.profitFeePercent) > 0) && displayCurrency !== 'USD' && (!!displayFx?.stale || olderThan(displayFx?.observedAt, now, 7)));
   const staleWithoutFx = position.stale
-    || ((position.source === 'bitcoin' || position.source === 'binance' || position.source === 'romanson') && olderThan(position.observedAt, now, 1))
+    || (syncsByPosition(position) && olderThan(position.observedAt, now, 1))
     || (position.valuationMode === 'market' && !(position.source === 'bitcoin' && value?.isZero()) && marketPriceStale(market, now))
-    || (manualPrice && olderThan(priceObservedAt, now, position.source === 'manual' ? confirmationDays(position.assetType, position.priceReminder) : 1));
+    || (debankValue && olderThan(priceObservedAt, now, 1))
+    || (manualPrice && olderThan(priceObservedAt, now, confirmationDays(position.assetType, position.priceReminder)));
   let investment;
-  if (position.entryPrice !== undefined) {
+  if (position.entryPrice !== undefined && !heldAtCost(position)) {
     const invested = new Decimal(position.closed ? '0' : position.quantity ?? '0').times(position.entryPrice);
     const grossValue = displayCurrency === currency ? localValue : value?.isZero() ? value : value !== null && displayRate !== null ? value.div(displayRate) : null;
-    const fee = invested.times(position.feePercent ?? '0').div(100);
-    const profitFee = !Number(position.profitFeePercent) ? new Decimal(0) : grossValue === null ? null : Decimal.max(grossValue.minus(invested), 0).times(position.profitFeePercent!).div(100);
-    const netValue = grossValue !== null && profitFee !== null ? grossValue.minus(fee).minus(profitFee) : null;
+    // A fixed amount comes out of proceeds before the profit fee. A percentage is charged on invested capital.
+    const fixed = new Decimal(position.feeAmount ?? 0);
+    const fee = position.feeAmount === undefined ? invested.times(position.feePercent ?? 0).div(100)
+      : Decimal.max(0, Decimal.min(fixed, grossValue ?? fixed));
+    const profitFee = !Number(position.profitFeePercent) ? new Decimal(0) : grossValue === null ? null
+      : Decimal.max(grossValue.minus(fixed).minus(invested), 0).times(position.profitFeePercent!).div(100);
     const totalFee = profitFee === null ? null : fee.plus(profitFee);
+    const netValue = grossValue !== null && totalFee !== null ? grossValue.minus(totalFee) : null;
     if (totalFee === null) value = null;
     else if (!totalFee.isZero()) value = value !== null && displayRate !== null ? value.minus(totalFee.times(displayRate)) : null;
     const profit = netValue?.minus(invested) ?? null;
@@ -175,8 +194,8 @@ function valuePosition(position: Position, instrument: Instrument | undefined, q
     investment,
     valueUsd: value?.toFixed() ?? null, unitPrice: displayPrice, quoteUnitFactor, fxRate: displayRate, fxObservedAt: displayCurrency === 'USD' ? null : displayFx?.observedAt ?? null, fxDataDate: displayCurrency === 'USD' ? null : displayFx?.dataDate ?? null, currency: displayCurrency, priceObservedAt, stale: staleWithoutFx || fxStale,
     ...(fxStale && !staleWithoutFx ? { staleFxOnly: true } : {}),
-    priceKind: (debankValue || romansonValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
-    source: (debankValue ? 'debank' : manualPrice && !romansonValue ? 'manual' : 'market') as ValuedItem['source'],
+    priceKind: (debankValue || syncedValue ? 'delayed' : manualPrice ? 'manual' : position.valuationMode === 'fx' ? 'fx' : market?.kind ?? 'missing') as ValuedItem['priceKind'],
+    source: (debankValue ? 'debank' : manualPrice ? 'manual' : 'market') as ValuedItem['source'],
     instrumentIdentity: instrument ? instrumentIdentity(instrument) : null,
   };
 }
@@ -239,17 +258,16 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
       }
       const { instrumentIdentity: identity, investment, ...values } = evaluated;
       const symbol = (position.privateInstrument ?? instrument)?.symbol;
-      const layerInstrumentKey = position.kind === 'defi' && identity && isStablecoinIdentity(identity) ? identity : undefined;
       const unitPriceUsd = values.valueUsd !== null && position.quantity !== null && new Decimal(position.quantity).gt(0)
         ? new Decimal(values.valueUsd).abs().div(position.quantity).toFixed() : null;
       accountItems.push({
         ...values, key: `position:${position.id}`, accountId: account.id, accountName: account.name, accountKind: account.kind,
-        positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: position.kind === 'defi' ? null : identity, name: position.name, assetType: position.assetType,
-        ...(layerInstrumentKey ? { layerInstrumentKey } : {}),
+        positionId: position.id, instrumentId: position.kind === 'defi' ? null : position.instrumentId, instrumentKey: identity, name: position.name, assetType: position.assetType,
+        ...(position.kind === 'defi' ? { defi: true } : {}),
         category: position.kind === 'bank_deposit' ? 'deposits' : position.assetType,
         assetClass: position.assetType === 'crypto' && isStablecoin(symbol, unitPriceUsd, pegUsd) ? 'cash' : typeClasses[position.assetType],
         kind: 'position', direction: position.direction,
-        availability: isPositionLocked(position, now) ? 'locked' : 'available',
+        availability: holdingAvailability(position, now),
         chainId: position.chainId ?? position.privateInstrument?.chainId ?? instrument?.chainId ?? null,
         protocol: position.protocol, quantity: position.quantity, observedAt: position.observedAt,
         ...(values.source === 'debank' ? { precision: 'rounded' as const } : {}),
@@ -259,10 +277,9 @@ export function evaluatePortfolio(data: PortfolioData, now = new Date().toISOStr
     }
     const remainder = account.valuationMode === 'detailed' ? walletRemainder(data, account, now) : null;
     if (remainder) accountItems.push(remainder);
-    const pendingSync = account.source === 'bitcoin' ? 'Bitcoin'
-      : account.totalObservedAt === null && account.source === 'binance' ? 'Binance'
-        : account.totalObservedAt === null && account.source === 'romanson' ? 'Romanson' : null;
-    if (pendingSync && !accountItems.length) {
+    if (!accountItems.length && syncsByPosition(account)
+        && (account.source === 'bitcoin' || account.totalObservedAt === null)) {
+      const pendingSync = SYNC_SOURCES[account.source].provider;
       accountItems.push({ ...cryptoRemainder(account), name: `Awaiting ${pendingSync} sync`, direction: 'asset', availability: 'unknown',
         valueUsd: null, observedAt: null, priceObservedAt: null, priceKind: 'missing', source: 'market', stale: true });
     }

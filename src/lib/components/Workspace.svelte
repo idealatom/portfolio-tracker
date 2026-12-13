@@ -7,8 +7,6 @@
   import type { Account, Position } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import Modal from './Modal.svelte';
-  import AccountForm from './AccountForm.svelte';
-  import AssetForm from './AssetForm.svelte';
   import Assets from './Assets.svelte';
   import AssetDetails from './AssetDetails.svelte';
   import AssetIcon from './AssetIcon.svelte';
@@ -17,11 +15,11 @@
   import AccountDetails from './AccountDetails.svelte';
   import { describeAccounts } from './account-rows.ts';
   import Overview from './Overview.svelte';
-  import Settings from './Settings.svelte';
   import SignIn from './SignIn.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import AccountIcon from './AccountIcon.svelte';
-  import { positionName } from './display';
+  import RelativeTime from './RelativeTime.svelte';
+  import { knownTime, positionName } from './display';
   let { section = 'overview' }: { section?: string } = $props();
   const navigation = [
     { id: 'overview', label: 'Overview', href: '/', icon: 'M3 3h7v18H3zM14 3h7v8h-7zM14 15h7v6h-7z' },
@@ -51,6 +49,15 @@
   let currentAccountRow = $derived(accountRows.find((row) => row.account.id === currentAccount?.id));
   /** Nothing held now or ever: the overview offers a first account or asset instead of a chart. */
   let starting = $derived(portfolio.valuation?.totalCount === 0 && !portfolio.history.holdings);
+  let lastPriceUpdate = $derived.by(() => {
+    let latest = -Infinity;
+    for (const quote of portfolio.data?.quotes ?? []) {
+      if (quote.kind === 'fx') continue;
+      const fetchedAt = knownTime(quote.fetchedAt);
+      if (fetchedAt !== null) latest = Math.max(latest, fetchedAt);
+    }
+    return Number.isFinite(latest) ? new Date(latest).toISOString() : null;
+  });
 
   // Signing out closes whatever was open.
   $effect(() => {
@@ -146,7 +153,10 @@
           <h1>{active.label}</h1>
           {#if active.id === 'overview' && !starting}
             <div class="inline-actions">
-              <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} {@attach hint('Refresh market prices and exchange rates')}><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+              <div class="price-refresh">
+                <button class="button secondary refresh-prices" aria-busy={portfolio.busy} disabled={portfolio.busy || offline} onclick={() => run(() => portfolio.refresh())} {@attach hint('Refresh market prices and exchange rates')}><span class="refresh-icon" class:rotating={portfolio.busy} aria-hidden="true"><ActionIcon name="sync" /></span>{portfolio.busy ? 'Refreshing…' : 'Refresh prices'}</button>
+                <small class="price-updated">{#if lastPriceUpdate && portfolio.data}Updated · <RelativeTime value={lastPriceUpdate} settings={portfolio.data.settings} />{:else}No price updates yet{/if}</small>
+              </div>
               <button class="button primary" onclick={addAsset}><ActionIcon name="add" />Add asset</button>
             </div>
           {:else if active.id === 'assets'}
@@ -168,7 +178,13 @@
               onarchive={(account) => run(() => archiveAccount(account))}
               ondelete={(account) => deletingAccount = account} />
           {:else}
-            <Settings />
+            {#await import('./Settings.svelte')}
+              <p class="muted" role="status">Loading…</p>
+            {:then { default: Settings }}
+              <Settings />
+            {:catch}
+              <p class="form-error" role="alert">Could not load settings. Reload the page and try again.</p>
+            {/await}
           {/if}
         {:else}
           <div class="empty-state"><h2>Your portfolio could not be loaded</h2><p>{portfolio.error || 'The server did not answer.'}</p><button class="button secondary" onclick={() => portfolio.load()}>Try again</button></div>
@@ -181,11 +197,27 @@
 {#if portfolio.data && portfolio.valuation}
   {#if modal === 'account'}
     <Modal title={editingAccount ? 'Edit account' : 'Add account'} dirty={formDirty} onclose={closeAccountForm}>
-      {#snippet children(close)}<AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, credentials) => done('save_account', { account, ...credentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}
+        {#await import('./AccountForm.svelte')}
+          <p class="muted" role="status">Loading…</p>
+        {:then { default: AccountForm }}
+          <AccountForm account={editingAccount} initialKind={newAccountKind} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(account, credentials) => done('save_account', { account, ...credentials }, 'Account saved.', closeAccountForm)} oncancel={close} bind:dirty={formDirty} />
+        {:catch}
+          <p class="form-error" role="alert">Could not load the form. Reload the page and try again.</p>
+        {/await}
+      {/snippet}
     </Modal>
   {:else if modal === 'asset'}
     <Modal title={editingPosition ? 'Edit asset' : 'Add asset'} dirty={formDirty} onclose={cancelAsset}>
-      {#snippet children(close)}<AssetForm initialType={initialAssetType} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />{/snippet}
+      {#snippet children(close)}
+        {#await import('./AssetForm.svelte')}
+          <p class="muted" role="status">Loading…</p>
+        {:then { default: AssetForm }}
+          <AssetForm initialType={initialAssetType} position={editingPosition} accountId={selectedAccount?.id} data={portfolio.data!} ownerId={portfolio.profile!.id} busy={portfolio.busy} {offline} onsave={(position) => done('save_position', { position }, 'Asset saved.', closePosition)} oncancel={close} bind:dirty={formDirty} />
+        {:catch}
+          <p class="form-error" role="alert">Could not load the form. Reload the page and try again.</p>
+        {/await}
+      {/snippet}
     </Modal>
   {:else if modal === 'detail' && currentPosition}
     {@const position = currentPosition}

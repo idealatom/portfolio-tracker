@@ -3,7 +3,7 @@ import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
 import { CURRENCY_FORMATS, Decimal, NUMBER_FORMATS } from './decimal.ts';
-import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
+import { instrumentIdentity, isDecimal, isIsoDate, isIsoDay, isOwnItListing, isUuid, isYahooListing, validatePortfolio, validatePosition } from './validation.ts';
 import { compositionKey, evaluatePortfolio } from './valuation.ts';
 import { newInstrument, newPosition } from './records.ts';
 import { ACCOUNT_KINDS, ASSET_CLASSES, ASSET_TYPES, BALANCE_SOURCES, PRICE_REMINDERS, VALUATION_MODES } from './types.ts';
@@ -17,7 +17,7 @@ const schemas: Record<string, Record<string, string>> = {
   accounts: {
     id: 'id', ownerId: 'id', name: 'id', kind: accountKinds, address: '?text', valuationMode: 'detailed|account_total',
     source: balanceSources, totalValueUsd: '?signed', totalObservedAt: '?date', observationId: '?id',
-    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', romansonLogin: '~id',
+    bitcoinXpub: '~text', bitcoinScanMode: `~auto|${BITCOIN_FORMATS.join('|')}`, binanceUid: '~id', ownitId: '~id',
     detailComplete: 'boolean', stale: 'boolean', archived: 'boolean', version: 'integer', jurisdiction: '~text', websiteUrl: '~?url'
   },
   instruments: {
@@ -32,14 +32,14 @@ const schemas: Record<string, Record<string, string>> = {
     manualTotalValue: '?signed', chainId: '?text', protocol: '?text', pool: '?text', observedAt: 'date',
     priceObservedAt: '?date', observationId: '?id', source: balanceSources, stale: 'boolean', note: 'text',
     unlockAt: '?date', locked: '~boolean', entryPrice: '~decimal', feePercent: '~decimal', profitFeePercent: '~decimal', withdrawalRestriction: 'text', closed: 'boolean', version: 'integer', iconUrl: '~?url', protocolIconUrl: '~?url', jurisdiction: '~text', websiteUrl: '~?url',
-    sourceValueUsd: '~decimal', priceReminder: `~${PRICE_REMINDERS.join('|')}`
+    feeAmount: '~decimal', sourceValueUsd: '~decimal', debankSourceId: '~id', debankRoundingUsd: '~decimal', priceMismatch: '~boolean', priceReminder: `~${PRICE_REMINDERS.join('|')}`
   },
   quotes: {
     id: 'id', instrumentId: '?id', currency: 'currency', price: 'decimal', kind: 'realtime|delayed|close|fx',
     source: 'id', observedAt: 'date', fetchedAt: 'date', dataDate: '?day', stale: 'boolean'
   },
   observations: {
-    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: balanceSources, observedAt: 'date',
+    id: 'id', ownerId: 'id', accountId: 'id', positionId: '?id', source: balanceSources + '|romanson', observedAt: 'date',
     fetchedAt: 'date', sourceAge: '?text', parserVersion: 'id', totalValueUsd: '?signed', detailComplete: 'boolean',
     bitcoinFormats: '~bitcoinFormats', ...precisionFields
   },
@@ -52,7 +52,7 @@ const schemas: Record<string, Record<string, string>> = {
   },
   items: {
     availability: '~available|locked|unknown',
-    key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text', layerInstrumentKey: '~text',
+    key: 'id', accountId: 'id', accountName: 'id', accountKind: accountKinds, positionId: '?id', instrumentId: '?id', instrumentKey: '?text', defi: '~boolean', layerInstrumentKey: '~text',
     name: 'id', assetType: assetTypes, category: `${assetTypes}|deposits|unallocated`, assetClass: `~${ASSET_CLASSES.join('|')}`, kind: 'position|account_total|unallocated',
     direction: 'asset|liability', chainId: '?text', protocol: '?text', valueUsd: '?signed', quantity: '?decimal',
     unitPrice: '?decimal', quoteUnitFactor: '?decimal', fxRate: '?decimal', currency: 'currency',
@@ -76,7 +76,8 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
   const source = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const [field, descriptor] of Object.entries(schemas[schema])) {
-    const current = source[field];
+    // Before the switch, these accounts and positions used Romanson. Keep observations as recorded.
+    const current = field === 'source' && (schema === 'accounts' || schema === 'positions') && source[field] === 'romanson' ? 'ownit' : source[field];
     if (descriptor.startsWith('~') && current === undefined) continue;
     const rule = descriptor.replace(/^~/, '');
     result[field] = current;
@@ -102,6 +103,7 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
     }
     if (!valid) issues.push({ path: `${path}.${field}`, message: `Invalid ${field}.` });
   }
+  if (schema === 'accounts' && source.source === 'romanson') result.stale = true;
   if (schema === 'positions') {
     if (source.privateInstrument !== undefined) result.privateInstrument = cleanRecord(source.privateInstrument, 'instruments', `${path}.privateInstrument`, issues);
     if (source.breakdown !== undefined) result.breakdown = cleanRecord(source.breakdown, 'breakdown', `${path}.breakdown`, issues);
@@ -131,7 +133,7 @@ function cleanRecord(value: unknown, schema: string, path: string, issues?: Vali
 const roundingToleranceUsd = new Decimal('1e-30');
 const agrees = (sum: InstanceType<typeof Decimal>, total: string) => sum.minus(total).abs().lte(roundingToleranceUsd);
 
-export function validateImport(input: unknown): { data: PortfolioExport | null; issues: ValidationIssue[] } {
+export function validateImport(input: unknown): { data: PortfolioExport | null; issues: ValidationIssue[]; repairedLinks?: number } {
   const issues: ValidationIssue[] = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { data: null, issues: [{ path: '', message: 'Expected a portfolio export object.' }] };
   const source = input as Record<string, unknown>;
@@ -158,10 +160,19 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
     });
   }
   data.instruments.forEach((row, index) => {
+    if (row.provider === 'ownit' && !isOwnItListing(row)) issues.push({ path: `instruments.${index}`, message: 'Invalid OwnIt listing.' });
     if (row.provider === 'yahoo' && !isYahooListing(row)) issues.push({ path: `instruments.${index}`, message: 'The Yahoo listing must identify the same stock or fund ticker.' });
   });
   issues.push(...validatePortfolio(data));
   const observations = new Map(data.observations.map((row) => [row.id, row]));
+  // A manual holding can retain its former account's observation, even after it closes.
+  // Repair only the obsolete pointer on the cleaned copy. Never guess a replacement observation.
+  let repairedLinks = 0;
+  for (const position of data.positions) {
+    if (position.source !== 'manual' || !isUuid(position.observationId) || observations.get(position.observationId)?.accountId === position.accountId) continue;
+    position.observationId = null;
+    repairedLinks++;
+  }
   for (const [field, rows] of Object.entries({ accounts: data.accounts, positions: data.positions })) {
     rows.forEach((row, index) => {
       const observation = row.observationId ? observations.get(row.observationId) : undefined;
@@ -201,12 +212,12 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
       if (quality !== snapshot.quality) issues.push({ path: `snapshots.${index}.quality`, message: 'Historical quality does not agree with the items.' });
     }
   });
-  return { data: issues.length ? null : data, issues };
+  return { data: issues.length ? null : data, issues, repairedLinks: issues.length ? 0 : repairedLinks };
 }
 
 export function previewImport(input: unknown) {
-  const { data, issues } = validateImport(input);
-  return { valid: !!data, issues, accounts: data?.accounts.length ?? 0, positions: data?.positions.length ?? 0, snapshots: data?.snapshots.length ?? 0 };
+  const { data, issues, repairedLinks = 0 } = validateImport(input);
+  return { valid: !!data, issues, repairedLinks, accounts: data?.accounts.length ?? 0, positions: data?.positions.length ?? 0, snapshots: data?.snapshots.length ?? 0 };
 }
 
 export function exportPortfolioJson(data: PortfolioData, ownerId: string, exportedAt = new Date().toISOString()): string {
@@ -294,7 +305,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
   return { ...portfolio, quotes: [] };
 }
 
-export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction', 'jurisdiction', 'price_reminder'];
+export const optionalCsvColumns = ['asset_name', 'entry_price', 'fee_percent', 'profit_fee_percent', 'locked', 'unlock_at', 'withdrawal_restriction', 'jurisdiction', 'price_reminder', 'kind', 'quote_unit_factor', 'provider', 'provider_id', 'native', 'fee_amount'];
 export const csvColumns = ['account_name', 'account_kind', 'asset_type', 'asset_id', 'symbol', 'exchange', 'currency', 'quantity', 'valuation_mode', 'unit_price', 'total_value', 'direction', 'chain_id', 'contract_address', 'protocol', 'observed_at', 'note', ...optionalCsvColumns];
 
 export function positionsToCsv(data: PortfolioData): string {
@@ -304,7 +315,8 @@ export function positionsToCsv(data: PortfolioData): string {
     return [account?.name, account?.kind, position.assetType, position.instrumentId, instrument?.symbol, instrument?.exchange,
       position.currency, position.quantity, position.valuationMode, position.manualUnitPrice, position.manualTotalValue,
       position.direction, instrument?.chainId ?? position.chainId, instrument?.contractAddress, position.protocol, position.observedAt, position.note,
-      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction, position.jurisdiction, position.priceReminder];
+      position.name, position.entryPrice, position.feePercent, position.profitFeePercent, position.locked?.toString(), position.unlockAt, position.withdrawalRestriction, position.jurisdiction, position.priceReminder,
+      position.kind, position.privateInstrument?.quoteUnitFactor, position.privateInstrument?.provider, position.privateInstrument?.providerId, position.privateInstrument?.native.toString(), position.feeAmount];
   });
   return [csvColumns, ...rows].map((row) => row.map((value, index) => {
     let text = value ?? '';
@@ -314,10 +326,11 @@ export function positionsToCsv(data: PortfolioData): string {
   }).join(',')).join('\r\n');
 }
 
-export function parsePositionCsv(text: string, data: PortfolioData, timezone?: string): { positions: Position[]; issues: ValidationIssue[]; duplicates: string[] } {
+export function parsePositionCsv(text: string, data: PortfolioData, timezone?: string): { positions: Position[]; issues: ValidationIssue[]; duplicates: string[]; scaleWarnings: Record<string, string> } {
   const issues: ValidationIssue[] = [];
   const positions: Position[] = [];
   const duplicates: string[] = [];
+  const scaleWarnings: Record<string, string> = {};
   const rows: string[][] = [];
   let row: string[] = [], cell = '', quoted = false, endedQuote = false;
   const input = text.replace(/^\uFEFF/, '');
@@ -345,11 +358,11 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
   for (const field of csvColumns) if (!optionalCsvColumns.includes(field) && !columns.includes(field)) issues.push({ path: 'header', message: `Missing column: ${field}.` });
   for (const field of columns) if (!csvColumns.includes(field)) issues.push({ path: 'header', message: `Unknown column: ${field}.` });
   if (new Set(columns).size !== columns.length) issues.push({ path: 'header', message: 'Duplicate CSV columns.' });
-  if (issues.length) return { positions, issues, duplicates };
+  if (issues.length) return { positions, issues, duplicates, scaleWarnings };
   let formatter: Intl.DateTimeFormat | undefined;
   if (timezone) {
     try { formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); }
-    catch { return { positions, issues: [{ path: 'timezone', message: 'Invalid timezone.' }], duplicates }; }
+    catch { return { positions, issues: [{ path: 'timezone', message: 'Invalid timezone.' }], duplicates, scaleWarnings }; }
   }
   rows.forEach((values, index) => {
     const path = `rows.${index + 2}`;
@@ -358,7 +371,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const item = Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]]));
     const account = data.accounts.filter((candidate) => candidate.name === item.account_name && candidate.kind === item.account_kind && !candidate.archived);
     if (account.length !== 1) { issues.push({ path, message: 'Choose one existing, active account by name and kind.' }); return; }
-    if (account[0].source === 'bitcoin' || account[0].source === 'binance' || account[0].source === 'romanson') {
+    if (account[0].source !== 'manual') {
       issues.push({ path, message: 'This account’s balances are updated by sync.' }); return;
     }
     let observedAt = item.observed_at;
@@ -382,11 +395,14 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const selected = item.asset_id ? data.instruments.find((instrument) => instrument.id === item.asset_id) : undefined;
     if (item.asset_id && !selected) issues.push({ path: `${path}.asset_id`, message: 'Unknown instrument identifier.' });
     let privateInstrument: Instrument | undefined;
-    if (!selected && !item.asset_id && (item.contract_address || item.exchange)) {
-      if (item.asset_type === 'crypto' && (!item.chain_id || !/^0x[\da-fA-F]{40}$/.test(item.contract_address))) issues.push({ path: `${path}.contract_address`, message: 'A token requires a chain and valid contract address.' });
-      else if (item.asset_type === 'crypto' || ['equity', 'fund'].includes(item.asset_type)) {
-        privateInstrument = newInstrument({ id: `csv:${item.chain_id || item.exchange}:${item.contract_address || item.symbol}`, assetType: item.asset_type as Instrument['assetType'], name: item.symbol || item.contract_address, symbol: item.symbol, currency: item.currency, exchange: item.exchange || null, chainId: item.chain_id || null, contractAddress: item.contract_address || null });
-      }
+    if (item.native && !['true', 'false'].includes(item.native)) issues.push({ path: `${path}.native`, message: 'Native must be true or false.' });
+    if (!item.asset_id && (item.contract_address || item.exchange || item.provider_id || item.native === 'true')
+      && ['crypto', 'equity', 'fund'].includes(item.asset_type)) {
+      privateInstrument = newInstrument({
+        id: `csv:${index + 2}`, assetType: item.asset_type as Instrument['assetType'], name: item.asset_name || item.symbol || item.contract_address || item.provider_id,
+        symbol: item.symbol, currency: item.currency, exchange: item.exchange || null, chainId: item.chain_id || null, contractAddress: item.contract_address || null,
+        native: item.native === 'true', provider: item.provider || null, providerId: item.provider_id || null, quoteUnitFactor: item.quote_unit_factor || '1'
+      });
     }
     if (selected?.assetType === 'crypto' && selected.contractAddress && (!item.chain_id || !item.contract_address || item.chain_id !== selected.chainId || item.contract_address.toLowerCase() !== selected.contractAddress.toLowerCase())) issues.push({ path: `${path}.contract_address`, message: 'Chain and contract must match the selected token.' });
     if (selected && ((item.symbol && item.symbol !== selected.symbol) || (item.exchange && item.exchange !== selected.exchange))) issues.push({ path: `${path}.asset_id`, message: 'Instrument metadata does not match the selected identifier.' });
@@ -395,7 +411,7 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
     const position = newPosition({
       id: `csv-row-${index + 2}`, ownerId: account[0].ownerId, accountId: account[0].id, instrumentId: selected?.id ?? null,
       name: item.asset_name || selected?.name || item.symbol || (item.asset_type === 'cash' ? item.currency : 'Imported holding'), assetType: item.asset_type as Position['assetType'],
-      kind: item.protocol ? 'defi' : 'standard', direction: item.direction as Position['direction'], quantity: item.quantity || null,
+      kind: (item.kind || (item.protocol ? 'defi' : 'standard')) as Position['kind'], direction: item.direction as Position['direction'], quantity: item.quantity || null,
       valuationMode: item.valuation_mode as Position['valuationMode'], currency: item.currency, manualUnitPrice: item.unit_price || null,
       manualTotalValue: item.total_value || null, chainId: item.chain_id || null, protocol: item.protocol || null,
       observedAt, priceObservedAt: item.unit_price ? observedAt : null, note: item.note, unlockAt: item.unlock_at || null,
@@ -404,14 +420,19 @@ export function parsePositionCsv(text: string, data: PortfolioData, timezone?: s
       ...(item.locked ? { locked: item.locked === 'true' } : {}),
       ...(item.entry_price ? { entryPrice: item.entry_price } : {}),
       ...(item.fee_percent ? { feePercent: item.fee_percent } : {}),
+      ...(item.fee_amount ? { feeAmount: item.fee_amount } : {}),
       ...(item.profit_fee_percent ? { profitFeePercent: item.profit_fee_percent } : {}),
       ...(item.price_reminder ? { priceReminder: item.price_reminder as Position['priceReminder'] } : {}),
       ...(privateInstrument ? { privateInstrument } : {})
     });
     issues.push(...validatePosition(position, data.instruments).map((issue) => ({ ...issue, path: `${path}.${issue.path}` })));
     if (issues.length !== start) return;
+    if (privateInstrument && ['equity', 'fund'].includes(item.asset_type) && !item.quote_unit_factor && position.valuationMode === 'manual_price') {
+      const total = new Decimal(item.quantity).times(item.unit_price).toFixed();
+      scaleWarnings[position.id] = `Price scale missing. At ×1, ${position.name} totals ${total} ${item.currency}. Check the unit before selecting this row or add quote_unit_factor to the CSV.`;
+    }
     if ([...data.positions, ...positions].some((existing) => !existing.closed && existing.accountId === position.accountId && existing.instrumentId === position.instrumentId && existing.assetType === position.assetType && existing.currency === position.currency && existing.direction === position.direction && existing.protocol === position.protocol && existing.chainId === position.chainId && existing.privateInstrument?.contractAddress?.toLowerCase() === position.privateInstrument?.contractAddress?.toLowerCase())) duplicates.push(position.id);
     positions.push(position);
   });
-  return { positions, issues, duplicates };
+  return { positions, issues, duplicates, scaleWarnings };
 }

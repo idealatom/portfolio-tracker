@@ -62,6 +62,52 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
     expect(points.rows[0].count).toBe(1);
   });
 
+  it('commits crypto quotes and checks together and ignores a replayed quote', async () => {
+    const rpc = createDatabase(db);
+    const owner = crypto.randomUUID();
+    await db.query('insert into profiles(id) values($1)', [owner]);
+    const id = 'defillama:consensus';
+    const instrument = { id, assetType: 'crypto', name: 'ETH', symbol: 'ETH', currency: 'USD', quoteUnitFactor: '1',
+      provider: 'defillama', providerId: 'coingecko:ethereum', chainId: '1', native: true };
+    const at = new Date().toISOString();
+    const refresh = (version: number, price: string, key = 'atomic') => rpc('commit_crypto_refresh', {
+      p_owner_id: owner, p_expected_version: version, p_idempotency_key: key, p_state: { accounts: [], positions: [] },
+      p_snapshot: null, p_action: 'refresh', p_observations: [], p_instruments: [instrument],
+      p_quotes: [{ id, kind: 'delayed', instrumentId: id, currency: 'USD', source: 'DefiLlama', price, stale: false, observedAt: at, fetchedAt: at }]
+    });
+    const quotes = () => db.query('select price::text from quotes where id=$1', [id]).then(result => result.rows);
+    await expect(refresh(1, '150')).rejects.toThrow('VERSION_CONFLICT');
+    expect(await quotes()).toEqual([]);
+    await expect(refresh(0, 'invalid')).rejects.toThrow();
+    await expect(refresh(0, '100')).resolves.toMatchObject({ replayed: false });
+    await expect(refresh(0, '200')).resolves.toMatchObject({ replayed: true });
+    expect(await quotes()).toEqual([{ price: '100' }]);
+  });
+
+  it('projects only linked and latest observations while keeping the full archive and chart separate', async () => {
+    await db.exec('begin');
+    try {
+      const ids = Array.from({ length: 4 }, () => crypto.randomUUID());
+      for (const [index, id] of ids.entries()) {
+        const at = new Date(Date.now() - (5 - index) * 60_000).toISOString();
+        await db.query('insert into observations(id, owner_id, account_id, observed_at, data) values($1,$2,$3,$4,$5)',
+          [id, A, ACCOUNT, at, JSON.stringify({ id, ownerId: A, accountId: ACCOUNT, source: 'manual', totalValueUsd: '42', fetchedAt: at })]);
+      }
+      await db.query("update positions set data=jsonb_set(data,'{observationId}',to_jsonb($1::text)) where id=$2", [ids[0], POSITION]);
+      const rpc = createDatabase(db);
+      type View = { observations: { id: string }[]; snapshots: unknown[] };
+      const current = await rpc<View>('get_portfolio', { p_owner_id: A, p_mode: 'current' });
+      expect(current.observations.map(row => row.id)).toEqual([ids[0], ids[3]]);
+      expect(current.snapshots).toEqual([]);
+      const latest = await rpc<View>('get_portfolio', { p_owner_id: A, p_mode: 'latest' });
+      expect(latest.observations).toEqual(current.observations);
+      expect(latest.snapshots).toHaveLength(1);
+      const full = await rpc<View>('get_portfolio', { p_owner_id: A, p_history_from: null, p_history_to: null });
+      expect(full.observations).toHaveLength(4);
+      expect(await rpc('get_portfolio', { p_owner_id: A, p_mode: 'chart', p_history_from: null, p_history_to: null })).toEqual({ snapshots: full.snapshots });
+    } finally { await db.exec('rollback'); }
+  });
+
   it('rejects stale writes and leaves existing data intact', async () => {
     await expect(commit(A, 0, 'stale', { accounts: [account()], positions: [position()] })).rejects.toThrow(/VERSION_CONFLICT/);
     const state = await db.query<{ get_portfolio: { version: number } }>('select get_portfolio($1,null,null)', [A]);
@@ -136,6 +182,17 @@ describe('PostgreSQL ownership and atomic portfolio operations', () => {
       await db.query('insert into observations(id,owner_id,account_id,observed_at,data) values($1,$2,$3,now(),$4)', [observationId, A, walletId, JSON.stringify({ id: observationId, ownerId: A, source: 'debank', totalValueUsd: '100' })]);
       expect((await readStatus(A)).accountErrors).toEqual([]);
       expect((await readStatus(B)).accountErrors).toHaveLength(1);
+      const mismatch = { ...position(), id: crypto.randomUUID(), accountId: walletId, name: 'ETH', assetType: 'crypto', source: 'debank',
+        valuationMode: 'manual_total', manualTotalValue: '100', priceMismatch: true };
+      await db.query('insert into positions(id,owner_id,account_id,version,data) values ($1,$2,$3,1,$4)', [mismatch.id, A, walletId, JSON.stringify(mismatch)]);
+      await db.query("insert into refresh_runs(owner_id,trigger,status,started_at,finished_at,errors) values($1,'manual','partial',now()-interval '90 seconds',now()-interval '30 seconds',$2)",
+        [A, JSON.stringify([{ source: 'crypto', accountId: walletId, code: 'price_mismatch' }])]);
+      await db.query("update observations set observed_at = now()-interval '60 seconds' where id=$1", [observationId]);
+      expect((await readStatus(A)).accountErrors).toMatchObject([{ code: 'price_mismatch' }]);
+      await db.query('update observations set observed_at=now() where id=$1', [observationId]);
+      expect((await readStatus(A)).accountErrors).toMatchObject([{ code: 'price_mismatch', symbol: 'ETH', accountId: walletId }]);
+      await db.query("update positions set data = data - 'priceMismatch' where id=$1", [mismatch.id]);
+      expect((await readStatus(A)).accountErrors).toEqual([]);
     } finally { await db.exec('rollback'); }
   });
 

@@ -6,21 +6,22 @@ import { rendererFromEnv } from './renderer.ts';
 
 /** How often the scheduled refresh runs. Each run does only what is due: hourly prices, daily wallets and snapshots. */
 const SCHEDULE_MS = 5 * 60_000;
-let started: Promise<PortfolioHandler | null> | null = null;
+type Runtime = { handler: PortfolioHandler; pool: pg.Pool };
+let started: Promise<Runtime | null> | null = null;
 
 /** Starts the server's side of the app once: the database, its migrations, the request handler and the schedule. */
-export function runtime(): Promise<PortfolioHandler | null> {
+export function runtime(): Promise<Runtime | null> {
   return started ??= start();
 }
 
 /** Serves an API or MCP request, or says that this process has no database to serve it from. */
 export async function serve(request: Request, clientAddress?: string): Promise<Response> {
-  const handler = await runtime();
-  if (!handler) return Response.json({ error: { code: 'NOT_CONFIGURED', message: 'This server has no database configured. Set DATABASE_URL and PORTFOLIO_PASSWORD, then restart it.' } }, { status: 503 });
-  return handler(request, clientAddress);
+  const server = await runtime();
+  if (!server) return Response.json({ error: { code: 'NOT_CONFIGURED', message: 'This server has no database configured. Set DATABASE_URL and PORTFOLIO_PASSWORD, then restart it.' } }, { status: 503 });
+  return server.handler(request, clientAddress);
 }
 
-async function start(): Promise<PortfolioHandler | null> {
+async function start(): Promise<Runtime | null> {
   // In development the settings live in .env; a deployed server gets them from its environment.
   if (!process.env.DATABASE_URL) try { process.loadEnvFile(); } catch { /* No .env file: the environment is all there is. */ }
   const env = process.env;
@@ -32,7 +33,8 @@ async function start(): Promise<PortfolioHandler | null> {
   if (password.length < MIN_PASSWORD_LENGTH) throw new Error(`Set PORTFOLIO_PASSWORD to a password of at least ${MIN_PASSWORD_LENGTH} characters.`);
   const renderer = rendererFromEnv(env);
   console.log(renderer ? `DeBank wallets sync through ${renderer.name === 'chrome' ? 'this server\'s own Chrome' : 'Cloudflare Browser Rendering'}.` : 'No browser is configured, so DeBank wallets do not sync.');
-  const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 10 });
+  // Bound connection acquisition as well as the readiness query within Docker's three-second probe.
+  const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 10, connectionTimeoutMillis: 2_000 });
   // An idle connection that drops is replaced by the pool; without a listener the error would stop the process.
   pool.on('error', error => console.error('Database connection lost', error.message));
   const session = await connect(pool);
@@ -55,7 +57,7 @@ async function start(): Promise<PortfolioHandler | null> {
   };
   setTimeout(tick, 15_000).unref();
   setInterval(tick, SCHEDULE_MS).unref();
-  return handler;
+  return { handler, pool };
 }
 
 /** The database container may still be starting when this process does. */

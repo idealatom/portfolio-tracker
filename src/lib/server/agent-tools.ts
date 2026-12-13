@@ -2,7 +2,7 @@ import { jurisdictionKey, normalizeJurisdiction, UNSPECIFIED } from '../domain/j
 import { BITCOIN_FORMATS } from '../domain/bitcoin.ts';
 import { ACCOUNT_KINDS, PRICE_REMINDERS } from '../domain/types.ts';
 import { chainById, popularCoins } from '../catalog.ts';
-import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
+import { accountsWithSameName, BITCOIN_WALLET_LIMIT, isSynced, syncsByPosition, SYNC_SOURCE_IDS, SYNC_SOURCES, compareSnapshots, csvColumns, centsDecimal, CURRENCY_FORMATS, Decimal, DEFAULT_NUMBER_STYLE, detailDecimal, evaluatePortfolio, evaluatePosition, groupValuation, holdingAvailability, isDecimal, isIsoDate, isUuid, newInstrument, newPosition, normalizeAddress, NUMBER_FORMATS, optionalCsvColumns, checkDates, pricingChanged, validatePosition } from '../domain/index.ts';
 import type { Account, Instrument, PortfolioData, Position, Snapshot, ValuationGroup, ValuationMode, ValuedItem } from '../domain/types.ts';
 import { RequestError } from '../shared/operations.ts';
 import { refreshStatusMessage } from '../shared/refresh-errors.ts';
@@ -37,7 +37,7 @@ export const AGENT_INSTRUCTIONS = `Portfolio tracker. The user's accounts (banks
 - If a balance is still correct, confirm_positions records that it was checked now.
 - Accounts keep their balances by hand (sync: "manual") or with the one sync their type can use: DeBank for EVM wallets (when the server has a browser for it), a Bitcoin scan for Bitcoin wallets, Binance for exchanges. Turning an account manual hands its synced positions over to be edited by hand; turning a sync on closes the positions kept by hand. An address or key never changes. Some servers limit how many DeBank wallets sync at once, and save_account says so when the limit is reached; switch a wallet to manual to free its slot.
 - A portfolio holds up to ${BITCOIN_WALLET_LIMIT} active Bitcoin wallets; archived wallets do not count.
-- close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Ask the user before closing, archiving, deleting or importing.`;
+- close_position and archive_account remove items from the current portfolio; history keeps them and an archived account can be restored. delete_account removes an account and its positions for good. Pass the portfolio version the user reviewed as expectedVersion and ask again if that version changes. Ask the user before closing, archiving, deleting or importing.`;
 
 const fail = (message: string, code = 'INVALID_REQUEST', status = 400): never => { throw new RequestError(code, message, status); };
 
@@ -150,6 +150,7 @@ function applyJurisdiction(args: Record<string, unknown>, record: { jurisdiction
 
 function describePosition(position: Position, data: PortfolioData, item: ValuedItem | undefined, now: string) {
   const account = data.accounts.find(row => row.id === position.accountId);
+  const availability = item?.availability ?? holdingAvailability(position, now);
   const investment = position.entryPrice !== undefined ? evaluatePosition(position, data.instruments, data.quotes, now).investment : undefined;
   return compact({
     id: position.id, accountId: position.accountId, account: account?.name ?? null, name: position.name, type: positionType(position),
@@ -157,8 +158,8 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
     unitPrice: amount(position.valuationMode === 'manual_price' ? position.manualUnitPrice : item?.unitPrice ?? null),
     totalValue: amount(position.manualTotalValue), valueUsd: position.closed ? '0.00' : money(item?.valueUsd), priceSource: item?.priceKind ?? null,
     priceObservedAt: item?.priceObservedAt ?? position.priceObservedAt, checkedAt: position.observedAt, stale: item?.stale ?? position.stale,
-    locked: position.locked ?? false, unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
-    ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, profitFeePercent: position.profitFeePercent ?? null,
+    locked: availability === 'unknown' ? null : availability === 'locked', unlockDate: position.unlockAt?.slice(0, 10) ?? null, instrument: describeInstrument(position, data),
+    ...(position.entryPrice !== undefined ? { entryPrice: amount(position.entryPrice), feePercent: position.feePercent ?? null, feeAmount: position.feeAmount, profitFeePercent: position.profitFeePercent ?? null,
       investment: investment && { invested: money(investment.invested), netValue: money(investment.netValue), profit: money(investment.profit), roiPercent: percent(investment.roiPercent), currency: item?.currency ?? position.currency } } : {}),
     protocol: position.protocol, chainId: position.kind === 'defi' ? position.chainId : undefined, note: position.note || null,
     jurisdiction: position.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(position, account),
@@ -169,7 +170,7 @@ function describePosition(position: Position, data: PortfolioData, item: ValuedI
 
 function describeAccount(account: Account, data: PortfolioData, value: ValuationGroup | undefined) {
   const possibleDuplicates = accountsWithSameName(account, data.accounts).map(({ id, name, archived }) => ({ id, name, archived }));
-  const unknownValue = (account.source === 'binance' || account.source === 'bitcoin' || account.source === 'romanson') && value?.missingCount;
+  const unknownValue = syncsByPosition(account) && value?.missingCount;
   return compact({
     id: account.id, name: account.name, kind: account.kind, jurisdiction: account.jurisdiction ?? null, effectiveJurisdiction: effectiveJurisdiction(undefined, account), address: account.address, websiteUrl: account.websiteUrl ?? null,
     sync: account.source,
@@ -219,7 +220,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (!next.accountId) fail('accountId is required to create a position.');
   const account = data.accounts.find(row => row.id === next.accountId && !row.archived);
   if (!account) fail('Choose an active account from get_portfolio.', 'INVALID_ACCOUNT', 422);
-  if (account!.source === 'binance' || account!.source === 'bitcoin' || account!.source === 'romanson') fail('This account’s positions come from balance sync.');
+  if (syncsByPosition(account!)) fail('This account’s positions come from balance sync.');
   if (account!.source !== 'manual') fail('This account is synced from DeBank. To add or edit its positions, first switch it to manual with save_account and sync: "manual".');
   next.ownerId = account!.ownerId;
 
@@ -300,7 +301,7 @@ export async function buildPosition(args: Record<string, unknown>, data: Portfol
   if (quantity !== undefined) next.quantity = quantity;
   if (unitPrice !== undefined) next.manualUnitPrice = unitPrice;
   if (totalValue !== undefined) next.manualTotalValue = totalValue;
-  for (const field of ['entryPrice', 'feePercent', 'profitFeePercent'] as const) {
+  for (const field of ['entryPrice', 'feePercent', 'feeAmount', 'profitFeePercent'] as const) {
     const value = decimal(args, field);
     if (value === null) delete next[field];
     else if (value !== undefined) next[field] = value;
@@ -396,7 +397,7 @@ export function buildAccount(args: Record<string, unknown>, data: PortfolioData,
   const sync = choice(args, 'sync', ['manual', ...SYNC_SOURCE_IDS] as const);
   if (sync && sync !== 'manual' && SYNC_SOURCES[sync].kind !== next.kind) fail(`${SYNC_SOURCES[sync].provider} sync keeps ${SYNC_SOURCES[sync].kind} accounts only.`);
   if (sync === 'binance' && next.source !== 'binance') fail('Turn Binance sync on in the app, where it takes the read-only API key.');
-  if (sync === 'romanson' && next.source !== 'romanson') fail('Turn Romanson sync on in the app, where it takes the Romanson login and password.');
+  if (sync === 'ownit' && next.source !== 'ownit') fail('Turn OwnIt sync on in the app, where you sign in by email.');
   if (sync) next.source = sync;
   if (next.kind === 'bitcoin') {
     if (!existing && !bitcoinXpub) fail('A Bitcoin wallet needs a mainnet account public key.');
@@ -426,14 +427,11 @@ function downsample<T>(rows: T[], limit: number): T[] {
 }
 
 export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock: () => string = () => new Date().toISOString()): McpTool[] {
-  /** Runs a change against the latest portfolio, retrying once when another device saved in between. */
+  /** A conflict must reach the caller. A newer version may contain edits the user never approved changing. */
   const mutate = async (action: string, build: (current: { state: PortfolioData; version: number }) => Promise<Record<string, unknown>> | Record<string, unknown>) => {
-    for (let attempt = 0; ; attempt++) {
-      const current = await backend.portfolio();
-      const payload = await build(current);
-      try { return await backend.call({ action, ...payload, expectedVersion: current.version, idempotencyKey: crypto.randomUUID() }) as { state: PortfolioData; version: number }; }
-      catch (error) { if (attempt === 0 && error instanceof RequestError && error.code === 'VERSION_CONFLICT') continue; throw error; }
-    }
+    const current = await backend.portfolio();
+    const payload = await build(current);
+    return await backend.call({ action, ...payload, expectedVersion: current.version, idempotencyKey: crypto.randomUUID() }) as { state: PortfolioData; version: number };
   };
   const loadStock = async (symbol: string) => (await backend.call({ action: 'stock_quote', symbol: symbol.toUpperCase() })).instrument as Instrument;
   const totalOf = (data: PortfolioData) => money(evaluatePortfolio(data, clock()).valueUsd);
@@ -546,7 +544,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         jurisdiction: { type: ['string', 'null'], description: 'Two-letter ISO country code such as CY or AE, or "decentralized" for self-custody; null clears it. Unset, EVM and Bitcoin wallets count as decentralized and other accounts as unspecified.' },
         websiteUrl: { type: ['string', 'null'], description: 'HTTPS website whose icon represents the account.' },
         valuation: { type: 'string', enum: ['detailed', 'account_total'], description: 'Wallets kept by hand (sync "manual") only: "detailed" values each position, "account_total" uses one total.' },
-        sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and Romanson sync are configured in the web app.' },
+        sync: { type: 'string', enum: ['manual', ...SYNC_SOURCE_IDS], description: 'Where the balances come from. "manual" keeps them by hand. DeBank syncs EVM wallets with a browser, Bitcoin wallets scan by default, and Binance and OwnIt sync are configured in the web app.' },
         totalValueUsd: decimalSchema('Total wallet value in USD, for valuation "account_total" with sync "manual".'),
         asOf: { type: 'string', description: 'When totalValueUsd was checked: YYYY-MM-DD or ISO date-time. Default now.' }
       } },
@@ -577,11 +575,17 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
     {
       name: 'delete_account', title: 'Delete an account', annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       description: 'Permanently deletes an account (active or archived) with its positions and their recorded balances; a wallet address can then be added again. Past portfolio totals in history keep its value. This cannot be undone: confirm with the user first, and prefer archive_account when they may need the account later.',
-      inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: idSchema('Account to delete.') } },
+      inputSchema: { type: 'object', additionalProperties: false, required: ['id', 'expectedVersion'], properties: {
+        id: idSchema('Account to delete.'),
+        expectedVersion: { type: 'integer', minimum: 0, description: 'Top-level version from the get_portfolio result reviewed by the user. Confirm again after any change.' }
+      } },
       run: async args => {
         const accountId = id(args, 'id') ?? fail('id is required.');
+        const expected = args.expectedVersion;
+        if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0) fail('expectedVersion must be the portfolio version from get_portfolio.');
         let name = '', positions = 0;
-        const result = await mutate('delete_account', ({ state }) => {
+        const result = await mutate('delete_account', ({ state, version }) => {
+          if (version !== expected) fail('The portfolio changed. Review get_portfolio and confirm the deletion again.', 'VERSION_CONFLICT', 409);
           const account = state.accounts.find(row => row.id === accountId) ?? fail('Account not found. Use an id from get_portfolio with includeArchived: true.', 'NOT_FOUND', 404);
           name = account.name;
           positions = state.positions.filter(row => row.accountId === account.id).length;
@@ -623,6 +627,7 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         unlockDate: { type: ['string', 'null'], description: 'Unlock or maturity date, YYYY-MM-DD; null removes it.' },
         entryPrice: { type: ['string', 'number', 'null'], description: 'Average purchase price per unit in currency, to track profit; null removes it.' },
         feePercent: { type: ['string', 'number', 'null'], description: 'Management fee as a percent of the invested amount (needs entryPrice).' },
+        feeAmount: { type: ['string', 'number', 'null'], description: 'General commission as a fixed amount in the entry currency, deducted before the profit fee. Use instead of feePercent.' },
         profitFeePercent: { type: ['string', 'number', 'null'], description: 'Performance fee as a percent of profit (needs entryPrice).' },
         protocol: { type: ['string', 'null'], description: 'DeFi protocol name.' },
         note: { type: ['string', 'null'], maxLength: 4000 },
@@ -662,17 +667,17 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
       run: async args => {
         const ids = Array.isArray(args.ids) && args.ids.length && args.ids.length <= 50 && args.ids.every(value => typeof value === 'string' && isUuid(value)) ? [...new Set(args.ids as string[])] : fail('ids must list 1 to 50 position ids.');
         const confirmed: string[] = [], failed: { id: string; error: string }[] = [];
-        let state: PortfolioData | undefined;
-        for (const positionId of ids) {
-          try {
-            state = (await mutate('confirm_position', ({ state: current }) => {
-              const position = current.positions.find(row => row.id === positionId) ?? fail('Position not found.', 'NOT_FOUND', 404);
-              return { id: position.id, version: position.version };
-            })).state;
-            confirmed.push(positionId);
-          } catch (error) { failed.push({ id: positionId, error: error instanceof Error ? error.message : 'Not confirmed.' }); }
+        const { state, version } = await backend.portfolio();
+        const positions = new Map(state.positions.map(row => [row.id, row]));
+        for (const id of ids) {
+          const row = positions.get(id);
+          if (!row) failed.push({ id, error: 'Position not found.' });
+          else if (row.closed || row.source !== 'manual') failed.push({ id, error: 'Only current manual balances can be confirmed.' });
+          else confirmed.push(id);
         }
-        return { confirmed, failed, ...(state ? { portfolioValueUsd: totalOf(state) } : {}) };
+        if (!confirmed.length) return { confirmed, failed };
+        const result = await backend.call({ action: 'confirm_positions', ids: confirmed, expectedVersion: version, idempotencyKey: crypto.randomUUID() });
+        return { confirmed, failed, portfolioValueUsd: totalOf(result.state) };
       }
     },
     {
@@ -726,18 +731,18 @@ export function portfolioTools(backend: AgentBackend, access: AgentAccess, clock
         csv: { type: 'string', description: 'CSV text with a header row.' },
         timezone: { type: 'string', description: 'IANA time zone for observed_at values without an offset.' },
         confirm: { type: 'boolean', description: 'Import now. Without it, only a preview is returned.' },
-        rows: { type: 'array', items: { type: 'string' }, description: 'Row ids from the preview to import. Default: every row not flagged as a possible duplicate.' }
+        rows: { type: 'array', items: { type: 'string' }, description: 'Row ids from the preview to import. Default: rows without duplicate or price scale warnings. Ask the user to verify the scale before explicitly selecting a flagged row.' }
       } },
       run: async args => {
         const csv = text(args, 'csv', 4_000_000) ?? fail('csv is required.');
         const timezone = text(args, 'timezone', 100);
-        const preview = (await backend.call({ action: 'preview_csv', csv, ...(timezone ? { timezone } : {}) })).preview as { positions: Position[]; issues: { path: string; message: string }[]; duplicates: string[] };
+        const preview = (await backend.call({ action: 'preview_csv', csv, ...(timezone ? { timezone } : {}) })).preview as ReturnType<typeof import('../domain/transfer.ts').parsePositionCsv>;
         if (!flag(args, 'confirm')) return {
           preview: true, issues: preview.issues,
-          rows: preview.positions.map(position => ({ row: position.id, accountId: position.accountId, name: position.name, type: positionType(position), quantity: position.quantity, currency: position.currency, valuation: position.valuationMode, unitPrice: position.manualUnitPrice, totalValue: position.manualTotalValue, possibleDuplicate: preview.duplicates.includes(position.id) }))
+          rows: preview.positions.map(position => ({ row: position.id, accountId: position.accountId, name: position.name, type: positionType(position), quantity: position.quantity, currency: position.currency, valuation: position.valuationMode, unitPrice: position.manualUnitPrice, totalValue: position.manualTotalValue, possibleDuplicate: preview.duplicates.includes(position.id), priceScaleWarning: preview.scaleWarnings[position.id] }))
         };
         if (preview.issues.length) fail(`Fix the CSV first: ${preview.issues.slice(0, 5).map(issue => `${issue.path}: ${issue.message}`).join('; ')}`, 'INVALID_DATA', 422);
-        const rows = args.rows === undefined ? preview.positions.filter(position => !preview.duplicates.includes(position.id)).map(position => position.id)
+        const rows = args.rows === undefined ? preview.positions.filter(position => !preview.duplicates.includes(position.id) && !preview.scaleWarnings[position.id]).map(position => position.id)
           : Array.isArray(args.rows) && args.rows.every(row => typeof row === 'string') ? args.rows as string[] : fail('rows must list row ids from the preview.');
         if (!rows.length) fail('No rows to import.');
         const result = await mutate('import_csv', () => ({ csv, selectedRows: rows, ...(timezone ? { timezone } : {}) }));

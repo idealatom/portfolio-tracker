@@ -8,7 +8,7 @@ export const VALUATION_MODES = ['market', 'fx', 'manual_price', 'manual_total'] 
 export const PRICE_REMINDERS = ['weekly', 'monthly', 'quarterly', 'yearly', 'never'] as const;
 /** Economic role used for allocation, derived from the asset type: deposits and stablecoins are cash, funds are stocks. */
 export const ASSET_CLASSES = ['cash', 'equity', 'crypto', 'private', 'other'] as const;
-export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'romanson'] as const;
+export const BALANCE_SOURCES = ['manual', 'debank', 'bitcoin', 'binance', 'ownit'] as const;
 type BalanceSource = typeof BALANCE_SOURCES[number];
 export type AssetType = typeof ASSET_TYPES[number];
 export type AssetClass = typeof ASSET_CLASSES[number];
@@ -29,7 +29,7 @@ export interface Account {
   bitcoinXpub?: string;
   bitcoinScanMode?: BitcoinScanMode;
   binanceUid?: string;
-  romansonLogin?: string;
+  ownitId?: string;
   valuationMode: 'detailed' | 'account_total';
   source: BalanceSource;
   totalValueUsd: DecimalString | null;
@@ -94,6 +94,8 @@ export interface Position {
   locked?: boolean;
   entryPrice?: DecimalString;
   feePercent?: DecimalString;
+  /** Fixed commission in the position currency, deducted before calculating the profit fee. */
+  feeAmount?: DecimalString;
   profitFeePercent?: DecimalString;
   withdrawalRestriction: string;
   closed: boolean;
@@ -101,6 +103,11 @@ export interface Position {
   breakdown?: { supplyUsd: DecimalString | null; debtUsd: DecimalString | null; rewardsUsd: DecimalString | null };
   /** DeBank's own value of a market-priced wallet holding at its last sync: the wallet remainder and a missing quote use it. */
   sourceValueUsd?: DecimalString;
+  /** Source row and rounding precision survive promotion to market prices and JSON restore. */
+  debankSourceId?: string;
+  debankRoundingUsd?: DecimalString;
+  /** Cleared only by a successful comparison for this DeBank holding. */
+  priceMismatch?: boolean;
 }
 
 export interface Quote {
@@ -122,7 +129,7 @@ export interface Observation {
   ownerId: string;
   accountId: string;
   positionId: string | null;
-  source: BalanceSource;
+  source: BalanceSource | 'romanson';
   observedAt: string;
   fetchedAt: string;
   sourceAge: string | null;
@@ -143,7 +150,9 @@ export interface ValuedItem extends Pick<Observation, 'precision' | 'roundingErr
   positionId: string | null;
   instrumentId: string | null;
   instrumentKey: string | null;
-  /** Verified stablecoin identity of a DeFi leg for history attribution. */
+  /** DeFi token prices have an instrument, but composition tracks the protocol position. */
+  defi?: boolean;
+  /** Legacy DeFi identity from snapshots saved before instrumentKey covered protocol positions. */
   layerInstrumentKey?: string;
   name: string;
   assetType: AssetType;

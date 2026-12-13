@@ -29,7 +29,7 @@ export function safeIconUrl(value: string | null | undefined): string | null {
   if (typeof value !== 'string' || !value) return null;
   try {
     const url = new URL(value, 'https://static.debank.com');
-    if (url.origin === ownItIconOrigin && (!/^\/images\/[\da-f-]{36}\.png$/i.test(url.pathname) || url.search || url.hash)) return null;
+    if (url.origin === ownItIconOrigin && (!/^\/images\/(?:[\da-f-]{36}|[a-z0-9-]{1,90}-light-[a-f0-9]{12})\.png$/i.test(url.pathname) || url.search || url.hash)) return null;
     return url.protocol === 'https:' && !url.username && !url.password && iconOrigins.some((origin) => origin === url.origin) ? url.href : null;
   } catch { return null; }
 }

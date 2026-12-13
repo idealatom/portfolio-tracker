@@ -1,4 +1,4 @@
-import { attributeHistory, chartLayerOrder, chartLayerStack, chartLayerValues, layers, snapshotLayers } from '../../src/lib/domain/layers';
+import { attributeHistory, chartLayerOrder, chartLayerStack, chartLayerValues, layerExtent, layerSelection, layers, snapshotLayers } from '../../src/lib/domain/layers';
 import type { Snapshot } from '../../src/lib/domain/types';
 import { describe, expect, it } from 'vitest';
 import { evaluatePortfolio, groupValuation, normalizeFx, reconciliationTolerance, unitemizedRemainder } from '../../src/lib/domain/valuation';
@@ -511,6 +511,18 @@ describe('portfolio layer history', () => {
       combined: false, values: { crypto: '100', stable: '40' }, subtotal: '140'
     });
   });
+  it('reports missing prices only within the selection and preserves the scale for net debt', () => {
+    const values = { crypto: '-100', equity: '200', cash: '0', stable: '0', other: '0' };
+    const coverage = { ...values, crypto: null };
+    for (let mask = 0; mask < 32; mask++) {
+      const selected = layers.filter((_, index) => mask & (1 << index));
+      const amount = (selected.includes('equity') ? 200 : 0) - (selected.includes('crypto') ? 100 : 0);
+      expect(layerSelection(values, selected, coverage)).toEqual({
+        amount: String(amount), incomplete: selected.includes('crypto')
+      });
+    }
+    expect(layerExtent([{ timestamp: now, values, combined: false }])).toEqual({ low: -100, high: 200 });
+  });
   it('orders calm layers first and keeps priced bands when a selected legacy layer has no split', () => {
     const sample = (hour: number, crypto: string | null, cash: string, equity: string) => ({
       timestamp: new Date(Date.parse(now) + hour * 3_600_000).toISOString(), combined: false,
@@ -556,7 +568,7 @@ describe('portfolio layer history', () => {
     data.positions[0].kind = 'defi';
     data.positions[0].protocol = 'Lending';
     const lending = at(data, 1, true);
-    expect(lending.items[0]).toMatchObject({ instrumentKey: null });
+    expect(lending.items[0]).toMatchObject({ defi: true, instrumentKey: lending.layerHoldings?.[0].instrument });
     expect(lending.layers).toMatchObject({ stable: '8', crypto: '0' });
     expect(lending.layerHoldings?.[0].instrument).toBe('erc20:56:0x55d398326f99059ff775485246999027b3197955');
   });

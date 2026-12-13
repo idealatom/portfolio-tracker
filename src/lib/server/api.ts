@@ -1,7 +1,7 @@
 import { hash, timingSafeEqual } from 'node:crypto';
 import { AGENT_TOKEN_LIMIT, createSnapshot, exportPortfolioJson, isUuid, MANUAL_POSITION_LIMIT, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '../domain/index.ts';
 import { attributeHistory, type LayerHolding } from '../domain/layers.ts';
-import type { Account, Quote, Snapshot, ValuedItem } from '../domain/types.ts';
+import type { Account, PortfolioData, Quote, Snapshot, ValuedItem } from '../domain/types.ts';
 import { applyMutation, RequestError } from '../shared/operations.ts';
 import { refreshProblemMessage } from '../shared/refresh-errors.ts';
 import { AGENT_INSTRUCTIONS, portfolioTools, READ_ONLY_TOKEN, type AgentAccess, type AgentBackend } from './agent-tools.ts';
@@ -11,7 +11,8 @@ import { randomHex, sha256Hex } from './hash.ts';
 import { readBoundedText, SourceError } from './http.ts';
 import { handleMcp, mcpPreflight, mcpResponse } from './mcp.ts';
 import { runRefresh } from './refresh.ts';
-import { applyRomansonBalances, fetchRomansonBalances, parseRomansonCredentials, sealRomansonPassword } from './romanson.ts';
+import { syncOwnIt } from './ownit.ts';
+import { ownItSignIns } from './ownit-session.ts';
 import { fetchStock, searchStocks, stockQuoteForPortfolio } from './stocks.ts';
 import type { ServerConfig, StoredPortfolio } from './types.ts';
 
@@ -53,9 +54,9 @@ const sourceFailure = (error: SourceError): [number, string] => {
     const status = error.code === 'binance_rate_limited' ? 429 : ['binance_auth', 'binance_read_only_required'].includes(error.code) ? 422 : 503;
     return [status, refreshProblemMessage({ source: 'binance', code: error.code })];
   }
-  if (error.code.startsWith('romanson_')) {
-    const status = error.code === 'romanson_auth' ? 422 : error.code === 'romanson_rate_limited' ? 429 : 503;
-    return [status, refreshProblemMessage({ source: 'romanson', code: error.code })];
+  if (error.code.startsWith('ownit_')) {
+    const status = ['ownit_auth', 'ownit_email', 'ownit_link_invalid', 'ownit_link_expired', 'ownit_unlinked'].includes(error.code) ? 422 : error.code === 'ownit_rate_limited' ? 429 : 503;
+    return [status, refreshProblemMessage({ source: 'ownit', code: error.code })];
   }
   return stockFailures[error.code] ?? [503, 'Stock prices are temporarily unavailable. Existing prices have been retained.'];
 };
@@ -77,13 +78,13 @@ const duplicateRecords: [string, string, string][] = [
   ['normalized_address', 'ADDRESS_EXISTS', 'This wallet address is already in your portfolio, possibly as an archived account. Restore or delete that account instead.'],
   ['accounts_owner_bitcoin_xpub', 'ADDRESS_EXISTS', 'This Bitcoin wallet is already tracked. Restore or delete it if archived.'],
   ['accounts_owner_binance_uid', 'BINANCE_ALREADY_CONNECTED', 'This Binance account is already connected in this portfolio, possibly in an archived account.'],
-  ['accounts_owner_romanson_login', 'ROMANSON_ALREADY_CONNECTED', 'This Romanson login is already connected. Check active and archived accounts.']
+  ['accounts_owner_ownit_id', 'OWNIT_ALREADY_CONNECTED', 'This OwnIt login is already connected. Check active and archived accounts.']
 ];
 /** A short code that ties an error the user reports to its entry in the server's log. */
 const failureReference = () => crypto.randomUUID().slice(0, 8);
 /** Agent wording for errors whose app message tells a person to reload or use a screen. */
 const agentMessages: Record<string, string> = {
-  VERSION_CONFLICT: 'The portfolio changed while this tool ran. Call get_portfolio for the latest state and try again.'
+  VERSION_CONFLICT: 'The portfolio changed. Call get_portfolio for the latest state and confirm any destructive action again before retrying.'
 };
 
 /**
@@ -136,6 +137,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     try { return await database<T>(name, params); }
     catch (error) { throw databaseFailure(error, name); }
   };
+  const ownIt = ownItSignIns(transport);
   /** Whether wallets sync with DeBank on this server, and how many may. */
   const debank = config.renderer ? { walletLimit: config.renderer.walletLimit } : null;
   const state = (ownerId: string, range: Record<string, unknown> = {}) => rpc<StoredPortfolio>('get_portfolio', { p_owner_id: ownerId, ...range });
@@ -150,10 +152,21 @@ export function createHandler(config: ServerConfig, database: Database, transpor
    * about saved history the app needs before it does. The tag identifies everything but the refresh status, so a
    * poll that already has it gets a reply of a few bytes instead.
    */
-  const appState = async (ownerId: string) => {
-    const [{ refresh, ...body }, history] = await Promise.all([envelope(ownerId, NO_HISTORY), rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })]);
-    const reply = { ...body, history, debank };
-    return { ...reply, refresh, tag: sha256Hex(JSON.stringify(reply)) };
+  const appState = async (ownerId: string, known?: unknown) => {
+    type Stamp = Pick<StoredPortfolio, 'version' | 'settings'> & { marketRevision: number };
+    const current = () => rpc<StoredPortfolio & Stamp>('get_portfolio', { p_owner_id: ownerId, ...NO_HISTORY });
+    const poll = typeof known === 'string';
+    const [view, refresh, history] = await Promise.all([
+      poll ? rpc<Stamp>('get_portfolio', { p_owner_id: ownerId, p_mode: 'stamp' }) : current(),
+      rpc<Record<string, unknown> | null>('get_refresh_status', { p_owner_id: ownerId }),
+      rpc<{ snapshots: boolean; holdings: boolean }>('get_history_status', { p_owner_id: ownerId })
+    ]);
+    const tagOf = ({ version, marketRevision, settings }: Stamp) =>
+      sha256Hex(JSON.stringify([ownerId, version, marketRevision, settings, history, debank]));
+    if (poll && tagOf(view) === known) return { unchanged: true, refresh };
+    const full = poll ? await current() : view as StoredPortfolio & Stamp;
+    const { version, marketRevision, ...data } = full;
+    return { state: data, version, profile: { id: ownerId }, history, debank, refresh, tag: tagOf(full) };
   };
   /** The reply to a change. Neither the app nor an agent needs history in it: the app's charts reload their own range. */
   const updated = (ownerId: string, caller: Caller) => caller.kind === 'agent' ? envelope(ownerId, NO_HISTORY) : appState(ownerId);
@@ -162,10 +175,7 @@ export function createHandler(config: ServerConfig, database: Database, transpor
   async function commitAction(input: Record<string, unknown>, ownerId: string, commit: (current: StoredPortfolio) => Promise<unknown>) {
     if (typeof input.idempotencyKey !== 'string' || !/^[\w-]{6,128}$/.test(input.idempotencyKey) || !Number.isSafeInteger(input.expectedVersion) || (input.expectedVersion as number) < 0) throw new RequestError('INVALID_REQUEST', 'A valid request ID and portfolio version are required.');
     // A concurrent commit must become visible to the replay lookup before its version can conflict.
-    // A commit compares only against the latest snapshot: two days of history usually hold it, and a year is read only
-    // when they do not. Reading a year on every save made writes take seconds.
-    let current = await state(ownerId, { p_history_from: new Date(Date.now() - 2 * 86_400_000).toISOString() });
-    if (!current.snapshots.length) current = await state(ownerId);
+    const current = await state(ownerId, { p_mode: 'latest' });
     const previous = await rpc<{ action: string } | null>('get_operation_result', { p_owner_id: ownerId, p_idempotency_key: input.idempotencyKey });
     if (previous) {
       if (previous.action !== input.action) throw new RequestError('IDEMPOTENCY_CONFLICT', 'This request ID was used for a different operation.', 409);
@@ -187,12 +197,14 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       }
       const args = (timestamp = now) => {
         const snapshot = createSnapshot(next.state, { id: crypto.randomUUID(), ownerId, timestamp, reason: next.reason, idempotencyKey: input.idempotencyKey as string, previous: current.snapshots.at(-1), detailed: false });
-        return { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state: { ...next.state, snapshots: [] }, p_snapshot: snapshot };
+        const { accounts, positions, settings } = next.state;
+        const p_state = action === 'save_settings' ? { accounts, positions, settings } : { accounts, positions };
+        return { p_owner_id: ownerId, p_expected_version: input.expectedVersion, p_idempotency_key: input.idempotencyKey, p_state, p_snapshot: snapshot };
       };
       if (action === 'delete_account') return rpc('delete_account', { ...args(), p_account_id: input.id });
       if (action === 'save_account') {
         const incoming = input.account as Account;
-        if (['apiKey', 'secret', 'binanceCredentials', 'password', 'romansonCredentials'].some(field => Object.hasOwn(incoming, field))) {
+        if (['apiKey', 'secret', 'binanceCredentials', 'password', 'romansonLogin', 'romansonCredentials', 'ownitCredentials', 'email', 'requestId', 'link', 'cookie', 'session'].some(field => Object.hasOwn(incoming, field))) {
           throw new RequestError('INVALID_DATA', 'Provide sign-in details separately from account details.', 422);
         }
         const account = next.state.accounts.find(row => row.id === incoming.id)!;
@@ -209,25 +221,22 @@ export function createHandler(config: ServerConfig, database: Database, transpor
         if (account.source === 'binance' && !current.accounts.some(row => row.id === account.id && row.source === 'binance')) {
           throw new RequestError('INVALID_DATA', 'Enter the read-only Binance API key and secret to enable sync.', 422);
         }
-        if (input.romansonCredentials !== undefined) {
-          const credentials = parseRomansonCredentials(input.romansonCredentials);
-          if (account.source !== 'romanson' || !credentials) throw new RequestError('INVALID_DATA', 'Enter the Romanson login and password to enable sync.', 422);
-          const result = await fetchRomansonBalances(credentials, transport);
-          if (account.romansonLogin && account.romansonLogin !== result.login) {
-            throw new RequestError('ROMANSON_ACCOUNT_MISMATCH', 'This login belongs to a different Romanson account. Add a separate account to connect it.', 409);
+        if (input.ownitCredentials !== undefined) {
+          if (account.source !== 'ownit') throw new RequestError('INVALID_DATA', 'Select OwnIt sync first.', 422);
+          const { session, id } = await ownIt.finish(ownerId, account.id, input.ownitCredentials);
+          if (account.ownitId && account.ownitId !== id) {
+            throw new RequestError('OWNIT_ACCOUNT_MISMATCH', 'This sign-in belongs to another OwnIt account. Add a separate account to connect it.', 409);
           }
-          account.romansonLogin = result.login;
-          const checkedAt = new Date().toISOString();
-          // A save reports only whether it connected; the account's syncs report price problems with their tickers.
-          const observation = await applyRomansonBalances(next.state, account, result.balances, checkedAt, rpc, transport, []);
-          return rpc('save_romanson_account', { ...args(checkedAt), p_account_id: account.id,
-            p_observations: [observation], p_encrypted_password: sealRomansonPassword(credentials.password, config.password, account.id) });
+          account.ownitId = id;
+          const observation = await syncOwnIt(session, account, next.state, rpc, transport);
+          return rpc('save_ownit_account', { ...args(observation.observedAt), p_account_id: account.id,
+            p_observations: [observation], p_encrypted_session: session.seal(config.password, account.id) });
         }
-        if (account.source === 'romanson' && !current.accounts.some(row => row.id === account.id && row.source === 'romanson')) {
-          throw new RequestError('INVALID_DATA', 'Enter the Romanson login and password to enable sync.', 422);
+        if (account.source === 'ownit' && !current.accounts.some(row => row.id === account.id && row.source === 'ownit')) {
+          throw new RequestError('INVALID_DATA', 'Request a magic link and sign in to OwnIt first.', 422);
         }
       }
-      return rpc('commit_portfolio', { ...args(), p_action: action, p_observations: next.state.observations.filter((row) => !current.observations.some((old) => old.id === row.id)) });
+      return rpc('commit_portfolio', { ...args(), p_action: action, p_observations: next.observations });
     });
     return updated(ownerId, caller);
   } });
@@ -287,7 +296,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     portfolio_attribution: { access: 'session', run: async (ownerId, input) => {
       const from = isoInstant(input.from), to = isoInstant(input.to);
       if (!from || !to || from > to) throw new RequestError('INVALID_REQUEST', 'Choose a valid history range.');
-      const { snapshots } = await state(ownerId, { p_history_from: from, p_history_to: to });
+      const { snapshots } = await rpc<Pick<PortfolioData, 'snapshots'>>('get_portfolio', {
+        p_owner_id: ownerId, p_history_from: from, p_history_to: to, p_mode: 'chart'
+      });
       await loadLayerBasis(ownerId, snapshots);
       const legacy = snapshots.filter(point => !point.layers && point.detailed);
       for (let i = 0; i < legacy.length; i += 20) {
@@ -318,11 +329,14 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       }
       if (range.p_history_from && range.p_history_to && (range.p_history_from as string) > (range.p_history_to as string)) throw new RequestError('INVALID_REQUEST', 'The history end must be after its start.');
       if (input.historyDetails === true) range.p_history_details = true;
+      if (input.snapshotsOnly === true) {
+        const chart = await rpc<Pick<PortfolioData, 'snapshots'>>('get_portfolio', { p_owner_id: ownerId, ...range, p_mode: 'chart' });
+        return { state: chart };
+      }
       if (Object.keys(range).length) return envelope(ownerId, range);
       if (caller.kind === 'agent') return envelope(ownerId, NO_HISTORY);
       // The app's start and its polls: a poll that already has this state gets only the refresh status.
-      const reply = await appState(ownerId);
-      return typeof input.known === 'string' && input.known === reply.tag ? { unchanged: true, refresh: reply.refresh } : reply;
+      return appState(ownerId, input.known);
     } },
     position_history: { access: 'session', run: async (ownerId, input) => {
       // The change column's history: daily detailed snapshots with trimmed items, and market prices, in one reply.
@@ -337,8 +351,9 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       if (input.accountId !== undefined && typeof input.accountId !== 'string') throw new RequestError('INVALID_REQUEST', 'Invalid account ID.');
       if (input.trigger !== undefined && input.trigger !== 'manual' && input.trigger !== 'open') throw new RequestError('INVALID_REQUEST', 'Invalid refresh trigger.');
       const refresh = await runRefresh(ownerId, input.trigger === 'open' ? 'open' : 'manual', { accountId: input.accountId as string | undefined }, rpc, config, transport);
-      const response = await updated(ownerId, caller);
-      return { ...response, refresh: { ...response.refresh, ...refresh, errors: refresh.errors ?? [] } };
+      const response = caller.kind === 'agent' ? await envelope(ownerId, NO_HISTORY) : await appState(ownerId, input.known);
+      const status = { ...response.refresh, ...refresh, errors: refresh.errors ?? [] };
+      return { ...response, refresh: status };
     } },
     export_csv: { access: 'read', run: async (ownerId) => ({ csv: positionsToCsv(await state(ownerId, NO_HISTORY)) }) },
     export_json: { access: 'read', run: exportBackup },
@@ -358,12 +373,14 @@ export function createHandler(config: ServerConfig, database: Database, transpor
       });
       return updated(ownerId, caller);
     } },
+    send_ownit_link: { access: 'session', run: (ownerId, input) => ownIt.send(ownerId, input.accountId, input.email) },
     save_account: mutation('write'),
     archive_account: mutation('write'),
     delete_account: mutation('write'),
     save_position: mutation('write'),
     close_position: mutation('write'),
     confirm_position: mutation('write'),
+    confirm_positions: mutation('write'),
     confirm_account_positions: mutation('session'),
     save_settings: mutation('write'),
     import_csv: mutation('write'),
@@ -380,8 +397,8 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     if (input.binanceCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
       throw new RequestError('FORBIDDEN', 'Manage Binance keys from the account form in the web app.', 403);
     }
-    if (input.romansonCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
-      throw new RequestError('FORBIDDEN', 'Manage Romanson sign-in details from the account form in the web app.', 403);
+    if (input.ownitCredentials !== undefined && (caller.kind !== 'session' || action !== 'save_account')) {
+      throw new RequestError('FORBIDDEN', 'Manage OwnIt sign-in details from the account form in the web app.', 403);
     }
     if (!entry) throw new RequestError('INVALID_REQUEST', 'Unknown operation.');
     return entry.run(ownerId, input, caller);

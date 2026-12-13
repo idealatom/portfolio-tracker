@@ -6,7 +6,7 @@ The code lives on GitHub in `idealatom/portfolio-tracker`. `main` is the only in
 
 Run `gh api user --jq .login` to see whose account you push as:
 
-* `idealatom`: you work for the owner. Do the work on a branch, then land it on `main` yourself (see "Landing on main").
+* `idealatom`: you work for the owner. Work and commit locally on your branch. Push or open a pull request only when the owner asks. Land on `main` only on the owner’s explicit instruction.
 * Any other account: you work for a contributor. Do the work on a branch, then open a pull request (see "Contributors: pull requests"). Never push to `main` and never deploy.
 
 ## Branches
@@ -17,17 +17,14 @@ Run `gh api user --jq .login` to see whose account you push as:
 
 ## Landing on main (owner)
 
+Start these steps only when the owner explicitly asks to land the changes on `main`. A request to commit, push a feature branch or open a pull request does not authorize a merge.
+
 1. In your worktree, run `git fetch origin && git merge origin/main`, resolve any conflicts, then run the checks below.
    * Keep the behavior of both sides. Never drop the other side's changes to make a merge pass. If a change no longer fits the current code, port it and adapt its tests.
 2. Run `git push origin HEAD:main`. Only fast-forward: never force-push `main` and never rewrite its history. If the push is rejected because `main` has moved, go back to step 1.
 3. The push updates GitHub only. The local `main` in the main checkout stays where it was until that checkout pulls, so sync it with `git -C <main checkout> pull --ff-only` if it is on `main`. If Git refuses because it would overwrite uncommitted files, leave it as it is and say so.
-4. Clean up right away, as part of landing:
-   * remove your worktree with `git worktree remove <path>`;
-   * delete your local branch with `git branch -d <branch>`;
-   * if you pushed the branch, delete it on GitHub too with `git push origin --delete <branch>`.
-
-   Finished or deployed work must not live only on a side branch, and merged branches and worktrees must not pile up. Other sessions' worktrees may still be in use, so leave them alone unless the owner asks you to remove them.
-5. In your report, say whether the work is merged into `main` and pushed, whether the local `main` was synced, and that the worktree and branches are gone.
+4. Keep the branch and worktree for follow-up work unless the owner explicitly requests cleanup. When asked, check for uncommitted and unmerged work before removing the specified worktree or local or remote branch. Leave other sessions’ worktrees alone.
+5. Report the push and local `main` status and which branches and worktrees remain.
 
 To undo work that has already landed, push a `git revert` of it the same way. History on `main` is never rewritten.
 
@@ -41,11 +38,11 @@ To undo work that has already landed, push a `git revert` of it the same way. Hi
 3. Answer review comments by pushing more commits to the same branch. Do not merge the pull request yourself.
 4. Once the pull request is merged, remove your worktree and delete your local branch.
 
-The owner lands a pull request after its local checks pass, the same way as any other branch:
+On explicit instruction from the owner, land a pull request after its local checks pass. Follow the same rules as for any other branch.
 1. check it out in a worktree (`gh pr checkout <number>` there);
 2. merge `origin/main` and run the checks;
 3. push `HEAD:main`; GitHub then marks the pull request as merged;
-4. clean up as in "Landing on main", including the pull request's branch on GitHub.
+4. keep the worktree and branches unless the owner asked for cleanup as well.
 
 ## Checks
 

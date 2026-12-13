@@ -344,6 +344,21 @@ test('empty overview leads directly to the first account', async ({ page }, test
   await expect(page.getByRole('dialog', { name: 'Add asset' })).toBeVisible();
 });
 
+test('history shows the selected value until the pointer leaves or the next tap outside', async ({ page }, testInfo) => {
+  await addAccount(page);
+  await addCash(page, 'History reserve', '100');
+  await page.goto('/');
+  const chart = page.locator('.chart-panel.hero');
+  const canvas = chart.locator('canvas');
+  const tip = chart.locator('.chart-tip');
+  if (testInfo.project.use.hasTouch) await canvas.tap();
+  else await canvas.hover();
+  await expect(tip.locator('strong')).toBeVisible();
+  if (testInfo.project.use.hasTouch) await chart.locator('.chart-value').tap();
+  else await chart.locator('.chart-value').hover();
+  await expect(tip).toBeHidden();
+});
+
 test('history explains an empty date range and recovers from reversed dates', async ({ page }) => {
   await addAccount(page);
   await addCash(page, 'History reserve', '100');
@@ -584,6 +599,26 @@ test('JSON backup restores into a separate empty browser session', async ({ page
   expect(await savedValues(fresh)).toContain(987.65);
 });
 
+test('a legacy backup previews and removes a moved holding’s obsolete balance link', async ({ page, context }) => {
+  await addAccount(page, 'Backup bank');
+  await addCash(page, 'Reserve', '987.65');
+  const state = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state);
+  state.positions[0].observationId = '55555555-5555-4555-8555-555555555555';
+  const backup = { schemaVersion: 1, exportedAt: new Date().toISOString(), ...state };
+  const fresh = await context.newPage();
+  await fresh.goto('/settings');
+  await fresh.getByLabel('JSON backup or CSV positions').setInputFiles({
+    name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup))
+  });
+  await fresh.getByRole('button', { name: 'Preview import', exact: true }).click();
+  await expect(fresh.getByText(/remove 1 outdated balance link/)).toBeVisible();
+  await fresh.getByLabel('I reviewed this preview and confirm importing this data into my portfolio.').check();
+  await fresh.getByRole('button', { name: 'Confirm import', exact: true }).click();
+  await expect(fresh.getByText('Import completed.', { exact: true })).toBeVisible();
+  expect(await fresh.evaluate(() => JSON.parse(sessionStorage.getItem('portfolio-demo')!).state.positions[0].observationId)).toBeNull();
+  expect(await savedValues(fresh)).toContain(987.65);
+});
+
 test('replacing a file during preview requires previewing the newly selected file', async ({ page }) => {
   await page.goto('/settings');
   const picker = page.getByLabel('JSON backup or CSV positions');
@@ -606,6 +641,19 @@ test('replacing a file during preview requires previewing the newly selected fil
   await timezone.fill('Bangkok');
   await page.getByRole('option', { name: /Asia\/Bangkok/ }).click();
   await expect(page.getByRole('heading', { name: 'Import preview' })).toHaveCount(0);
+});
+
+test('a legacy CSV requires selecting rows with unknown price units', async ({ page }, testInfo) => {
+  await addAccount(page);
+  await page.goto('/settings');
+  const csv = 'account_name,account_kind,asset_type,asset_id,symbol,exchange,currency,quantity,valuation_mode,unit_price,total_value,direction,chain_id,contract_address,protocol,observed_at,note\nEveryday bank,bank,equity,,ABC,LSE,GBP,100,manual_price,200,,asset,,,,2026-10-01T00:00:00Z,';
+  await page.getByLabel('JSON backup or CSV positions').setInputFiles({ name: 'old.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.getByRole('button', { name: 'Preview import', exact: true }).click();
+  const warning = page.getByText(/Price scale missing.*20000 GBP/);
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Import ABC', exact: true })).not.toBeChecked();
+  await warning.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: testInfo.outputPath('csv-scale.png') });
 });
 
 test('CSV duplicate preview requires selecting rows and appends only selected positions', async ({ page }, testInfo) => {

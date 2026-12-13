@@ -22,7 +22,7 @@ function harness(options: { signedIn?: boolean; providerStatus?: number; current
     if (name === 'resolve_session') return Response.json(options.signedIn === false ? null : { ownerId: owner });
     const body = JSON.parse(String(init?.body));
     if (name === 'get_portfolio') {
-      if (body.p_history_from !== 'infinity' || body.p_history_to !== '-infinity') return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
+      if (body.p_mode !== 'current') return Response.json({ message: 'Historical reads are unavailable.' }, { status: 400 });
       return Response.json(current);
     }
     writes.push({ name, body });

@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
-  import { aggregatePrecision, assetClassOfType, centsDecimal, Decimal, evaluatePosition, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
+  import { aggregatePrecision, assetClassOfType, centsDecimal, Decimal, evaluatePosition, heldAtCost, instrumentIdentity, itemAssetClass, quoteIndex } from '#lib/domain/index.ts';
   import { clock } from '#lib/client/clock.ts';
   import type { Account, PortfolioData, PortfolioValuation, Position, ValuedItem } from '#lib/domain/types.ts';
   import { jurisdictionKey, jurisdictionName, jurisdictionOptions, UNSPECIFIED } from '#lib/domain/jurisdictions.ts';
@@ -17,6 +17,7 @@
   import SearchSelect from './SearchSelect.svelte';
   import AccountName from './AccountName.svelte';
   import PositionAvailability from './PositionAvailability.svelte';
+  import PositionRoi from './PositionRoi.svelte';
   import Sparkline from './Sparkline.svelte';
   import TypeIcon from './TypeIcon.svelte';
   import RollingNumber from './RollingNumber.svelte';
@@ -40,7 +41,7 @@
   const periodNames: Record<TrendPeriod, string> = { '1D': 'a day', '7D': 'a week', '30D': '30 days' };
   let history = $state<PositionHistory | null>(null);
   let historyLoading = $state(false);
-  let loadedDays = 0;
+  let requestedHistory: Promise<PositionHistory> | null = null;
   let viewKey = $state('');
   /** Only the Assets page mirrors its view in the address bar; the overview list and an account's dialog do not. */
   let syncsUrl = $derived(!compact && !accountId);
@@ -56,7 +57,9 @@
       if (linked && [...linked.keys()].length) view.applyParams(linked);
       viewKey = key;
     }
-    loadHistory(trendHistoryDays[view.period]);
+    const visible = () => { if (!document.hidden) loadHistory(trendHistoryDays[view.period]); };
+    document.addEventListener('visibilitychange', visible);
+    return () => document.removeEventListener('visibilitychange', visible);
   });
   afterNavigate(({ from, to, type }) => {
     if (!viewKey || !syncsUrl || !to || from?.url.pathname !== to.url.pathname) return;
@@ -78,23 +81,25 @@
     if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) replaceState(next, page.state);
   }
 
-  /**
-   * Loads history once for the longest period chosen so far; shorter periods reuse it. The store shares one request
-   * with every other view and usually started it while the portfolio itself was loading.
-   */
+  // The shared store owns the expiry time. Ask it again on each clock tick or portfolio change.
+  $effect(() => {
+    clock.now;
+    data;
+    if (!document.hidden) loadHistory(trendHistoryDays[view.period]);
+  });
+
   function loadHistory(days: number) {
-    if (days <= loadedDays) return;
-    loadedDays = days;
+    const request = portfolio.loadPositionHistory(days);
+    if (request === requestedHistory) return;
+    requestedHistory = request;
     historyLoading = true;
-    portfolio.loadPositionHistory(days)
-      .then(result => { if (days === loadedDays) history = result; })
-      .catch(() => { history ??= { snapshots: [], prices: {} }; })
-      .finally(() => { if (days === loadedDays) historyLoading = false; });
+    request.then(result => { if (request === requestedHistory) history = result; })
+      .catch(() => { if (request === requestedHistory) history = null; })
+      .finally(() => { if (request === requestedHistory) historyLoading = false; });
   }
 
   function setPeriod(next: TrendPeriod) {
     view.setPeriod(next);
-    loadHistory(trendHistoryDays[next]);
   }
 
   let priceSeries = $derived(history ? positionPriceSeries(data.positions, data.instruments, history.prices, data.quotes) : null);
@@ -110,12 +115,13 @@
   let allRows = $derived(data.positions.map((position) => {
     const instrument = instrumentOf(position);
     const value = itemsByPosition.get(position.id);
-    const price = value ? unitPriceUsd(value)?.toFixed() ?? null : null;
+    const atCost = heldAtCost(position);
+    const price = value && !atCost ? unitPriceUsd(value)?.toFixed() ?? null : null;
     const name = positionName(position, instrument);
     const symbol = instrument?.symbol ?? (position.kind === 'defi' ? '' : position.currency);
     const category = assetCategory(position.kind === 'bank_deposit' ? 'deposits' : position.assetType);
     const account = accountsById.get(position.accountId);
-    const trend = position.closed ? undefined : trends?.get(position.id);
+    const trend = position.closed || atCost ? undefined : trends?.get(position.id);
     const assetClass = classOf(position);
     const valueUsd = position.closed ? '0' : value?.valueUsd;
     // An outdated price or synced amount is marked beside that figure; a hand-entered value awaiting confirmation keeps its text.
@@ -417,15 +423,8 @@
   {#if percent === null}<span class="muted">—</span>{:else}<span class="share"><span class="share-bar" aria-hidden="true"><span style:width={`${Math.max(2, Math.min(100, percent.toNumber() / largestShare * 100))}%`}></span></span>{percent.lt(0.1) && percent.gt(0) ? `<${formatDigits('0.1')}` : formatDigits(percent.toFixed(1))}%</span>{/if}
 {/snippet}
 
-{#snippet positionReturn(position: Position, investment: typeof allRows[number]['investment'])}
-  {#if investment}
-    {@const roi = investment.roiPercent == null ? null : new Decimal(investment.roiPercent).toDecimalPlaces(1)}
-    <span class="position-roi" class:positive={roi !== null && roi.gt(0)} class:negative={roi !== null && roi.lt(0)} {@attach hint(roi === null ? `ROI unavailable: a positive invested amount and a current value in ${position.currency} are required.` : `Net profit ${investment.profit !== null && new Decimal(investment.profit).gt(0) ? '+' : ''}${formatMoney(investment.profit, position.currency)} on ${formatMoney(investment.invested, position.currency)} invested`)}>ROI {roi === null ? '—' : `${roi.gt(0) ? '+' : ''}${formatQuantity(roi.toFixed())}%`}</span>
-  {/if}
-{/snippet}
-
 {#snippet valueCell(row: typeof allRows[number], card = false)}
-  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd && centsDecimal(row.valueUsd)} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{@render positionReturn(row.position, row.investment)}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
+  <span class="figure"><strong class:negative={row.position.direction === 'liability'}><ExactNumber text={listMoney(row.valueUsd ?? null, row.value)} exact={row.valueUsd && centsDecimal(row.valueUsd)} /></strong>{@render staleMark(row, 'valueUsd', card)}</span>{#if row.investment}<PositionRoi investment={row.investment} currency={row.position.currency} />{/if}{#if row.status}<small class:warning={row.value?.stale} {@attach hint(row.value?.stale ? attentionReason(row.value, row.position) : undefined)}>{row.status}</small>{/if}
 {/snippet}
 
 <Tooltip.Provider delayDuration={150}>
@@ -505,9 +504,7 @@
 </Tooltip.Provider>
 
 <style>
-  .position-roi { display: table; margin: 4px 0 0 auto; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
-  .position-roi.positive { background: var(--accent-soft); color: var(--accent-dark); }
-  .position-roi.negative { background: var(--red-soft); color: var(--red); }
+  .number :global(.position-roi) { margin: 4px 0 0 auto; }
   .value-change { font-weight: 550; white-space: nowrap; color: var(--muted); }
   .value-change.positive { color: var(--accent-dark); }
   .value-change.negative { color: var(--red); }

@@ -114,6 +114,32 @@ export function selectedValue(values: LayerValues | undefined, selected: Layer[]
 
 type ChartLayerSample = Pick<ReturnType<typeof chartLayerValues>, 'values' | 'combined'> & { timestamp: string };
 
+// Include all priced layers in the scale, even when the user hides the debt or all assets.
+export function layerExtent(samples: ChartLayerSample[]) {
+  let low = 0, high = 0;
+  for (const { values } of samples) {
+    if (!values) continue;
+    let positive = 0, negative = 0;
+    for (const layer of layers) {
+      const amount = Number(values[layer]);
+      if (amount > 0) positive += amount;
+      else negative += amount;
+    }
+    low = Math.min(low, negative);
+    high = Math.max(high, positive);
+  }
+  return { low, high };
+}
+
+/** Use the untrimmed values for coverage, and the priced portion for the amount. */
+export function layerSelection(values: LayerValues | undefined, selected: Layer[], coverage = values) {
+  const known = selected.filter(layer => values?.[layer] != null);
+  return {
+    amount: known.length || !selected.length ? selectedValue(values, known) : null,
+    incomplete: selected.some(layer => coverage?.[layer] == null || values?.[layer] == null)
+  };
+}
+
 const quietFirst: Layer[] = ['cash', 'stable', 'equity', 'other', 'crypto'];
 
 /** Order by mean absolute USD change between comparable observations, independently of the filters. */
@@ -158,8 +184,8 @@ export function chartLayerStack(samples: ChartLayerSample[], layerOrder: Layer[]
       if (value === null || amounts[layer] !== null) return;
       const amount = Number(value);
       // Match the area stack's positive and negative baselines.
-      const base = amounts.slice(0, layer).reduce<number>((sum, lower) =>
-        lower !== null && Math.sign(lower) === Math.sign(amount) ? sum + lower : sum, 0);
+      const base = values.slice(0, layer).reduce<number>((sum, lower) =>
+        lower !== null && Math.sign(Number(lower)) === Math.sign(amount) ? sum + Number(lower) : sum, 0);
       markers[layer].push([samples[index].timestamp, base + amount]);
     });
     return amounts;

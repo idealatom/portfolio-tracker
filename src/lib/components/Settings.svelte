@@ -36,7 +36,7 @@
   let renderer = $derived(portfolio.systemStatus?.renderer as { name: 'chrome' | 'cloudflare'; dailyLimitSeconds: number | null } | null | undefined);
   let quotes = $derived(portfolio.data?.quotes ?? []);
   let quoteProviders = $derived(new Set(quotes.filter(quote => quote.kind !== 'fx').map(quote => portfolio.data?.instruments.find(instrument => instrument.id === quote.instrumentId)?.provider)));
-  let stockQuotes = $derived(quoteProviders.has('yahoo'));
+  let stockSources = $derived([quoteProviders.has('yahoo') && 'Yahoo Finance', quoteProviders.has('ownit') && 'OwnIt'].filter(Boolean).join(' · '));
   let cryptoQuotes = $derived(quoteProviders.has('defillama'));
   let debankWallets = $derived(portfolio.data?.accounts.filter(account => account.source === 'debank' && !account.archived) ?? []);
   let syncEnabled = $derived(debankWallets.filter(canSyncWallet).length);
@@ -44,7 +44,7 @@
   let walletSyncStatus = $derived([syncEnabled ? `${syncEnabled} syncing` : '', syncManual ? `${syncManual} kept by hand` : ''].filter(Boolean).join(' · ') || 'Not used');
   let sources = $derived([
     { name: 'Exchange rates', ready: quotes.some((quote) => quote.kind === 'fx'), status: quotes.some((quote) => quote.kind === 'fx') ? 'Available' : 'Awaiting first refresh' },
-    { name: 'Stock prices', ready: stockQuotes, status: stockQuotes ? 'Hourly · Yahoo Finance' : 'Manual prices' },
+    { name: 'Stock prices', ready: !!stockSources, status: stockSources ? `Hourly · ${stockSources}` : 'Manual prices' },
     { name: 'Crypto prices', ready: cryptoQuotes, status: cryptoQuotes ? 'Hourly · DefiLlama' : 'Not used' },
     { name: 'DeBank wallets', ready: syncEnabled > 0, status: walletSyncStatus }
   ]);
@@ -91,7 +91,7 @@
     if (!importFile) return;
     await run(() => portfolio.previewImport(importFile!, importTimezone || undefined));
     const result = portfolio.importPreview;
-    if (result?.format === 'csv') selectedRows = result.positions.filter(position => !result.duplicates.includes(position.id)).map(position => position.id);
+    if (result?.format === 'csv') selectedRows = result.positions.filter(position => !result.duplicates.includes(position.id) && !result.scaleWarnings[position.id]).map(position => position.id);
   }
 </script>
 
@@ -149,8 +149,9 @@
           {#if preview.warning}<p class="notice warning">{preview.warning}</p>{/if}
           {#each preview.issues as issue}<p class="form-error">{issue.path ? `${issue.path}: ` : ''}{issue.message}</p>{/each}
           {#if preview.format === 'csv'}
+            {#each Object.values(preview.scaleWarnings) as warning}<p class="notice warning">{warning}</p>{/each}
             <div class="table-scroll"><table><thead><tr><th>Select</th><th>Asset</th><th>Currency</th><th>Quantity / value</th><th>Review</th></tr></thead><tbody>
-              {#each preview.positions as position}<tr><td><label class="check-label"><input type="checkbox" aria-label={`Import ${position.name}`} value={position.id} bind:group={selectedRows} /><span class="sr-only">Import {position.name}</span></label></td><td>{position.name}</td><td>{position.currency}</td><td>{position.quantity ?? position.manualTotalValue}</td><td>{preview.duplicates.includes(position.id) ? 'Potential duplicate' : 'New position'}</td></tr>{/each}
+              {#each preview.positions as position}<tr><td><label class="check-label"><input type="checkbox" aria-label={`Import ${position.name}`} value={position.id} bind:group={selectedRows} /><span class="sr-only">Import {position.name}</span></label></td><td>{position.name}</td><td>{position.currency}</td><td>{position.quantity ?? position.manualTotalValue}</td><td>{preview.duplicates.includes(position.id) ? 'Potential duplicate' : preview.scaleWarnings[position.id] ? 'Check price scale' : 'New position'}</td></tr>{/each}
             </tbody></table></div>
             <p class="muted">{selectedRows.length} rows selected. Existing positions stay unchanged.</p>
           {/if}

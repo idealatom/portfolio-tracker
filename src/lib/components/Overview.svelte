@@ -7,6 +7,7 @@
   import type { Account, PortfolioData, PortfolioValuation, Position, Snapshot } from '#lib/domain/types.ts';
   import ActionIcon from './ActionIcon.svelte';
   import AccountName from './AccountName.svelte';
+  import { layerColors } from './history-plot.ts';
   import AllocationChart from './AllocationChart.svelte';
   import Assets from './Assets.svelte';
   import HistoryChart from './HistoryChart.svelte';
@@ -30,6 +31,10 @@
     onrange: (from: string, to: string, details: boolean) => Promise<Snapshot[]>;
   } = $props();
   let activeAccounts = $derived(data.accounts.filter(account => !account.archived));
+  const allocationColors = {
+    crypto: `var(${layerColors.crypto})`, equity: `var(${layerColors.equity})`, cash: `var(${layerColors.cash})`,
+    private: `var(${layerColors.other})`, other: 'var(--chart-neutral)'
+  };
   let allocation = $derived(groupValuation(valuation, 'assetClass').map(group => ({ ...group, label: classLabels[group.key as keyof typeof classLabels] ?? group.label })));
   let accountAllocation = $derived(groupValuation(valuation, 'account'));
   let jurisdictionAllocation = $derived.by(() => {
@@ -134,7 +139,7 @@
   <div class="overview-grid" class:with-jurisdictions={showJurisdictions}>
     <section class="allocation-panel">
       <div class="section-heading"><h2>Asset allocation</h2></div>
-      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
+      {#if allocation.length}<AllocationChart label="Asset allocation" groups={allocation} colorByKey={allocationColors} onselect={(group) => goto(`/assets?class=${encodeURIComponent(group.key)}`)} />{:else}<p class="muted allocation-empty">No assets yet.</p>{/if}
     </section>
     <section class="allocation-panel">
       <div class="section-heading"><h2>By account</h2><a class="text-link" href="/accounts">View all <span aria-hidden="true">→</span></a></div>

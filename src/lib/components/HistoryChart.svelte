@@ -1,12 +1,13 @@
 <script lang="ts">
   import LayerMovements from './LayerMovements.svelte';
-  import { chartLayerOrder, chartLayerStack, chartLayerValues, historyGapMs, layerHoldings, layerNames, layerValues, layers, selectedValue, type Attribution, type ChartLayer, type Layer } from '#lib/domain/layers.ts';
+  import { chartLayerOrder, chartLayerStack, chartLayerValues, layerHoldings, layerNames, layerValues, layers, layerSelection, layerExtent, snapshotLayers, type Attribution, type Layer } from '#lib/domain/layers.ts';
   import { portfolio } from '#lib/client/portfolio.svelte.ts';
   import { onMount, untrack, type Snippet } from 'svelte';
-  import type { ECharts } from 'echarts';
+  import { devicePixelRatio } from 'svelte/reactivity/window';
+  import { drawHistory, layerColors, nearestPoint } from './history-plot.ts';
   import { compareSnapshots, Decimal, groupValuation } from '#lib/domain/index.ts';
   import type { PortfolioSettings, Snapshot, ValuedItem } from '#lib/domain/types.ts';
-  import { combineStockGroups, compactMoney, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
+  import { combineStockGroups, dateTime, estimateMoney, formatDigits, overviewMoney, signedMoney, startOfYear } from './display';
   import { numberStyle } from '#lib/client/number-style.svelte.ts';
   import { theme } from '#lib/client/theme.svelte.ts';
   import RollingNumber from './RollingNumber.svelte';
@@ -42,12 +43,14 @@
     return hero ? overviewMoney(value, evidence, true) : signedMoney(value, evidence);
   }
 
-  let container: HTMLDivElement;
-  let chart = $state<ECharts | null>(null);
+  let canvas: HTMLCanvasElement;
+  let width = $state(0), height = $state(0), tipWidth = $state(0);
+  let scale = $state.raw<ReturnType<typeof drawHistory>>();
+  let pointer = $state<number | null>(null);
+  let tipAbove = $state(false);
   let period = $state('30D');
   let from = $state('');
   let to = $state('');
-  const layerColors: Record<ChartLayer, string> = { crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2', cash: '--chart-3', other: '--chart-6', combinedCrypto: '--chart-neutral' };
   const chartLayerNames = { ...layerNames, combinedCrypto: 'Crypto + stablecoins' };
   let selected = $state<Layer[]>([...layers]);
   const layersPreference = 'portfolio-overview-show-layers';
@@ -96,13 +99,20 @@
         return group ? { ...point, valueUsd: group.valueUsd, precision: group.precision, roundingErrorUsd: group.roundingErrorUsd, quality: group.missingCount ? 'partial' : point.quality } : null;
       }
       return point;
-    }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    }).filter((point): point is HistoryPoint => point !== null).sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   });
   let allLayers = $derived(layered ? points.map(point => ({
     timestamp: point.timestamp,
     ...chartLayerValues(point, layers, report?.valued?.[point.id] ?? report?.recovered[point.id])
   })) : []);
-  let orderedLayers = $derived(chartLayerOrder(allLayers).filter(layer => selected.includes(layer)));
+  const order = $derived(chartLayerOrder(allLayers));
+  const orderedLayers = $derived(order.filter(layer => selected.includes(layer)));
+  // The axis must also contain individual negative balances concealed by a legacy combined total.
+  const extent = $derived(layerExtent(allLayers.map((sample, index) => {
+    const id = points[index].id;
+    const split = report?.valued?.[id] ?? report?.recovered[id];
+    return sample.combined && split ? { ...sample, values: split } : sample;
+  })));
   let breakdown = $derived(new Map(layered ? points.map(point => [point, chartLayerValues(
     point, selected, report?.valued?.[point.id] ?? report?.recovered[point.id]
   )]) : []));
@@ -125,17 +135,23 @@
   let compositionChanges = $derived(new Set(points.filter((point, index) => index > 0 && point.compositionKey !== points[index - 1].compositionKey).map(point => point.timestamp)));
   let trend = $derived(change ? Math.sign(Number(change.changeUsd)) : 0);
   let headline = $derived(current ?? (last ? { valueUsd: last.unavailable ? null : last.valueUsd, precision: last.precision, roundingErrorUsd: last.roundingErrorUsd } : null));
-  let hasPartial = $derived(points.some(point => point.quality === 'partial' && !point.unavailable));
   // Refresh throttling can leave the latest saved observation behind the live headline.
-  let liveLayers = $derived(layered && current?.items ? layerValues(layerHoldings(current.items), true) : undefined);
-  let historicalEnd = $derived(period === 'CUSTOM' && !!to);
-  function knownSelection(values: ReturnType<typeof chartLayerValues>['values']) {
-    const known = selected.filter(layer => values?.[layer] != null);
-    return { amount: known.length || !selected.length ? selectedValue(values, known) : null, incomplete: known.length !== selected.length };
+  const historicalEnd = $derived(period === 'CUSTOM' && !!to);
+  const live = $derived(layered && !historicalEnd && current?.items ? layerHoldings(current.items) : undefined);
+  const coverage = $derived(live ? layerValues(live) : last && (report?.recovered[last.id] ?? snapshotLayers(last)));
+  const balances = $derived(live ? layerValues(live, true) : last && (report?.valued?.[last.id] ?? coverage));
+  const selection = $derived.by(() => {
+    const entry = last && breakdown.get(last);
+    if (!live && entry?.combined) {
+      return layerSelection(entry.values, selected, last.quality === 'partial' ? coverage : entry.values);
+    }
+    return layerSelection(balances, selected, coverage);
+  });
+
+  function toggleLayer(key: Layer) {
+    selected = selected.includes(key) ? selected.filter(value => value !== key) : [...selected, key];
   }
-  let selection = $derived(knownSelection(!historicalEnd && liveLayers ? liveLayers : last && breakdown.get(last)?.values));
-  let subtotal = $derived(selection.amount);
-  let partialSubtotal = $derived(selection.incomplete || (historicalEnd ? last?.quality : current?.quality ?? last?.quality) === 'partial');
+
   let changePrecision = $derived(first?.precision === 'rounded' || last?.precision === 'rounded' ? { precision: 'rounded' as const } : undefined);
 
   $effect(() => {
@@ -170,20 +186,6 @@
 
   onMount(() => {
     if (hero) showLayers = localStorage.getItem(layersPreference) === 'true';
-    let disposed = false;
-    let observer: ResizeObserver;
-    Promise.all([
-      import('echarts/core'),
-      import('echarts/charts').then(({ LineChart }) => LineChart),
-      import('echarts/components').then(({ GridComponent, TooltipComponent, AriaComponent }) => [GridComponent, TooltipComponent, AriaComponent]),
-      import('echarts/renderers').then(({ CanvasRenderer }) => CanvasRenderer)
-    ]).then(([echarts, line, components, renderer]) => {
-      if (disposed) return;
-      echarts.use([line, ...components, renderer]);
-      chart = echarts.init(container, undefined, { renderer: 'canvas' });
-      observer = new ResizeObserver(() => chart?.resize()); observer.observe(container);
-    }).catch(() => { if (!disposed) historyError = 'Could not load the chart. Reload the page to try again.'; });
-    return () => { disposed = true; observer?.disconnect(); chart?.dispose(); };
   });
 
   function qualityNote(point: HistoryPoint) {
@@ -194,99 +196,54 @@
     return '';
   }
 
+  const samples = $derived(points.map(point => ({
+    time: Date.parse(point.timestamp), value: point.unavailable ? null : Number(point.valueUsd), partial: point.quality === 'partial'
+  })));
+
   $effect(() => {
-    if (!chart) return;
-    // The chart draws on a canvas, so it reads the theme tokens itself and redraws when the theme or the number style changes.
-    void theme.dark;
-    void [numberStyle.numberFormat, numberStyle.currencyFormat];
-    const style = getComputedStyle(container);
-    const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
-    const muted = token('--muted', '#63737d'), ink = token('--ink', '#213340'), red = token('--red', '#b35151'), accent = token('--accent', '#147a6e');
-    const surface = token('--surface', '#fff'), partial = token('--partial', '#b08a4a'), warning = token('--warning', '#986828');
-    const color = layered ? ink : trend < 0 ? red : accent;
-    // Render the selected window even when its first days have no observations.
-    const min = invalidRange ? undefined : range.start ?? undefined;
-    const max = invalidRange || period === 'ALL' || (period === 'CUSTOM' && !to) ? undefined : range.end;
-    const span = (max ?? (last ? Date.parse(last.timestamp) : range.end)) - (min ?? (first ? Date.parse(first.timestamp) : range.end));
-    const axisDate = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000 ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone } : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone } : { month: 'short', day: 'numeric', timeZone: settings.timezone });
-    const gap = historyGapMs;
-    const series = (include: (point: HistoryPoint) => boolean, getValue = (point: HistoryPoint) => point.valueUsd) => {
-      const hasValue = (point: HistoryPoint) => include(point) && !point.unavailable;
-      return points.flatMap((point, index) => {
-        const time = Date.parse(point.timestamp);
-        const previous = points[index - 1];
-        const connected = [previous, points[index + 1]].some(neighbor =>
-          neighbor && hasValue(neighbor) && Math.abs(Date.parse(neighbor.timestamp) - time) <= gap);
-        const value: [string, number | null] = [point.timestamp, hasValue(point) ? Number(getValue(point)) : null];
-        // Keep isolated observations visible without drawing a line across gaps.
-        const entry = { value, symbol: connected ? 'none' : 'circle' };
-        return previous && time - Date.parse(previous.timestamp) > gap
-          ? [{ value: [new Date(time - 1).toISOString(), null] as [string, null], symbol: 'none' }, entry]
-          : [entry];
-      });
-    };
-    const area = (alpha: number) => color.startsWith('#') && color.length === 7 ? `${color}${Math.round(alpha * 255).toString(16).padStart(2, '0')}` : color;
-    chart.setOption({
-      animation: false,
-      aria: { enabled: true, description: `${title} over time. Gaps and partial valuations are not connected.` },
-      grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
-      tooltip: {
-        trigger: 'axis', triggerOn: 'mousemove|click', confine: true, renderMode: 'html', textStyle: { color: ink, fontSize: 12 }, backgroundColor: token('--surface-raised', '#fff'), borderColor: token('--line', '#e3e9ec'), borderWidth: 1, padding: [10, 12],
-        extraCssText: `box-shadow:${token('--shadow-pop', '0 8px 24px #142c3526')};border-radius:10px;`,
-        axisPointer: { type: 'line', lineStyle: { color: token('--chart-pointer', '#9fb0b5'), type: 'dashed', width: 1 } },
-        formatter: (params: unknown) => {
-          const entries = (Array.isArray(params) ? params : [params]) as { value?: [string, number | null] }[];
-          const timestamp = entries.find(entry => entry.value?.[1] != null)?.value?.[0] ?? entries[0]?.value?.[0];
-          const point = points.find((item) => item.timestamp === timestamp);
-          if (!point) return '';
-          if (layered) {
-            const entry = breakdown.get(point);
-            const rows = orderedLayers.filter(key => key !== 'stable' || !entry?.combined).map(key => [
-              key === 'crypto' && entry?.combined ? chartLayerNames.combinedCrypto : layerNames[key], entry?.values?.[key] ?? null
-            ] as const);
-            const { amount: selectedAmount, incomplete: missingLayers } = knownSelection(entry?.values);
-            const amounts = [...rows, [missingLayers && selectedAmount !== null ? 'Selected (known)' : 'Selected', selectedAmount],
-              ['Whole portfolio', point.valueUsd]] as const;
-            const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : '',
-              entry?.combined ? 'Older snapshot groups crypto and stablecoins' : '',
-              entry?.splitUnavailable ? 'This snapshot has only a combined crypto and stablecoin value'
-                : missingLayers ? 'Some selected layers are unavailable' : '',
-              report?.groups.some(group => selected.includes(group.layer) && group.incomplete)
-                ? 'Unexplained includes intervals without comparable holdings' : ''].filter(Boolean);
-            return '<strong>' + dateTime(point.timestamp, settings) + '</strong>' + amounts.map(([label, value]) =>
-              '<div style="display:flex;justify-content:space-between;gap:18px"><span>' + label + '</span><b>' + (value === null ? 'Unavailable' : displayValue(value, point)) + '</b></div>').join('') +
-              note.map(value => '<div><small>' + value + '</small></div>').join('');
-          }
-          const delta = first && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
-          const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
-          return `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${muted}">${dateTime(point.timestamp, settings)}</div>`
-            + `<div style="font:600 16px/1.4 system-ui,sans-serif;color:${ink};font-variant-numeric:tabular-nums">${displayValue(point.unavailable ? null : point.valueUsd, point)}</div>`
-            + (delta ? `<div style="font:500 12px/1.5 system-ui,sans-serif;color:${delta.lt(0) ? red : accent}">${displayChange(delta.toFixed())} since ${dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</div>` : '')
-            + (note ? `<div style="font:400 11px/1.5 system-ui,sans-serif;color:${warning};margin-top:2px">${note}</div>` : '');
-        }
-      },
-      xAxis: { type: 'time', min, max, boundaryGap: false, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, margin: 12, formatter: (value: number) => axisDate.format(value) } },
-      yAxis: { type: 'value', scale: !layered, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (value: number) => compactMoney(String(value)) }, splitLine: { lineStyle: { color: token('--line-soft', '#edf1f3'), type: 'dashed' } } },
-      series: [
-        ...(layered ? stack.order.map((key, index) => ({
-          name: chartLayerNames[key], type: 'line', stack: 'allocation', stackStrategy: 'samesign', showSymbol: false, connectNulls: false,
-          itemStyle: { color: token(layerColors[key], accent) }, lineStyle: { width: 0.5 }, areaStyle: { opacity: 0.66 },
-          data: stack.rows.map(row => [row.timestamp, row.values[index]])
-        })) : []),
-        ...(layered ? stack.order.flatMap((key, index) => stack.markers[index].length ? [{
-          name: chartLayerNames[key], type: 'line', z: 6, showSymbol: true, symbol: 'circle', symbolSize: 7,
-          lineStyle: { opacity: 0 }, itemStyle: { color: token(layerColors[key], accent), borderColor: surface, borderWidth: 1.5 },
-          data: stack.markers[index]
-        }] : []) : []),
-        { name: layered ? 'Whole portfolio' : 'Value', z: 5, type: 'line', connectNulls: false, showSymbol: true, symbolSize: 8, smooth: hero ? false : 0.15, sampling: layered ? undefined : 'lttb', lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: surface, borderWidth: 2 },
-          emphasis: { focus: 'none', scale: 1.4 },
-          areaStyle: layered ? undefined : { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: area(0.2) }, { offset: 1, color: area(0) }] } },
-          data: series(point => point.quality !== 'partial') },
-        ...(hasPartial ? [{ name: 'Valued portion', type: 'line', connectNulls: false, showSymbol: true, symbolSize: 7, smooth: hero ? false : 0.15, lineStyle: { color: partial, width: 2, type: 'dotted' }, itemStyle: { color: partial, borderColor: surface, borderWidth: 2 }, data: series(point => point.quality === 'partial') }] : [])
-      ]
-    }, true);
+    pointer = null;
+    if (!canvas || !width || !height) return;
+    void [theme.dark, numberStyle.numberFormat, numberStyle.currencyFormat];
+    const start = range.start ?? samples[0]?.time ?? range.end;
+    const end = period === 'ALL' || (period === 'CUSTOM' && !to) ? samples.at(-1)?.time ?? range.end : range.end;
+    const span = end - start;
+    const date = new Intl.DateTimeFormat('en-US', span <= 2 * 86400000
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: settings.timeFormat === '12h' ? 'h12' : 'h23', timeZone: settings.timezone }
+      : span > 400 * 86400000 ? { month: 'short', year: 'numeric', timeZone: settings.timezone }
+      : { month: 'short', day: 'numeric', timeZone: settings.timezone });
+    scale = drawHistory(canvas, samples, {
+      width, height, start, end, date, falling: trend < 0, ratio: devicePixelRatio.current ?? 1,
+      allocation: layered ? { stack, extent } : undefined
+    });
+  });
+
+  function inspect(event: PointerEvent) {
+    const bounds = canvas.getBoundingClientRect();
+    tipAbove = layered && width < 500 && bounds.top > 246;
+    pointer = event.clientX - bounds.left;
+  }
+
+  const tooltip = $derived.by(() => {
+    if (pointer === null || !scale || !samples.length || pointer < scale.left - 6 || pointer > scale.right + 6) return null;
+    const index = nearestPoint(samples, scale.time(pointer));
+    const point = points[index];
+    const delta = !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
+    const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
+    const entry = breakdown.get(point);
+    const split = report?.valued?.[point.id] ?? report?.recovered[point.id];
+    const values = split ?? entry?.values;
+    const combined = entry?.combined && !split;
+    const keys = orderedLayers.filter(key => !combined || key !== 'stable').reverse();
+    const rows = keys.map(key => ({
+      key: key === 'crypto' && combined ? 'combinedCrypto' as const : key,
+      amount: values?.[key] ?? null
+    }));
+    const total = layerSelection(values, selected, combined ? values : report?.recovered[point.id] ?? point.layers ?? values);
+    return { x: scale.x(samples[index].time), point, delta, note, rows, total, splitUnavailable: entry?.splitUnavailable };
   });
 </script>
+
+<svelte:window onpointerdown={(event) => { if (event.target !== canvas) pointer = null; }} />
 
 <section class="chart-panel" class:hero>
   <div class="chart-head">
@@ -321,40 +278,144 @@
         Show layers
       </label>
       {#if layered}
-        <div class="layer-controls" role="group" aria-label="Portfolio layers">
-          {#each layers as key}
-            <button type="button" aria-pressed={selected.includes(key)} style={'--swatch:var(' + layerColors[key] + ')'}
-              onclick={() => selected = selected.includes(key) ? selected.filter(value => value !== key) : [...selected, key]}><i></i>{layerNames[key]}</button>
-          {/each}
+        <div class="layer-totals">
+          {historicalEnd ? 'Selected at period end' : 'Selected'}
+          <strong>{selection.amount == null ? '—' : displayValue(selection.amount, historicalEnd ? last : current ?? last)}</strong>
+          {#if selection.amount != null && selection.incomplete}<small>partial</small>{/if}
         </div>
       {/if}
     </div>
   {/if}
-  {#if layered}
-    <div class="layer-totals">
-      <span><i></i>Whole portfolio</span>
-      {#if stack.order.includes('combinedCrypto')}<span><i class="combined-swatch"></i>{chartLayerNames.combinedCrypto}</span>{/if}
-      <span>{historicalEnd ? 'Selected at period end' : 'Selected'} <strong>{subtotal == null ? '—' : displayValue(subtotal, historicalEnd ? last : current ?? last)}</strong>{#if subtotal != null && partialSubtotal && selected.length} <small>· partial</small>{/if}</span>
+  <div class:layered class="plot-layout">
+    <div class="plot">
+      {#if layered}
+        <div class="legend">
+          <span><i class="line"></i>Whole portfolio</span>
+          {#if stack.order.includes('combinedCrypto')}<span><i class="swatch combined"></i>{chartLayerNames.combinedCrypto}</span>{/if}
+        </div>
+      {/if}
+      <div class="chart-wrap" aria-busy={historyLoading} role="img" aria-label={`${title} history. Gaps and partial valuations are not connected.`}>
+        <canvas bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height} class="chart-canvas" aria-hidden="true"
+          onpointermove={inspect} onpointerdown={inspect} onpointercancel={() => pointer = null}
+          onpointerleave={(event) => { if (event.pointerType !== 'touch') pointer = null; }}></canvas>
+        {#if tooltip && scale}
+          {@const { point, delta, note, x } = tooltip}
+          <div class="chart-crosshair" style:left={`${x}px`} style:top={`${scale.top}px`} style:height={`${scale.bottom - scale.top}px`}></div>
+          <div class="chart-tip" class:above={tipAbove} bind:clientWidth={tipWidth} style:left={`${Math.max(0, Math.min(width - tipWidth - 2, x > width / 2 ? x - tipWidth - 16 : x + 14))}px`}>
+            <span>{dateTime(point.timestamp, settings)}</span>
+            {#if layered}
+              {#each tooltip.rows as row}
+                <div class="tip-row">
+                  <i class="swatch" style:--swatch={'var(' + layerColors[row.key] + ')'}></i>
+                  {chartLayerNames[row.key]} <b>{row.amount === null ? '—' : displayValue(row.amount, point)}</b>
+                </div>
+              {/each}
+              <div class="tip-row tip-total">{tooltip.total.incomplete ? 'Selected (known)' : 'Selected'}
+                <b>{tooltip.total.amount === null ? '—' : displayValue(tooltip.total.amount, point)}</b>
+              </div>
+              <div class="tip-row">Whole portfolio <b>{displayValue(point.valueUsd, point)}</b></div>
+              {#if tooltip.splitUnavailable}<span class="note">Only the combined crypto and stablecoin value was saved.</span>{/if}
+            {:else}
+              <strong>{displayValue(point.unavailable ? null : point.valueUsd, point)}</strong>
+              {#if delta}<span class="delta" class:loss={delta.lt(0)}>{displayChange(delta.toFixed())} since {dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</span>{/if}
+            {/if}
+            {#if note}<span class="note">{note}</span>{/if}
+          </div>
+        {/if}
+        {#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
     </div>
-  {/if}
-  <div class="chart-wrap" aria-busy={historyLoading}><div bind:this={container} class="chart-canvas" role="img" aria-label={`${title} history`}></div>{#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>
+    {#if layered}
+      <div class="layer-picker">
+        <div class="picker-heading">
+          <span>{historicalEnd ? 'Period end' : 'Holdings'}</span>
+          <button type="button" onclick={() => selected = selected.length === layers.length ? [] : [...layers]}>
+            {selected.length === layers.length ? 'Clear all' : 'Show all'}
+          </button>
+        </div>
+        <div class="layer-controls" role="group" aria-label="Portfolio layers">
+          {#each [...order].reverse() as key (key)}
+            {@const amount = balances?.[key]}
+            <button type="button" aria-label={layerNames[key]} aria-pressed={selected.includes(key)}
+              style:--swatch={'var(' + layerColors[key] + ')'} onclick={() => toggleLayer(key)}>
+              <i class="swatch"></i>
+              <span>{layerNames[key]}</span>
+              <b>{amount == null ? '—' : displayValue(amount, historicalEnd ? last : current ?? last)}</b>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
+  </div>
   {@render footer?.()}
   {#if layered}<LayerMovements {selected} {report} error={reportError} busy={reportBusy} />{/if}
 </section>
 
 <style>
-  .layer-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; }
-  .layer-toggle { display:inline-flex; flex-direction:row; align-items:center; width:fit-content; min-height:32px; gap:8px; color:var(--ink); font-size:13px; cursor:pointer; }
-  .layer-toggle input { width:16px; height:16px; min-height:16px; margin:0; accent-color:var(--accent); }
-  .layer-controls,.layer-totals { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
-  .layer-controls button { padding:5px 10px; border-radius:6px; background:var(--surface); border:1px solid var(--line); color:var(--muted); font:inherit; font-size:12px; cursor:pointer; }
-  .layer-controls button[aria-pressed=true] { color:var(--ink); background:color-mix(in srgb,var(--swatch) 9%,var(--surface)); border-color:color-mix(in srgb,var(--swatch) 45%,var(--line)); }
-  .layer-controls i { display:inline-block; width:9px; height:9px; border-radius:2px; border:1px solid var(--swatch); margin-right:6px; }
-  .layer-controls [aria-pressed=true] i { background:var(--swatch); }
-  .layer-totals { margin:10px 0 0; font-size:12px; color:var(--muted); gap:16px; }
-  .layer-totals i { display:inline-block; vertical-align:middle; width:18px; height:2px; background:var(--ink); margin-right:6px; }
-  .layer-totals .combined-swatch { width:9px; height:9px; border-radius:2px; background:var(--chart-neutral); }
-  .layer-totals strong { color:var(--ink); font-variant-numeric:tabular-nums; }
+  .layer-toolbar, .layer-toggle, .layer-totals, .legend, .legend span, .picker-heading, .tip-row {
+    display:flex; align-items:center; gap:8px;
+  }
+  .layer-toolbar { justify-content:space-between; flex-wrap:wrap; margin:-4px 0 12px; }
+  .layer-toggle { flex-direction:row; width:fit-content; min-height:32px; color:var(--label); font-size:13px; cursor:pointer; }
+  .layer-toggle input { appearance:none; position:relative; width:32px; height:19px; min-height:0; border:0; border-radius:16px; padding:0; margin:0; background:var(--input-line); cursor:pointer; }
+  .layer-toggle input::before { content:''; position:absolute; left:3px; top:3px; width:13px; height:13px; border-radius:50%; background:white; }
+  .layer-toggle input:checked { background:var(--accent); }
+  .layer-toggle input:checked::before { transform:translateX(13px); }
+  .layer-totals, .legend, .picker-heading { font-size:12px; color:var(--muted); }
+  .layer-totals { flex-wrap:wrap; gap:5px; }
+  .layer-totals strong { color:var(--ink); font-size:16px; }
+  .layer-totals small { color:var(--warning); }
+  .plot-layout.layered { display:grid; grid-template-columns:minmax(0,1fr) minmax(245px,26%); gap:22px; border-top:1px solid var(--line); padding-top:14px; }
+  .plot { min-width:0; }
+  .legend { gap:6px 16px; flex-wrap:wrap; min-height:26px; }
+  .line { width:18px; height:2px; background:var(--ink); }
+  .swatch { flex:none; width:10px; height:10px; border-radius:3px; background:var(--swatch); }
+  .combined { --swatch:var(--chart-neutral); }
+  .layer-picker { border-left:1px solid var(--line); padding-left:18px; }
+  .picker-heading { justify-content:space-between; padding:0 8px; }
+  .picker-heading button { color:var(--accent); background:none; border:0; font-size:12px; font-weight:600; padding:6px 0; }
+  .layer-controls { display:grid; }
+  .layer-controls button { min-height:48px; display:flex; align-items:center; gap:9px; padding:8px; border:0; border-radius:7px; background:transparent; font-size:13px; color:var(--ink); text-align:left; }
+  .layer-controls .swatch { width:15px; height:15px; display:grid; place-items:center; border-radius:4px; }
+  .layer-controls button[aria-pressed=true] .swatch::after { content:''; width:7px; height:4px; transform:translateY(-1px) rotate(-45deg); border:solid var(--surface); border-width:0 0 2px 2px; }
+  .layer-controls button:hover { background:var(--hover); }
+  .layer-controls b, .tip-row b { margin-left:auto; font-weight:600; overflow-wrap:anywhere; }
+  .layer-controls button[aria-pressed=false] { color:var(--muted); }
+  .layer-controls button[aria-pressed=false] .swatch { background:transparent; border:1.5px solid var(--swatch); }
+  .layer-controls button[aria-pressed=false] b { font-weight:400; }
+  .tip-row { font-size:12px; line-height:1.65; }
+  .tip-row b { padding-left:16px; color:var(--ink); }
+  .tip-total { border-top:1px solid var(--line); margin-top:5px; padding-top:5px; }
+  .layered .chart-tip { z-index:2; width:min(248px,100%); }
+  .layered .chart-tip > span:first-child { margin-bottom:5px; }
+  .layered .chart-tip .note { font-size:11px; margin-top:4px; }
+  @media (max-width:1000px) {
+    .plot-layout.layered { grid-template-columns:1fr; gap:10px; }
+    .layer-picker { border:0; padding:0; }
+    .layer-controls { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:12px; }
+    .layer-controls button { min-height:42px; }
+  }
+  @media (max-width:620px) {
+    .layer-controls { gap:3px 8px; }
+    .layer-controls button { display:grid; grid-template-columns:15px minmax(0,1fr); gap:2px 7px; padding:7px 4px; min-height:52px; }
+    .layer-controls button span { font-size:12px; }
+    .layer-controls button b { grid-column:2; margin-left:0; }
+    .picker-heading { padding:0 4px; }
+    .plot-layout.layered { padding-top:8px; gap:4px; }
+    .hero .layer-toolbar { margin-bottom:6px; }
+    .legend { gap:6px 12px; font-size:11px; }
+    .layer-totals strong { font-size:14px; }
+    .layered .chart-tip { top:0; }
+  }
+  .chart-canvas { display: block; touch-action:pan-y; }
+  .chart-crosshair, .chart-tip { position: absolute; pointer-events: none; }
+  .chart-crosshair { border-left: 1px dashed var(--chart-pointer); }
+  .chart-tip { max-width: min(265px, 100%); width: max-content; top: 12px; padding: 10px 12px; background: var(--surface-raised); box-shadow: var(--shadow-pop); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .layered .chart-tip.above { top:auto; bottom:calc(100% + 3px); }
+  .chart-tip span, .chart-tip strong { display: block; }
+  .chart-tip strong { color: var(--ink); font-size: 16px; font-weight: 600; }
+  .chart-tip .delta { color: var(--accent); }
+  .chart-tip .loss { color: var(--red); }
+  .chart-tip .note { color: var(--warning); }
   .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
   .chart-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
   .chart-value { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }
@@ -376,7 +437,7 @@
   .chart-controls { display: flex; flex-direction: column; align-items: stretch; gap: 10px; flex-shrink: 0; }
   .chart-controls .chart-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 0; }
   .chart-controls .chart-filters label { min-width: 0; }
-  .hero :global(.chart-wrap) { height: 300px; }
+  .hero :global(.chart-wrap) { height: 280px; }
   @media (max-width: 780px) {
     .hero .chart-head { flex-direction: column; align-items: stretch; gap: 12px; }
     .hero .periods { justify-content: space-between; }
@@ -385,6 +446,7 @@
     .chart-head { flex-direction: column; gap: 14px; }
     .chart-controls { width: 100%; }
     .hero .chart-value { font-size: 32px; }
+    .hero .chart-value-row { gap:6px 12px; }
     .chart-value { font-size: 22px; }
     .hero :global(.chart-wrap) { height: 220px; }
   }

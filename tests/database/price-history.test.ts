@@ -69,7 +69,22 @@ describe('shared market price history', () => {
     expect((await db.query<{ ids: string[] }>('select claim_price_backfill($1,$2) ids', [many, many.length])).rows[0].ids).toHaveLength(12);
     await db.query('select store_price_history($1,$2)', ['[]', ['defillama:56:native']]);
     await db.exec("update price_history_backfills set attempted_at=now()-interval '25 hours'");
+    expect(await claim(['defillama:56:native'])).toEqual(['defillama:56:native']);
+    await db.query('select store_price_history($1,$2)', [JSON.stringify([{ instrumentId: 'defillama:56:native', at: at(0), price: '10' }]), ['defillama:56:native']]);
+    await db.exec("update price_history_backfills set attempted_at=now()-interval '25 hours'");
     expect(await claim(['defillama:56:native'])).toEqual([]);
+  });
+
+  it('keeps the latest source time within an hour, including hours before the current quote', async () => {
+    await db.query('select store_quotes($1)', [JSON.stringify([quote(at(10), '1900')])]);
+    expect((await points()).find(point => point.at === at(0).slice(0, 16))?.price).toBe('2010');
+  });
+
+  it('lets a manual FX refresh retry a failed hourly claim, then respects the one-minute limit', async () => {
+    const manual = async () => (await db.query<{ claimed: boolean }>("select claim_quote_refresh('fx:manual') claimed")).rows[0].claimed;
+    await db.exec("update source_refresh_slots set claimed_at=now()-interval '2 minutes' where source='fx'");
+    expect(await manual()).toBe(true);
+    expect(await manual()).toBe(false);
   });
 
   it('returns history only for instruments the owner holds at market prices', async () => {
