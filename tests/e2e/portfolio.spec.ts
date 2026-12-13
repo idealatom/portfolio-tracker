@@ -781,3 +781,85 @@ test('agent access is not offered in the demo, which has no server', async ({ pa
   await expect(section.getByText('Not available in the demo: agents connect to a running server.', { exact: true })).toBeVisible();
   await expect(section.getByRole('button', { name: 'Create token' })).toHaveCount(0);
 });
+
+test('layer selection preserves net worth across periods and exposes instrument contributions', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Savings', '750');
+  await page.goto('/');
+  const controls = page.getByRole('group', { name: 'Portfolio layers' });
+  const buttons = controls.getByRole('button');
+  const toggle = page.getByRole('switch', { name: 'Show layers' });
+  await expect(toggle).not.toBeChecked();
+  await expect(controls).toHaveCount(0);
+  await toggle.check();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await expect(buttons).toHaveCount(5);
+  await expect(page.locator('.layer-totals strong')).toHaveText('$750');
+  await page.getByRole('button', { name: 'Expand Cash & deposits' }).click();
+  await expect(page.locator('.movement-panel .detail')).toContainText('USD');
+  for (const button of await buttons.all()) await button.click();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$0');
+  await expect(page.locator('.chart-value')).toHaveText('$750');
+  await toggle.uncheck();
+  await expect(controls).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Portfolio change drivers' })).toHaveCount(0);
+  await expect(page.locator('.chart-value')).toHaveText('$750');
+  await toggle.check();
+  await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
+  await page.getByRole('group', { name: 'History period' }).getByRole('button', { name: '7D', exact: true }).click();
+  await expect(controls.locator('[aria-pressed=false]')).toHaveCount(5);
+  await controls.getByRole('button', { name: 'Cash & deposits' }).click();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$750');
+  // A price or balance refresh can update current value before the next history snapshot is saved.
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    saved.state.positions[0].quantity = '800';
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await toggle.uncheck();
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await expect(controls).toHaveCount(0);
+  await expect(page.locator('.chart-value')).toHaveText('$800');
+  await toggle.check();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$800');
+});
+
+test('hiding a negative layer keeps the net line at the same height', async ({ page }) => {
+  await addAccount(page);
+  await addCash(page, 'Savings', '200');
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('portfolio-demo')!);
+    const point = saved.state.snapshots.at(-1);
+    saved.state.snapshots = Array.from({ length: 30 }, (_, i) => ({
+      ...point, id: crypto.randomUUID(), timestamp: new Date(Date.now() - (30 - i) * 86400000).toISOString(),
+      layers: { cash: '200', crypto: '-100', equity: '0', stable: '0', other: '0' },
+      valueUsd: '100', items: [], detailed: false, layerHoldings: undefined
+    }));
+    sessionStorage.setItem('portfolio-demo', JSON.stringify(saved));
+  });
+  await page.goto('/');
+  await page.getByRole('switch', { name: 'Show layers' }).check();
+  await expect(page.locator('.movement-panel')).toHaveAttribute('aria-busy', 'false');
+  const canvas = page.locator('.hero canvas');
+  // Find the ink stroke halfway across the canvas, away from axis labels.
+  const lineHeight = () => canvas.evaluate((el: HTMLCanvasElement) => {
+    const ink = getComputedStyle(el).getPropertyValue('--ink').trim().slice(1);
+    const rgb = [0, 2, 4].map(i => parseInt(ink.slice(i, i + 2), 16));
+    const pixels = el.getContext('2d')!.getImageData(Math.floor(el.width / 2), 0, 1, el.height).data;
+    for (let y = 0; y < el.height; y++) {
+      if (pixels[y * 4 + 3] > 220 && rgb.every((c, i) => Math.abs(pixels[y * 4 + i] - c) < 8)) return y;
+    }
+    return -1;
+  });
+  await expect.poll(lineHeight).toBeGreaterThan(0);
+  const original = await lineHeight();
+  const picker = page.getByRole('group', { name: 'Portfolio layers' });
+  await picker.getByRole('button', { name: 'Crypto', exact: true }).click();
+  await expect.poll(lineHeight).toBe(original);
+  await page.getByRole('button', { name: 'Show all', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(page.locator('.layer-totals strong')).toHaveText('$0');
+  await expect.poll(lineHeight).toBe(original);
+});

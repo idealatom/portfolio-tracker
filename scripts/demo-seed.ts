@@ -32,6 +32,7 @@ const positions: Position[] = [
   base(10, id(4), 'Solana', { privateInstrument: coin(3, 'SOL', 'Solana', 'solana'), assetType: 'crypto', quantity: '220', valuationMode: 'manual_price', manualUnitPrice: '0', unlockAt: iso(now + 12 * 86400000), locked: true }),
   base(11, id(5), 'Acme Robotics — Series B', { assetType: 'private', quantity: null, valuationMode: 'manual_total', manualTotalValue: '60000', locked: true, unlockAt: null, withdrawalRestriction: 'Transferable only after IPO or acquisition' }),
   base(12, id(5), 'Northwind AI pre-IPO', { assetType: 'private', quantity: '1500', valuationMode: 'manual_total', manualTotalValue: '45000', entryPrice: '20', profitFeePercent: '20', feePercent: '2', unlockAt: iso(now + 160 * 86400000), locked: true }),
+  base(15, id(3), 'USD Coin', { privateInstrument: coin(4, 'USDC', 'USD Coin', 'usd-coin'), assetType: 'crypto', quantity: '21000', valuationMode: 'manual_price', manualUnitPrice: '1' }),
   base(13, id(1), 'Credit card', { direction: 'liability', quantity: '3240.90' })
 ];
 
@@ -42,7 +43,7 @@ const volatility: Record<string, number> = { [id(101)]: 0.008, [id(102)]: 0.018,
 const data: PortfolioData = { accounts, positions, instruments, quotes: [], observations: [], snapshots: [], settings: { timezone: 'Asia/Dubai', timeFormat: '24h', observationStartedAt: iso(start) } };
 const snapshots: Snapshot[] = [];
 let n = 0;
-for (let t = start; t <= now; t += 3 * 3600000) {
+for (let t = start; t <= now; t += 12 * 3600000) {
   const step = (t - start) / (now - start);
   for (const key of Object.keys(drift)) prices[key] *= 1 + drift[key] + (random() - 0.5) * 2 * volatility[key] * 0.6;
   data.quotes = [
@@ -51,6 +52,7 @@ for (let t = start; t <= now; t += 3 * 3600000) {
   ];
   const at = iso(t);
   const touch = (n: number, patch: Partial<Position>) => { const p = data.positions.find(item => item.id === id(200 + n))!; Object.assign(p, patch); };
+  touch(15, { quantity: step > 0.84 ? '24000' : '21000', observedAt: at, priceObservedAt: at });
   touch(8, { manualUnitPrice: prices.btc.toFixed(2), priceObservedAt: at, observedAt: at });
   touch(9, { manualUnitPrice: prices.eth.toFixed(2), priceObservedAt: at, observedAt: at });
   touch(10, { manualUnitPrice: prices.sol.toFixed(2), priceObservedAt: at, observedAt: at });

@@ -1,4 +1,5 @@
 import type { PortfolioData, Snapshot } from './types.ts';
+import { layerHoldings, layerValues } from './layers.ts';
 import { Decimal } from './decimal.ts';
 import { evaluatePortfolio, groupValuation } from './valuation.ts';
 import { fingerprint as hashOf } from './records.ts';
@@ -13,7 +14,9 @@ export function createSnapshot(data: PortfolioData, options: { id: string; owner
     return hashOf(observations);
   };
   const observationFingerprint = fingerprint(valuation.items);
+  const basis = layerHoldings(valuation.items);
   return structuredClone({ ...valuation, ...fields, calculationVersion: '1', detailed,
+    layerHoldings: basis, layers: layerValues(basis),
     items: detailed ? valuation.items : [],
     summaries: { accounts: groupValuation(valuation, 'account'), categories: groupValuation(valuation, 'category') },
     observationFingerprint,

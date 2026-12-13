@@ -25,6 +25,8 @@ function harness(state = empty(), options: { signedIn?: boolean; replayAction?: 
     if (name === 'get_refresh_status') return Response.json(null);
     if (name === 'get_history_status') return Response.json({ snapshots: state.snapshots.length > 0, holdings: state.snapshots.some((snapshot) => snapshot.totalCount > 0) });
     if (name === 'get_operation_result') return Response.json(options.replayAction ? { action: options.replayAction } : null);
+    if (name === 'get_layer_holdings') return Response.json(Object.fromEntries(state.snapshots
+      .filter(point => (body.p_snapshot_ids as string[]).includes(point.id)).map(point => [point.id, point.layerHoldings])));
     writes.push({ name, body });
     return Response.json({ version: 1, snapshotId: 'snapshot' });
   });

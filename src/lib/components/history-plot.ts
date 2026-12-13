@@ -1,3 +1,4 @@
+import type { chartLayerStack, ChartLayer } from '#lib/domain/layers.ts';
 import { compactMoney, formatDigits } from './display.ts';
 
 type Point = { time: number; value: number | null; partial: boolean };
@@ -43,10 +44,85 @@ export function priceTicks(low: number, high: number) {
   return Array.from({ length: Math.ceil(high / step) - first + 1 }, (_, i) => (first + i) * step);
 }
 
+export const layerColors: Record<ChartLayer, string> = {
+  crypto: '--chart-4', stable: '--chart-1', equity: '--chart-2',
+  cash: '--chart-3', other: '--chart-6', combinedCrypto: '--chart-neutral'
+};
+
+interface Allocation {
+  stack: ReturnType<typeof chartLayerStack>;
+  extent: { low: number; high: number };
+}
+
 interface Layout {
+  allocation?: Allocation;
   width: number; height: number; ratio: number;
   start: number; end: number; falling: boolean;
   date: Intl.DateTimeFormat;
+}
+
+type BandPoint = { x: number; top: number; base: number };
+
+/** Trace both edges of each continuous band. A missing observation ends the polygon. */
+function drawAllocation(ctx: CanvasRenderingContext2D, { stack }: Allocation, x: (time: number) => number,
+  y: (amount: number) => number, color: (name: string) => string) {
+  const rows = stack.rows.map(row => ({ x: x(Date.parse(row.timestamp)), values: row.values, positive: 0, negative: 0 }));
+  ctx.save();
+  ctx.setLineDash([]);
+  stack.order.forEach((layer, index) => {
+    const band: BandPoint[] = [];
+    ctx.fillStyle = color(layerColors[layer]);
+    function flush() {
+      if (band.length > 1) {
+        ctx.beginPath();
+        ctx.moveTo(band[0].x, band[0].top);
+        for (const point of band) ctx.lineTo(point.x, point.top);
+        for (let i = band.length - 1; i >= 0; i--) ctx.lineTo(band[i].x, band[i].base);
+        ctx.closePath();
+        ctx.globalAlpha = layer === 'combinedCrypto' ? 0.48 : 0.78;
+        ctx.fill();
+      }
+      band.length = 0;
+    }
+    let previous: { x: number; value: number; positive: number; negative: number } | undefined;
+    for (const row of rows) {
+      const value = row.values[index];
+      if (value === null) { flush(); previous = undefined; continue; }
+      const side = value < 0 ? 'negative' : 'positive';
+      const base = row[side];
+      if (previous && Math.sign(previous.value) !== Math.sign(value)) {
+        // A zero between assets and debt belongs on both baselines. Never draw across the gap.
+        const fraction = previous.value / (previous.value - value);
+        const at = previous.x + (row.x - previous.x) * fraction;
+        const start = previous;
+        const edge = (key: 'positive' | 'negative') => {
+          const height = y(start[key] + (row[key] - start[key]) * fraction);
+          return { x: at, base: height, top: height };
+        };
+        if (previous.value) band.push(edge(previous.value < 0 ? 'negative' : 'positive'));
+        flush();
+        if (value) band.push(edge(side));
+      }
+      previous = { x: row.x, value, positive: row.positive, negative: row.negative };
+      if (!value) continue;
+      row[side] += value;
+      band.push({ x: row.x, base: y(base), top: y(row[side]) });
+    }
+    flush();
+  });
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = color('--surface');
+  stack.markers.forEach((markers, i) => {
+    ctx.fillStyle = color(layerColors[stack.order[i]]);
+    for (const [timestamp, amount] of markers) {
+      ctx.beginPath();
+      ctx.arc(x(Date.parse(timestamp)), y(amount), 3.5, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
+  });
+  ctx.restore();
 }
 
 /** Redraw only for a data, size or theme change. Hovering uses the returned scale and a DOM overlay. */
@@ -60,7 +136,7 @@ export function drawHistory(canvas: HTMLCanvasElement, points: Point[], layout: 
   const color = (name: string) => style.getPropertyValue(name).trim();
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillStyle = color('--muted');
-  let low = Infinity, high = -Infinity;
+  let low = layout.allocation?.extent.low ?? Infinity, high = layout.allocation?.extent.high ?? -Infinity;
   for (const point of points) if (point.value !== null) {
     low = Math.min(low, point.value);
     high = Math.max(high, point.value);
@@ -98,7 +174,18 @@ export function drawHistory(canvas: HTMLCanvasElement, points: Point[], layout: 
     lastEnd = at + size;
     lastLabel = label;
   }
-  const main = color(layout.falling ? '--red' : '--accent');
+  if (layout.allocation) {
+    drawAllocation(ctx, layout.allocation, x, y, color);
+    if (low < 0) {
+      ctx.setLineDash([]);
+      ctx.strokeStyle = color('--muted');
+      ctx.beginPath();
+      ctx.moveTo(left, y(0));
+      ctx.lineTo(right, y(0));
+      ctx.stroke();
+    }
+  }
+  const main = color(layout.allocation ? '--ink' : layout.falling ? '--red' : '--accent');
   const fill = ctx.createLinearGradient(0, top, 0, bottom);
   fill.addColorStop(0, main);
   fill.addColorStop(1, 'transparent');
@@ -106,7 +193,7 @@ export function drawHistory(canvas: HTMLCanvasElement, points: Point[], layout: 
   ctx.lineJoin = 'round';
   for (const segment of historySegments(points)) {
     const first = segment[0], last = segment.at(-1)!;
-    const stroke = first.partial ? color('--partial') : main;
+    const stroke = first.partial && !layout.allocation ? color('--partial') : main;
     ctx.setLineDash(first.partial ? [2, 4] : []);
     ctx.strokeStyle = stroke;
     ctx.beginPath();
@@ -122,15 +209,15 @@ export function drawHistory(canvas: HTMLCanvasElement, points: Point[], layout: 
       const point = segment[i], previous = segment[i - 1];
       const px = x(point.time), before = x(previous.time);
       const offset = (px - before) * 0.15;
-      if (offset < 0.5) ctx.lineTo(px, y(point.value));
+      if (layout.allocation || offset < 0.5) ctx.lineTo(px, y(point.value));
       else ctx.bezierCurveTo(before + offset, y(previous.value), px - offset, y(point.value), px, y(point.value));
     }
     ctx.stroke();
-    if (!first.partial) {
+    if (!first.partial && !layout.allocation) {
       ctx.lineTo(x(last.time), bottom); ctx.lineTo(x(first.time), bottom);
       ctx.fillStyle = fill;
       ctx.globalAlpha = 0.18; ctx.fill(); ctx.globalAlpha = 1;
     }
   }
-  return { left, right, top, bottom, x, time: (px: number) => start + (px - left) * (end - start) / (right - left) };
+  return { left, right, top, bottom, x, y, time: (px: number) => start + (px - left) * (end - start) / (right - left) };
 }
