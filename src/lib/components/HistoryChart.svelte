@@ -1,4 +1,8 @@
 <script lang="ts">
+  import WalletBackfill from './WalletBackfill.svelte';
+  import { reconstruct, type ChartSnapshot, type BalanceSeries } from '#lib/domain/backfill.ts';
+  import { portfolio } from '#lib/client/portfolio.svelte.ts';
+
   import { untrack, type Snippet } from 'svelte';
   import { devicePixelRatio } from 'svelte/reactivity/window';
   import { drawHistory, nearestPoint } from './history-plot.ts';
@@ -51,7 +55,17 @@
   let historyError = $state('');
   let loadedSnapshots = $state<Snapshot[] | null>(null);
   let invalidRange = $derived(period === 'CUSTOM' && !!from && !!to && from > to);
-  type HistoryPoint = Snapshot & { unavailable?: boolean };
+  let walletSeries = $state.raw<BalanceSeries[]>([]);
+  let reconstructed = $state(true);
+  const wallets = $derived(new Map((portfolio.data?.accounts ?? []).filter(a=>a.source==='bitcoin'||a.source==='debank').map(a=>[a.id,a.name])));
+  const eligible = $derived(!positionId && (category==='all'||category==='crypto') && (accountId?wallets.has(accountId):hero && wallets.size>0));
+  function showAll() { period='ALL'; reconstructed=true; }
+  function historical(rows:Snapshot[]):ChartSnapshot[] {
+    if (!eligible || !reconstructed || invalidRange || !walletSeries.length) return rows;
+    const start = historyStartedAt ? Date.parse(historyStartedAt)/1000 : (rows.length ? Date.parse(rows[0].timestamp)/1000 : Infinity);
+    return reconstruct(rows,walletSeries,wallets,Math.ceil((range.start??0)/1000),Math.floor(range.end/1000),start,accountId);
+  }
+  type HistoryPoint = ChartSnapshot & { unavailable?: boolean };
   const periods = ['1D', '7D', '30D', '90D', 'YTD', '1Y', 'ALL', 'CUSTOM'];
   const periodDays: Record<string, number> = { '1D': 1, '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
   const periodLabels: Record<string, string> = { '1D': 'past 24 hours', '7D': 'past 7 days', '30D': 'past 30 days', '90D': 'past 90 days', YTD: 'year to date', '1Y': 'past year', ALL: 'all time', CUSTOM: 'selected range' };
@@ -70,7 +84,7 @@
   });
   let points = $derived.by(() => {
     if (invalidRange) return [];
-    return (loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= (range.start ?? 0) && Date.parse(point.timestamp) <= range.end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
+    return historical(loadedSnapshots ?? snapshots).filter((point) => Date.parse(point.timestamp) >= (range.start ?? 0) && Date.parse(point.timestamp) <= range.end && (!positionId || point.detailed)).map((point): HistoryPoint | null => {
       if (positionId) {
         const item = point.items.find((item) => item.positionId === positionId);
         return item ? { ...point, valueUsd: item.valueUsd ?? '0', unavailable: item.valueUsd === null, precision: item.precision, roundingErrorUsd: item.roundingErrorUsd, quality: item.valueUsd === null ? 'partial' : item.stale ? 'mixed' : 'complete' } : null;
@@ -95,7 +109,7 @@
   /** The first observation: its day for windows longer than two days, the day and time for shorter ones, as on the axis. */
   let firstSeen = $derived(!first ? '' : range.start !== null && range.end - range.start <= 2 * 86400000 ? dateTime(first.timestamp, settings)
     : new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: settings.timezone || 'UTC' }).format(new Date(first.timestamp)));
-  let change = $derived(points.length > 1 && !first.unavailable && !last.unavailable ? compareSnapshots(first, last) : null);
+  let change = $derived(!first?.reconstruction && !last?.reconstruction && points.length > 1 && !first.unavailable && !last.unavailable ? compareSnapshots(first, last) : null);
   let compositionChanges = $derived(new Set(points.filter((point, index) => index > 0 && point.compositionKey !== points[index - 1].compositionKey).map(point => point.timestamp)));
   let trend = $derived(change ? Math.sign(Number(change.changeUsd)) : 0);
   let headline = $derived(current ?? (last ? { valueUsd: last.unavailable ? null : last.valueUsd, precision: last.precision, roundingErrorUsd: last.roundingErrorUsd } : null));
@@ -150,7 +164,7 @@
     if (pointer === null || !scale || !samples.length || pointer < scale.left - 6 || pointer > scale.right + 6) return null;
     const index = nearestPoint(samples, scale.time(pointer));
     const point = points[index];
-    const delta = !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
+    const delta = !point.reconstruction && !first.reconstruction && !point.unavailable && !first.unavailable && point !== first ? new Decimal(point.valueUsd).minus(first.valueUsd) : null;
     const note = [qualityNote(point), compositionChanges.has(point.timestamp) ? 'Holdings changed' : ''].filter(Boolean).join(' · ');
     return { x: scale.x(samples[index].time), point, delta, note };
   });
@@ -183,6 +197,9 @@
       {#if period === 'CUSTOM'}<div class="chart-filters"><label>From<input type="date" bind:value={from}></label><label>To<input type="date" bind:value={to} min={from} aria-invalid={invalidRange}></label></div>{/if}
     </div>
   </div>
+  {#if eligible}
+    <WalletBackfill {accountId} bind:series={walletSeries} bind:enabled={reconstructed} onshow={showAll} />
+  {/if}
   {#if historyError || invalidRange}<p class="form-error" role="alert">{invalidRange ? 'End date must be on or after the start date.' : historyError}</p>{/if}
   <div class="chart-wrap" aria-busy={historyLoading} role="img" aria-label={`${title} history. Gaps and partial valuations are not connected.`}>
     <canvas bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height} class="chart-canvas" aria-hidden="true"
@@ -195,7 +212,15 @@
         <span>{dateTime(point.timestamp, settings)}</span>
         <strong>{displayValue(point.unavailable ? null : point.valueUsd, point)}</strong>
         {#if delta}<span class="delta" class:loss={delta.lt(0)}>{displayChange(delta.toFixed())} since {dateTime(first.timestamp, settings).replace(/, \d{4}/, '')}</span>{/if}
-        {#if note}<span class="note">{note}</span>{/if}
+        {#if point.reconstruction}
+          {@const info=point.reconstruction}
+          <span class="note">Reconstructed · partial</span>
+          {#if info.original!==null && !accountId && category==='all'}<span>Recorded {displayValue(info.original)}</span>{/if}
+          {#each info.parts.slice(0,3) as part}
+            <span>{Number(part.quantity).toLocaleString('en-US',{maximumSignificantDigits:6})} {part.symbol} × {part.price ? '$'+Number(part.price).toLocaleString('en-US',{maximumSignificantDigits:6}) : 'unpriced'} · {displayValue(part.value)} · {part.source} · DefiLlama</span>
+          {/each}
+          {#if info.parts.length>3}<span>+ {info.parts.length-3} more holdings</span>{/if}
+        {:else if note}<span class="note">{note}</span>{/if}
       </div>
     {/if}
     {#if !points.length}<div class="chart-empty" role="status"><strong>{invalidRange ? 'Check the date range' : historyLoading ? 'Loading history…' : historyError ? 'History is unavailable' : snapshots.length || historyStartedAt ? 'No observations in this range' : 'No history yet'}</strong></div>{/if}</div>

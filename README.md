@@ -120,6 +120,19 @@ Choose **Manual** as the balance source instead to keep the balance by hand, as 
 
 The account key stays in your portfolio and its JSON backups. The server derives addresses and queries the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress) at Blockstream. Set `BITCOIN_ESPLORA_URL` to the base URL of your own mainnet Esplora instance to query that instead.
 
+## Backfill wallet history
+
+On Overview, **Backfill all wallets** collects the available history for each active DeBank and Bitcoin account. For one wallet open its chart and choose **Backfill history**. Leave the UTC start date empty to scan as far back as the providers allow. **Preview history** starts a background scan. Check each network's first date, asset and observation counts, sources and warnings before choosing **Apply history**. An unfinished scan can be cancelled. A restart resumes unfinished networks after their six-minute leases expire. **Undo backfill** rolls back the last applied change.
+
+Select **ALL** or a custom range on the portfolio, crypto or wallet chart. **Reconstructed** shows known amounts only, with a dotted line for partial data. Hover or tap for balances, historical USD prices and sources. **Recorded** returns to saved observations. The view adds a wallet only before its first observation and skips accounts already valued in the snapshot. The chart uses closing balances per block, so a transfer between tracked wallets moves the same units once. Fees reduce the sending balance. Reconstructed points are excluded from return calculations and never update positions or snapshots.
+
+- Bitcoin uses the configured [Esplora](https://github.com/Blockstream/esplora/blob/master/API.md) service. It receives derived receiving and change addresses. The extended key stays on the server. The scanner reconciles confirmed inputs and outputs with address totals and rejects incomplete scans or a changing tip. The limit is 3,000 address transaction hits and 1,000 balance points.
+- EVM discovery uses Blockscout native balance history and ERC-20 transfers on Ethereum, Optimism, Base, Arbitrum and Polygon where available. Historical token balances use archive RPC calls at the transfer blocks, including contracts sold before the first sync. The scanner checks up to 100 pages per feed. Discovery can miss delisted tokens, rebases without transfers, or tokens lacking market metadata. DeFi, debt and LP positions are outside this reconstruction. Protocol detection uses portfolio metadata and common receipt token names and may miss unfamiliar wrappers.
+- When an index is unavailable, including on BNB Chain, Avalanche, Gnosis and Scroll, the scanner tries individual archive blocks for known direct assets. It checks the previous week and selected earlier dates up to five years ago. Those observations apply only to their sampled dates. Public explorers and RPC services receive wallet addresses. No paid key is required.
+- [DefiLlama](https://api-docs.defillama.com/) supplies USD prices at changes and UTC day ends. Quotes must be positive and at most four hours before the requested pricing time. A chart point can use the last available valuation for less than a day. Missing prices leave the amount unvalued. Missing networks and unavailable dates never imply a confirmed zero.
+
+The session-only API actions are `wallet_backfill_start` (optional `accountId` and `from`), `wallet_backfill_status` (progress and preview), `wallet_backfill_apply`, `wallet_backfill_cancel`, `wallet_backfill_undo` (each takes `run`) and `wallet_backfill_read` (active series). The JSON backup includes applied balances and prices under `walletHistory`. Pending work and undo state stay in the database. The demo uses synthetic history.
+
 ## Self-host with Docker Compose
 
 You need a machine with Docker and Compose v2.
