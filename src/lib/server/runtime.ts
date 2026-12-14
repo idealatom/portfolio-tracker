@@ -55,6 +55,8 @@ async function start(): Promise<Runtime | null> {
     catch (error) { console.error('Scheduled refresh failed', error instanceof Error ? error.message : error); }
     finally { running = false; }
   };
+  // Separate from refresh leases: a slow explorer cannot postpone the price schedule.
+  setInterval(() => handler.work().catch(() => console.error('Wallet history worker failed')), 5000).unref();
   setTimeout(tick, 15_000).unref();
   setInterval(tick, SCHEDULE_MS).unref();
   return { handler, pool };

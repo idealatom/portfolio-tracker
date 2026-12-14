@@ -223,6 +223,7 @@ export interface PortfolioSettings {
 }
 
 export interface PortfolioData {
+  walletHistory?: import('./backfill.ts').BalanceSeries[];
   accounts: Account[];
   positions: Position[];
   instruments: Instrument[];

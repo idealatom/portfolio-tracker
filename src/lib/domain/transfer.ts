@@ -1,3 +1,4 @@
+import { identity as seriesKey, validSeries, type BalanceSeries } from './backfill.ts';
 import { normalizeJurisdiction } from './jurisdictions.ts';
 import { BITCOIN_FORMATS } from './bitcoin.ts';
 import { isCurrencyCode } from '../catalog.ts';
@@ -142,6 +143,16 @@ export function validateImport(input: unknown): { data: PortfolioExport | null; 
   result.settings = cleanRecord(source.settings, 'settings', 'settings', issues);
   if (issues.length) return { data: null, issues };
   const data = result as unknown as PortfolioExport;
+  if (source.walletHistory !== undefined) {
+    const seen = new Set<string>();
+    if (!Array.isArray(source.walletHistory) || !source.walletHistory.every((s:BalanceSeries) => {
+      if (!validSeries(s) || seen.has(seriesKey(s)) || !data.accounts.some(a => a.id===s.accountId && a.kind===(s.chain==='btc'?'bitcoin':'evm'))) return false;
+      if (data.observations.some(o=>o.accountId===s.accountId && Date.parse(o.observedAt)<s.until*1000)) return false;
+      seen.add(seriesKey(s));
+      return true;
+    })) issues.push({path:'walletHistory',message:'Invalid or duplicate wallet history.'});
+    else data.walletHistory = source.walletHistory.map(cleanSeries);
+  }
   const owners = new Set([...data.accounts, ...data.positions, ...data.observations, ...data.snapshots].map((row) => row.ownerId));
   if (owners.size > 1) issues.push({ path: 'ownerId', message: 'An export must contain exactly one owner.' });
   for (const field of ['accounts', 'positions', 'instruments', 'quotes', 'observations', 'snapshots'] as const) {
@@ -206,6 +217,10 @@ export function previewImport(input: unknown) {
   return { valid: !!data, issues, repairedLinks, accounts: data?.accounts.length ?? 0, positions: data?.positions.length ?? 0, snapshots: data?.snapshots.length ?? 0 };
 }
 
+function cleanSeries({accountId,chain,token,symbol,source,events,prices,sampled,until}:BalanceSeries) {
+  return {accountId,chain,token,symbol,source,events,prices,sampled,until};
+}
+
 export function exportPortfolioJson(data: PortfolioData, ownerId: string, exportedAt = new Date().toISOString()): string {
   const accounts = data.accounts.filter((row) => row.ownerId === ownerId);
   const accountIds = new Set(accounts.map((row) => row.id));
@@ -221,6 +236,7 @@ export function exportPortfolioJson(data: PortfolioData, ownerId: string, export
   };
   return JSON.stringify({
     schemaVersion: 1, exportedAt,
+    ...(data.walletHistory?.length ? {walletHistory:data.walletHistory.filter(s=>accountIds.has(s.accountId)).map(cleanSeries)} : {}),
     ...Object.fromEntries(Object.entries(scoped).map(([field, rows]) => [field, rows.map((row) => cleanRecord(row, field, field))])),
     settings: cleanRecord(data.settings, 'settings', 'settings')
   });
@@ -259,6 +275,7 @@ export function remapImport(data: PortfolioExport, ownerId: string, idFactory: (
     row.version = 1;
     if (row.privateInstrument) row.privateInstrument.id = mapped(row.privateInstrument.id);
   });
+  result.walletHistory?.forEach(row=>{ row.accountId=mapped(row.accountId); });
   result.observations.forEach((row) => {
     row.accountId = mapped(row.accountId);
     row.positionId = reference(row.positionId);

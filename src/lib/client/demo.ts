@@ -23,6 +23,10 @@ function load(): Saved {
  */
 export function demoServer() {
   let saved = load();
+  // Demo only: the browser never submits a real wallet to an explorer.
+  let preview:import('../domain/backfill.ts').BalanceSeries[]=[];
+  let reports:import('../domain/backfill.ts').ScanReport[]=[];
+  let previous:typeof preview=[];
   const save = (state: PortfolioData) => {
     saved = { state, version: saved.version + 1 };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
@@ -38,6 +42,34 @@ export function demoServer() {
 
   return async (action: string, payload: Record<string, unknown>): Promise<any> => {
     const { state } = saved;
+    if (action.startsWith('wallet_backfill_')) {
+      if (action==='wallet_backfill_read') return {series:state.walletHistory ?? []};
+      if (action==='wallet_backfill_start') {
+        const run=crypto.randomUUID();
+        const until=Math.floor(Date.parse(state.settings.observationStartedAt ?? new Date().toISOString())/1000);
+        const start=Math.max(payload.from?Date.parse(String(payload.from))/1000:0,until-120*86400);
+        preview=state.accounts.filter(a=>!a.archived && ['bitcoin','debank'].includes(a.source) && (!payload.accountId||payload.accountId===a.id)).map(a=>{
+          const btc=a.kind==='bitcoin';
+          const events:import('../domain/backfill.ts').Sample[]=[];
+          const prices:typeof events=[];
+          for(let t=start,i=0;t<until;t+=86400,i++) {
+            if (i===0 || i===40 || i===87) events.push([t,String((btc?1:15)*(i===0?1:i===40?1.7:1.4))]);
+            prices.push([t,String(Math.round((btc?60000:3600)*(1+0.10*Math.sin(i/7)+i/500)))]);
+          }
+          return {accountId:a.id,chain:btc?'btc':'1',token:'native',symbol:btc?'BTC':'ETH',until,events,prices,source:btc?'Esplora':'Blockscout'};
+        });
+        reports=preview.map(s=>({accountId:s.accountId,chain:s.chain,run,status:'ready',first:s.events[0]?.[0]??null,assets:1,
+          events:s.events.length,unpriced:0,active:false,gaps:['Demo data']}));
+      }
+      if (action==='wallet_backfill_apply') {
+        previous=state.walletHistory ?? [];
+        state.walletHistory=preview;
+        reports=reports.map(row=>({...row,status:'applied',active:true}));
+      }
+      if (action==='wallet_backfill_undo') {state.walletHistory=previous; reports=[];}
+      if (action==='wallet_backfill_cancel') reports=[];
+      return {reports};
+    }
     switch (action) {
       case 'read': return saved.refresh ? { ...reply(), refresh: saved.refresh } : reply();
       case 'position_history': return { snapshots: state.snapshots.filter(snapshot => snapshot.detailed), prices: {} };

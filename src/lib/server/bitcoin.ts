@@ -15,24 +15,31 @@ const bitcoinInstrument = newInstrument({
   id: 'defillama:bitcoin:native', assetType: 'crypto', name: 'Bitcoin', symbol: 'BTC', provider: 'defillama', providerId: 'coingecko:bitcoin'
 });
 
+export const bitcoinExplorerUrl = (url?: string) => (url?.trim() || 'https://blockstream.info/api').replace(/\/+$/, '');
+
+export function bitcoinQuantity(satoshis: bigint) {
+  return `${satoshis / 100_000_000n}.${String(satoshis % 100_000_000n).padStart(8, '0')}`;
+}
+
 async function addressStats(base: string, address: string, fetchImpl: typeof fetch, signal: AbortSignal) {
   const body = await fetchJson(fetchImpl, `${base}/address/${address}`, { source: 'bitcoin', maxBytes: 8_192, init: { signal, headers: { accept: 'application/json' } } });
   try {
     const { address: reported, chain_stats: { tx_count: transactions, funded_txo_sum: funded, spent_txo_sum: spent } } = body as { address: unknown; chain_stats: Record<string, number> };
     if (reported !== address || ![transactions, funded, spent].every(value => Number.isSafeInteger(value) && value >= 0)
       || spent > funded || (transactions === 0 && funded !== 0)) throw new Error();
-    return { used: transactions > 0, balance: BigInt(funded) - BigInt(spent) };
+    return { transactions, funded: BigInt(funded), spent: BigInt(spent) };
   } catch { throw new SourceError('bitcoin_invalid_response'); }
 }
 
-async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fetchImpl: typeof fetch, timeoutMs: number, apiUrl = 'https://blockstream.info/api') {
+export async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fetchImpl: typeof fetch, timeoutMs: number, apiUrl?: string) {
   const { key, format } = bitcoinAccountKey(xpub);
   const formats = format ? [format] : mode === 'auto' ? BITCOIN_FORMATS : [mode];
   const abort = new AbortController();
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(timeoutMs)]);
-  const base = apiUrl.replace(/\/+$/, '');
+  const base = bitcoinExplorerUrl(apiUrl);
   let satoshis = 0n;
   const detected = new Set<BitcoinFormat>();
+  const active = new Map<string, { transactions: number; funded: bigint; spent: bigint }>();
   const visited = new Set<string>();
   try {
     for (const branchIndex of [0, 1]) {
@@ -56,17 +63,20 @@ async function scanBitcoinAccount(xpub: string, mode: BitcoinScanMode, fetchImpl
         }
         const stats = await Promise.all(batch.map(({ address }) => addressStats(base, address, fetchImpl, signal)));
         for (let index = 0; index < batch.length; index++) {
-          const { scan } = batch[index];
-          const { used, balance } = stats[index];
+          const { scan, address } = batch[index];
+          const statsForAddress = stats[index];
+          const used = statsForAddress.transactions > 0;
           scan.gap = used ? 0 : scan.gap + 1;
-          if (used) detected.add(scan.type);
-          satoshis += balance;
+          if (used) {
+            detected.add(scan.type);
+            active.set(address, statsForAddress);
+          }
+          satoshis += statsForAddress.funded - statsForAddress.spent;
         }
       }
     }
     if (satoshis > MAX_SATOSHIS) throw new SourceError('bitcoin_invalid_response');
-    const quantity = `${satoshis / 100_000_000n}.${String(satoshis % 100_000_000n).padStart(8, '0')}`;
-    return { quantity, formats: BITCOIN_FORMATS.filter(type => detected.has(type)) };
+    return { active, quantity: bitcoinQuantity(satoshis), formats: BITCOIN_FORMATS.filter(type => detected.has(type)) };
   } catch (error) {
     if (error instanceof SourceError) throw error;
     throw new SourceError('bitcoin_unavailable');

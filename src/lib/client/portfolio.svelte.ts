@@ -219,6 +219,10 @@ export const portfolio = new class {
     }
   }
 
+  async backfill(action:string, payload:Record<string,unknown>={}) {
+    return this.request('wallet_backfill_'+action,payload);
+  }
+
   async loadHistory(from?: string, to?: string, details = false): Promise<Snapshot[]> {
     if (!this.signedIn) return [];
     // The first chart takes the range read on start when it asks for about the same one; a range that starts a little

@@ -1,3 +1,4 @@
+import { backfillActions, backfillWorker } from './backfill.ts';
 import { hash, timingSafeEqual } from 'node:crypto';
 import { AGENT_TOKEN_LIMIT, createSnapshot, exportPortfolioJson, isUuid, MANUAL_POSITION_LIMIT, parsePositionCsv, positionsToCsv, previewImport, remapImport, validateImport } from '../domain/index.ts';
 import type { Account, PortfolioData, Quote, ValuedItem } from '../domain/types.ts';
@@ -18,7 +19,7 @@ import type { ServerConfig, StoredPortfolio } from './types.ts';
 /** Who is calling: the signed-in web app, or the owner's AI agent holding a personal access token. */
 type Caller = { kind: 'session' } | { kind: 'agent'; access: AgentAccess };
 /** The server's request handler, plus the scheduled refresh that the process runs on a timer. */
-export type PortfolioHandler = ((request: Request, clientAddress?: string) => Promise<Response>) & { cron(): Promise<Record<string, unknown>> };
+export type PortfolioHandler = ((request: Request, clientAddress?: string) => Promise<Response>) & { work():Promise<void>; cron(): Promise<Record<string, unknown>> };
 /**
  * One API action and who may run it: only the signed-in app (`session`), or also an agent token that can read, or one
  * that can also edit (`write`).
@@ -258,13 +259,21 @@ export function createHandler(config: ServerConfig, database: Database, transpor
         snapshot.items.push(row.item);
       }
     }
-    const backup = exportPortfolioJson(data, ownerId);
+    const walletHistory = await rpc<StoredPortfolio['walletHistory']>('wallet_backfill', {p_owner_id:ownerId,p_action:'read'});
+    const backup = exportPortfolioJson({...data,walletHistory}, ownerId);
     // Reserve the restore envelope, including a 128-character key and a 16-digit version.
     if (encoder.encode(backup).byteLength > MAX_BODY_BYTES - 256) throw new RequestError('EXPORT_TOO_LARGE', 'This backup exceeds the 64 MiB restore request limit.', 413);
     return { backup };
   };
 
+  const backfill = backfillActions(rpc);
   const actions: Record<string, Action> = {
+    wallet_backfill_start: { access:'session',run:backfill },
+    wallet_backfill_status: { access:'session',run:backfill },
+    wallet_backfill_cancel: { access:'session',run:backfill },
+    wallet_backfill_apply: { access:'session',run:backfill },
+    wallet_backfill_undo: { access:'session',run:backfill },
+    wallet_backfill_read: { access:'session',run:backfill },
     list_agent_tokens: { access: 'session', run: tokens },
     create_agent_token: { access: 'session', run: async (ownerId, input) => {
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 80) throw new RequestError('INVALID_REQUEST', 'Name the token in up to 80 characters.');
@@ -479,5 +488,5 @@ export function createHandler(config: ServerConfig, database: Database, transpor
     const owners = await rpc<{ ownerId: string; dailyDue: boolean }[]>('due_users', { p_limit: 1 });
     return owners.length ? await runRefresh(owners[0].ownerId, 'cron', { dailyDue: owners[0].dailyDue }, rpc, config, transport) : { status: 'idle' };
   };
-  return Object.assign(handle, { cron });
+  return Object.assign(handle, { cron, work: backfillWorker(rpc,transport,config.bitcoinEsploraUrl) });
 }
